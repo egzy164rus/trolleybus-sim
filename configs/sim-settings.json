@@ -25,6 +25,7 @@
     "debugWireGraph": false,
     "roadside": false,
     "cityRoads": false,
+    "cityDetails": false,
     "roadsideBudget": {
       "maxInstancesPerCategory": 600,
       "maxDrawCalls": 12,

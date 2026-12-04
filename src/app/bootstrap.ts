@@ -16,6 +16,7 @@ import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
 import roadsideRaw from '../../configs/roadside.json';
 import route1Raw from '../../configs/routes/route-1.json';
+import simSettingsDebugCityRaw from '../../configs/sim-settings.debug-city.json';
 import simSettingsDebugRoadsideRaw from '../../configs/sim-settings.debug-roadside.json';
 import simSettingsRaw from '../../configs/sim-settings.json';
 import stopsRaw from '../../configs/stops.json';
@@ -38,12 +39,17 @@ import { FixedSimClock, SwitchTraversalSystem } from './switch-traversal-system'
 
 export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
   // 1. Валидация конфигов в runtime перед стартом физики и рендера.
-  const useDebugRoadside =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('debugRoadside') === '1';
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const useDebugCity = searchParams?.get('debugCity') === '1';
+  const useDebugRoadside = searchParams?.get('debugRoadside') === '1';
   const vehicleCfg = validateTrolleybusConfig(ziu9Raw);
   const simSettings = validateSimSettingsConfig(
-    useDebugRoadside ? simSettingsDebugRoadsideRaw : simSettingsRaw
+    useDebugCity
+      ? simSettingsDebugCityRaw
+      : useDebugRoadside
+        ? simSettingsDebugRoadsideRaw
+        : simSettingsRaw
   );
   const catenaryCfg = validateCatenaryConfig(catenaryRaw);
   const stopsCfg = validateStopsConfig(stopsRaw);

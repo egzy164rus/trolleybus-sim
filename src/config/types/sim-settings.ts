@@ -36,6 +36,7 @@ export interface GraphicsSettingsConfig {
   readonly debugHud?: boolean;
   readonly roadside?: boolean;
   readonly cityRoads?: boolean;
+  readonly cityDetails?: boolean;
   readonly roadsideBudget?: RoadsideBudgetConfig;
 }
 

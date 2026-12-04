@@ -65,6 +65,7 @@
         "debugHud": { "type": "boolean" },
         "roadside": { "type": "boolean" },
         "cityRoads": { "type": "boolean" },
+        "cityDetails": { "type": "boolean" },
         "roadsideBudget": {
           "type": "object",
           "additionalProperties": false,

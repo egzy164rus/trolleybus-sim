@@ -363,6 +363,17 @@ describe('Runtime config invariant validators (anti-mirroring & geometry)', () =
 
     const sim = validateSimSettingsConfig(cloneJson('configs/sim-settings.json'));
     expect(sim.graphics?.cityRoads).toBe(false);
+    expect(sim.graphics?.cityDetails).toBe(false);
+
+    const debugCity = validateSimSettingsConfig(cloneJson('configs/sim-settings.debug-city.json'));
+    expect(debugCity.graphics?.roadside).toBe(true);
+    expect(debugCity.graphics?.cityRoads).toBe(true);
+    expect(debugCity.graphics?.cityDetails).toBe(true);
+    expect(debugCity.graphics?.debugHud).toBe(true);
+
+    const badDetails = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (badDetails['graphics'] as Record<string, unknown>)['cityDetails'] = 'yes';
+    expect(() => validateSimSettingsConfig(badDetails)).toThrow(ConfigValidationError);
 
     const badStopRoad = cloneJson<Record<string, unknown>>('configs/city-map.json');
     ((badStopRoad['stops'] as Array<Record<string, unknown>>)[0]!)['roadId'] = 'missing_road';

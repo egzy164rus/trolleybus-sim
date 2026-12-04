@@ -113,6 +113,9 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       if (graphics['cityRoads'] !== undefined && typeof graphics['cityRoads'] !== 'boolean') {
         issues.push('graphics.cityRoads должен быть boolean');
       }
+      if (graphics['cityDetails'] !== undefined && typeof graphics['cityDetails'] !== 'boolean') {
+        issues.push('graphics.cityDetails должен быть boolean');
+      }
       const rb = graphics['roadsideBudget'];
       if (rb !== undefined) {
         if (!isRecord(rb)) {
@@ -259,6 +262,7 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
         debugHud: parsed.graphics.debugHud ?? false,
         roadside: parsed.graphics.roadside ?? false,
         cityRoads: parsed.graphics.cityRoads ?? false,
+        cityDetails: parsed.graphics.cityDetails ?? false,
         roadsideBudget: parsed.graphics.roadsideBudget ?? DEFAULT_ROADSIDE_BUDGET
       }
     : undefined;

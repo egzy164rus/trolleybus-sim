@@ -22,6 +22,7 @@ import { RenderDisposer } from './memory/disposer';
 import { TrolleybusVisual } from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createCityRoadMesh } from './world/city-road-renderer';
+import { createCityZoneMesh } from './world/city-zone-renderer';
 import { createGroundMesh } from './world/ground-mesh';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
@@ -48,6 +49,7 @@ export class TrolleybusRenderer {
   private readonly wireGraphDebugGroup: THREE.Group | null = null;
   private readonly roadsideGroup: THREE.Group | null = null;
   private readonly cityRoadGroup: THREE.Group | null = null;
+  private readonly cityZoneGroup: THREE.Group | null = null;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private shadowsEnabled: boolean;
@@ -160,6 +162,11 @@ export class TrolleybusRenderer {
     if (simSettings.graphics?.cityRoads === true && cityMapCfg) {
       this.cityRoadGroup = createCityRoadMesh(cityMapCfg, this.disposer);
       this.scene.add(this.cityRoadGroup);
+    }
+
+    if (simSettings.graphics?.cityDetails === true && cityMapCfg) {
+      this.cityZoneGroup = createCityZoneMesh(cityMapCfg, this.disposer);
+      this.scene.add(this.cityZoneGroup);
     }
 
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
@@ -331,6 +338,10 @@ export class TrolleybusRenderer {
 
   public getCityRoadGroup(): THREE.Group | null {
     return this.cityRoadGroup;
+  }
+
+  public getCityZoneGroup(): THREE.Group | null {
+    return this.cityZoneGroup;
   }
 
   public getRoadsideInstanceCount(): number {
