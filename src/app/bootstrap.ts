@@ -142,6 +142,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
 
+  const renderStats = { geometries: 0, textures: 0, calls: 0, triangles: 0, shadowsEnabled: true };
+
   loop = new GameLoop(core.getFixedDtSec(), simSettings.maxFrameDeltaSec, {
     onStep: () => {
       const kbRaw = input.sample();
@@ -206,7 +208,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const { prev, curr } = core.getSnapshots();
       renderer.update(prev, curr, alpha);
       renderer.render();
-      hud?.update(curr, renderer.getCameraMode());
+      renderer.getRenderMemoryStats(renderStats);
+      renderStats.shadowsEnabled = renderer.isShadowsEnabled();
+      hud?.update(curr, renderer.getCameraMode(), renderStats);
       touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
     }
   });

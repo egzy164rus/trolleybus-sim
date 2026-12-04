@@ -12,6 +12,7 @@ function loadJson(relPath) {
 const validators = {
   trolleybus: ajv.compile(loadJson('configs/schemas/trolleybus.schema.json')),
   catenary: ajv.compile(loadJson('configs/schemas/catenary.schema.json')),
+  wireGraph: ajv.compile(loadJson('configs/schemas/wire-graph.schema.json')),
   simSettings: ajv.compile(loadJson('configs/schemas/sim-settings.schema.json')),
   stops: ajv.compile(loadJson('configs/schemas/stops.schema.json')),
   route: ajv.compile(loadJson('configs/schemas/route.schema.json'))
@@ -43,6 +44,10 @@ checkFile('configs/stops.json', validators.stops);
 
 for (const file of readdirSync(join(root, 'configs/routes')).filter((f) => f.endsWith('.json'))) {
   checkFile(`configs/routes/${file}`, validators.route);
+}
+
+for (const file of readdirSync(join(root, 'configs/wire-graphs')).filter((f) => f.endsWith('.json'))) {
+  checkFile(`configs/wire-graphs/${file}`, validators.wireGraph);
 }
 
 if (failed) {

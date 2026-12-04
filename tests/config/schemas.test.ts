@@ -56,4 +56,16 @@ describe('JSON Schema validation of configs', () => {
     const ok = validate(data);
     expect(ok, JSON.stringify(validate.errors)).toBe(true);
   });
+
+  it('validates wire-graph configs against wire-graph.schema.json', () => {
+    const validate = ajv.compile(readJson('configs/schemas/wire-graph.schema.json') as object);
+    const files = readdirSync(join(root, 'configs/wire-graphs')).filter((f) => f.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const data = readJson(`configs/wire-graphs/${file}`);
+      const ok = validate(data);
+      expect(ok, JSON.stringify(validate.errors)).toBe(true);
+    }
+  });
 });

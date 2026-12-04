@@ -258,12 +258,15 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
 
       const sun = renderer.getSunLight();
       expect(sun.castShadow).toBe(true);
+      expect(renderer.isWireShadowsVisible()).toBe(true);
 
-      // Переключение теней на лету
+      // Переключение теней на лету (включая видимость теневых полос проводов)
       expect(renderer.setShadowsEnabled(false)).toBe(false);
       expect(sun.castShadow).toBe(false);
+      expect(renderer.isWireShadowsVisible()).toBe(false);
       expect(renderer.setShadowsEnabled(true)).toBe(true);
       expect(sun.castShadow).toBe(true);
+      expect(renderer.isWireShadowsVisible()).toBe(true);
 
       // Проверка параметров дневного Sky под ACESFilmicToneMapping
       const sky = renderer.getSky();

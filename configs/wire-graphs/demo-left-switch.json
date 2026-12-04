@@ -1,0 +1,166 @@
+{
+  "id": "demo-left-switch-graph",
+  "version": "1.0",
+  "name": "Прямая -> Левая стрелка -> Секционный изолятор",
+  "coordinateConvention": {
+    "northAxis": "-Z",
+    "eastAxis": "+X",
+    "upAxis": "+Y",
+    "rightHandTraffic": true
+  },
+  "feedZones": [
+    {
+      "id": "feed_zone_north_1",
+      "substationId": "tp_01",
+      "voltageV": 600,
+      "active": true
+    },
+    {
+      "id": "feed_zone_west_2",
+      "substationId": "tp_02",
+      "voltageV": 600,
+      "active": true
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n_start_feed",
+      "type": "feed",
+      "position": { "x": 0, "y": 5.7, "z": 20 },
+      "suspensionHeightM": 5.7,
+      "feedZoneId": "feed_zone_north_1",
+      "feedConfig": {
+        "substationId": "tp_01",
+        "voltageV": 600,
+        "active": true
+      }
+    },
+    {
+      "id": "n_support_entry",
+      "type": "support",
+      "position": { "x": 0, "y": 5.7, "z": -40 },
+      "suspensionHeightM": 5.7,
+      "feedZoneId": "feed_zone_north_1"
+    },
+    {
+      "id": "n_sw_left_01",
+      "type": "switch",
+      "position": { "x": 0, "y": 5.7, "z": -80 },
+      "suspensionHeightM": 5.7,
+      "feedZoneId": "feed_zone_north_1",
+      "switchConfig": {
+        "branchDirection": "left",
+        "incomingEdgeId": "e_entry_to_switch",
+        "mainEdgeId": "e_main_straight",
+        "branchEdgeId": "e_branch_left",
+        "mode": "currentDraw",
+        "poweredBranch": "main",
+        "lockDistanceM": 5.0
+      }
+    },
+    {
+      "id": "n_main_anchor",
+      "type": "anchor",
+      "position": { "x": 0, "y": 5.7, "z": -160 },
+      "suspensionHeightM": 5.7,
+      "feedZoneId": "feed_zone_north_1"
+    },
+    {
+      "id": "n_sec_insulator_left",
+      "type": "section_insulator",
+      "position": { "x": -22, "y": 5.7, "z": -102 },
+      "suspensionHeightM": 5.7,
+      "feedZoneId": "feed_zone_north_1",
+      "insulatorConfig": {
+        "isolatedEdgeIds": ["e_west_after_insulator"],
+        "deadSectionLengthM": 1.2,
+        "upstreamFeedZoneId": "feed_zone_north_1",
+        "downstreamFeedZoneId": "feed_zone_west_2",
+        "isOpen": true
+      }
+    },
+    {
+      "id": "n_west_feed_end",
+      "type": "feed",
+      "position": { "x": -65, "y": 5.7, "z": -102 },
+      "suspensionHeightM": 5.7,
+      "feedZoneId": "feed_zone_west_2",
+      "feedConfig": {
+        "substationId": "tp_02",
+        "voltageV": 600,
+        "active": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_feed_to_entry",
+      "fromNodeId": "n_start_feed",
+      "toNodeId": "n_support_entry",
+      "type": "contact",
+      "feedZoneId": "feed_zone_north_1",
+      "wireSpacingM": 0.7,
+      "startHeightM": 5.7,
+      "endHeightM": 5.7,
+      "sagM": 0.05,
+      "zigzag": { "amplitudeM": 0.25, "periodM": 30, "phaseRad": 0 },
+      "roadSegmentId": "road_avenue_01"
+    },
+    {
+      "id": "e_entry_to_switch",
+      "fromNodeId": "n_support_entry",
+      "toNodeId": "n_sw_left_01",
+      "type": "contact",
+      "feedZoneId": "feed_zone_north_1",
+      "wireSpacingM": 0.7,
+      "startHeightM": 5.7,
+      "endHeightM": 5.7,
+      "sagM": 0.04,
+      "zigzag": { "amplitudeM": 0, "periodM": 0, "phaseRad": 0 },
+      "roadSegmentId": "road_avenue_01"
+    },
+    {
+      "id": "e_main_straight",
+      "fromNodeId": "n_sw_left_01",
+      "toNodeId": "n_main_anchor",
+      "type": "contact",
+      "feedZoneId": "feed_zone_north_1",
+      "wireSpacingM": 0.7,
+      "startHeightM": 5.7,
+      "endHeightM": 5.7,
+      "sagM": 0.06,
+      "zigzag": { "amplitudeM": 0.25, "periodM": 30, "phaseRad": 0 },
+      "roadSegmentId": "road_avenue_02"
+    },
+    {
+      "id": "e_branch_left",
+      "fromNodeId": "n_sw_left_01",
+      "toNodeId": "n_sec_insulator_left",
+      "type": "contact",
+      "feedZoneId": "feed_zone_north_1",
+      "wireSpacingM": 0.7,
+      "startHeightM": 5.7,
+      "endHeightM": 5.7,
+      "sagM": 0.04,
+      "zigzag": { "amplitudeM": 0, "periodM": 0, "phaseRad": 0 },
+      "roadSegmentId": "road_turn_west_01",
+      "controlPoints": [
+        { "x": -3.5, "y": 5.7, "z": -92 },
+        { "x": -11.0, "y": 5.7, "z": -100 }
+      ]
+    },
+    {
+      "id": "e_west_after_insulator",
+      "fromNodeId": "n_sec_insulator_left",
+      "toNodeId": "n_west_feed_end",
+      "type": "contact",
+      "feedZoneId": "feed_zone_west_2",
+      "wireSpacingM": 0.7,
+      "startHeightM": 5.7,
+      "endHeightM": 5.7,
+      "sagM": 0.05,
+      "zigzag": { "amplitudeM": 0.25, "periodM": 30, "phaseRad": 0 },
+      "roadSegmentId": "road_west_street_01"
+    }
+  ]
+}

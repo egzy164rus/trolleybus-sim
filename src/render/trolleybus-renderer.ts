@@ -219,6 +219,31 @@ export class TrolleybusRenderer {
     return plane instanceof THREE.Mesh ? plane.receiveShadow : false;
   }
 
+  public isWireShadowsVisible(): boolean {
+    const obj = this.catenaryVisual?.group.getObjectByName('catenary-wire-shadows');
+    return obj ? obj.visible : false;
+  }
+
+  public getRenderMemoryStats(out: {
+    geometries: number;
+    textures: number;
+    calls: number;
+    triangles: number;
+  }): void {
+    if (!this.renderer) {
+      out.geometries = 0;
+      out.textures = 0;
+      out.calls = 0;
+      out.triangles = 0;
+      return;
+    }
+    const info = this.renderer.info;
+    out.geometries = info.memory.geometries;
+    out.textures = info.memory.textures;
+    out.calls = info.render.calls;
+    out.triangles = info.render.triangles;
+  }
+
   public getSunLight(): THREE.DirectionalLight {
     return this.sun;
   }

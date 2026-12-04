@@ -34,6 +34,30 @@ export function assertFiniteNumber(
   return true;
 }
 
+export function assertFiniteNonNegative(
+  value: unknown,
+  label: string,
+  issues: string[]
+): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    issues.push(`${label} должно быть конечным числом >= 0 (получено: ${String(value)})`);
+    return false;
+  }
+  return true;
+}
+
+export function assertNonEmptyString(
+  value: unknown,
+  label: string,
+  issues: string[]
+): value is string {
+  if (typeof value !== 'string' || value.length === 0) {
+    issues.push(`${label} должно быть непустой строкой`);
+    return false;
+  }
+  return true;
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

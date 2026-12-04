@@ -27,9 +27,26 @@ export type {
   WheelConfig
 } from './types/trolleybus';
 
+export type {
+  FeedNodeConfig,
+  FeedZoneConfig,
+  SectionInsulatorConfig,
+  WireBranchDirection,
+  WireEdge,
+  WireEdgeType,
+  WireGraph,
+  WireNode,
+  WireNodeType,
+  WireSwitchConfig,
+  WireSwitchMode,
+  WireZigzagConfig,
+  WorldVec3
+} from './types/wire-graph';
+
 export { validateCatenaryConfig } from './loaders/validate-catenary';
 export { validateRouteConfig } from './loaders/validate-route';
 export { validateSimSettingsConfig } from './loaders/validate-sim-settings';
 export { validateStopsConfig } from './loaders/validate-stops';
 export { validateTrolleybusConfig } from './loaders/validate-trolleybus';
+export { validateWireGraphConfig } from './loaders/validate-wire-graph';
 export { ConfigValidationError } from './loaders/validation-error';

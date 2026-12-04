@@ -13,6 +13,13 @@ export interface DebugHudCallbacks {
   readonly onResetVehicle: () => void;
 }
 
+export interface HudPerfInfo {
+  readonly shadowsEnabled: boolean;
+  readonly geometries: number;
+  readonly textures: number;
+  readonly calls: number;
+}
+
 const DEFAULT_BORDER = '1px solid rgba(148, 163, 184, 0.32)';
 const DEFAULT_BG = 'rgba(15, 23, 42, 0.65)';
 const ALERT_BORDER = '2px solid #ef4444';
@@ -38,6 +45,9 @@ export class DebugHud {
   private dewireAlertUntilMs = 0;
   private hudVisible = true;
   private detailsOpen = false;
+  private fpsFrames = 0;
+  private fpsLastMs = 0;
+  private currentFps = 0;
 
   public constructor(callbacks: DebugHudCallbacks) {
     this.root = document.createElement('div');
@@ -263,7 +273,17 @@ export class DebugHud {
       : pole.contactState;
   }
 
-  public update(snapshot: SimSnapshot, cameraMode: CameraMode): void {
+  public update(snapshot: SimSnapshot, cameraMode: CameraMode, perfInfo?: HudPerfInfo): void {
+    const nowMs = performance.now();
+    this.fpsFrames += 1;
+    if (this.fpsLastMs === 0) {
+      this.fpsLastMs = nowMs;
+    } else if (nowMs - this.fpsLastMs >= 500) {
+      this.currentFps = (this.fpsFrames * 1000) / (nowMs - this.fpsLastMs);
+      this.fpsFrames = 0;
+      this.fpsLastMs = nowMs;
+    }
+
     const v = snapshot.vehicle;
     const poleL = snapshot.poles[0];
     const poleR = snapshot.poles[1];
@@ -337,11 +357,25 @@ export class DebugHud {
         .padStart(2, '0');
       const deltaSign = rt.scheduleDeltaSec >= 0 ? '+' : '';
 
+      const perfMem = (
+        performance as unknown as {
+          memory?: { usedJSHeapSize?: number; totalJSHeapSize?: number };
+        }
+      ).memory;
+      const memText =
+        perfMem && typeof perfMem.usedJSHeapSize === 'number'
+          ? `${(perfMem.usedJSHeapSize / 1048576).toFixed(1)}/${((perfMem.totalJSHeapSize ?? 0) / 1048576).toFixed(0)} MB`
+          : 'N/A (Safari)';
+      const gpuText = perfInfo
+        ? `Shadows=${perfInfo.shadowsEnabled ? 'ON' : 'OFF'} | Calls=${perfInfo.calls} | Geo=${perfInfo.geometries} Tex=${perfInfo.textures}`
+        : '';
+
       this.detailsTelemetryEl.textContent =
         `Маршрут: ${rt.routeName} [${elapsedMin}:${elapsedSec}] (${deltaSign}${rt.scheduleDeltaSec.toFixed(0)}s)\n` +
         `steer: ${steerDeg.toFixed(1)}° | brake: ${v.pneumaticBrakePressureBar.toFixed(1)} bar | мас: ${st.passengerMassKg.toFixed(0)} kg\n` +
         `Ост: ${st.activeStopName ?? '—'}${stopZoneLabel} (ожидают ${st.waitingPassengers}) | Итог: ${st.lastStopResult} (${st.bumperErrorM.toFixed(2)}m)\n` +
         `Толчков: ${cm.joltCount} (торм: ${cm.hardBrakeCount}, пов: ${cm.hardTurnCount}) | Оценка: ${rt.finalGrade}\n` +
+        `FPS: ${this.currentFps.toFixed(0)} | Mem: ${memText} | ${gpuText}\n` +
         switchLine;
     }
   }
