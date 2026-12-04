@@ -104,6 +104,9 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       if (graphics['debugWireGraph'] !== undefined && typeof graphics['debugWireGraph'] !== 'boolean') {
         issues.push('graphics.debugWireGraph должен быть boolean');
       }
+      if (graphics['debugHud'] !== undefined && typeof graphics['debugHud'] !== 'boolean') {
+        issues.push('graphics.debugHud должен быть boolean');
+      }
       if (graphics['roadside'] !== undefined && typeof graphics['roadside'] !== 'boolean') {
         issues.push('graphics.roadside должен быть boolean');
       }
@@ -250,6 +253,7 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
   const normalizedGraphics: GraphicsSettingsConfig | undefined = parsed.graphics
     ? {
         ...parsed.graphics,
+        debugHud: parsed.graphics.debugHud ?? false,
         roadside: parsed.graphics.roadside ?? false,
         roadsideBudget: parsed.graphics.roadsideBudget ?? DEFAULT_ROADSIDE_BUDGET
       }

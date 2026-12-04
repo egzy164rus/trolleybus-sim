@@ -19,6 +19,196 @@ export interface HudPerfInfo {
   readonly geometries: number;
   readonly textures: number;
   readonly calls: number;
+  readonly triangles?: number;
+  readonly programs?: number;
+  readonly roadsideInstances?: number;
+}
+
+export interface DebugHudOptions {
+  readonly debugHudEnabled?: boolean;
+}
+
+export interface RoadsideMeasurementSummary {
+  readonly avgDrawCalls: number;
+  readonly maxDrawCalls: number;
+  readonly avgFps: number;
+  readonly minFps: number;
+  readonly maxTriangles: number;
+  readonly geometries: number;
+  readonly textures: number;
+  readonly programs: number;
+  readonly roadsideInstances: number;
+}
+
+export interface RollingFpsStats {
+  readonly avg: number;
+  readonly min: number;
+  readonly max: number;
+}
+
+export const ROADSIDE_MEASURE_DURATION_MS = 60_000;
+export const ROADSIDE_MEASURE_SAMPLE_INTERVAL_MS = 100;
+export const ROADSIDE_ROLLING_WINDOW_MS = 60_000;
+
+export function formatRoadsideMeasurementSummary(summary: RoadsideMeasurementSummary): string {
+  return [
+    '=== ROADSIDE MEASUREMENT (60s) ===',
+    `draw calls: avg ${Math.round(summary.avgDrawCalls)} / max ${Math.round(summary.maxDrawCalls)}`,
+    `FPS:       avg ${Math.round(summary.avgFps)} / min ${Math.round(summary.minFps)}`,
+    `triangles: max ${Math.round(summary.maxTriangles)}`,
+    `geometries: ${summary.geometries}   textures: ${summary.textures}   programs: ${summary.programs}`,
+    `roadside instances: ${summary.roadsideInstances}`,
+    '=================================='
+  ].join('\n');
+}
+
+/**
+ * Трекер rolling-window FPS (60 с) и 60-секундного замера (шаг 100 мс) без DOM-зависимостей.
+ */
+export class RoadsideMeasurementTracker {
+  private readonly rollingSamples: Array<{ tsMs: number; fps: number }> = [];
+  private rollingStartIdx = 0;
+  private rollingFrames = 0;
+  private rollingLastWindowMs = 0;
+
+  private state: 'idle' | 'running' | 'completed' = 'idle';
+  private measureStartMs = 0;
+  private measureLastSampleMs = 0;
+  private measureFrames = 0;
+  private sampleCount = 0;
+  private callsSum = 0;
+  private callsMax = 0;
+  private fpsSum = 0;
+  private fpsMin = Number.POSITIVE_INFINITY;
+  private trianglesMax = 0;
+  private summary: RoadsideMeasurementSummary | null = null;
+
+  public startMeasurement(nowMs: number): void {
+    this.state = 'running';
+    this.measureStartMs = nowMs;
+    this.measureLastSampleMs = nowMs;
+    this.measureFrames = 0;
+    this.sampleCount = 0;
+    this.callsSum = 0;
+    this.callsMax = 0;
+    this.fpsSum = 0;
+    this.fpsMin = Number.POSITIVE_INFINITY;
+    this.trianglesMax = 0;
+    this.summary = null;
+  }
+
+  public resetMeasurement(): void {
+    this.state = 'idle';
+    this.measureFrames = 0;
+    this.sampleCount = 0;
+    this.summary = null;
+  }
+
+  public getState(): 'idle' | 'running' | 'completed' {
+    return this.state;
+  }
+
+  public getRemainingSec(nowMs: number): number {
+    if (this.state !== 'running') return 0;
+    return Math.max(0, Math.ceil((ROADSIDE_MEASURE_DURATION_MS - (nowMs - this.measureStartMs)) / 1000));
+  }
+
+  public getSummary(): RoadsideMeasurementSummary | null {
+    return this.summary;
+  }
+
+  public getRollingFps(): RollingFpsStats {
+    const activeCount = this.rollingSamples.length - this.rollingStartIdx;
+    if (activeCount <= 0) {
+      return { avg: 0, min: 0, max: 0 };
+    }
+    let sum = 0;
+    let min = Number.POSITIVE_INFINITY;
+    let max = 0;
+    for (let i = this.rollingStartIdx; i < this.rollingSamples.length; i++) {
+      const fps = this.rollingSamples[i]!.fps;
+      sum += fps;
+      if (fps < min) min = fps;
+      if (fps > max) max = fps;
+    }
+    return {
+      avg: sum / activeCount,
+      min: Number.isFinite(min) ? min : 0,
+      max
+    };
+  }
+
+  public recordFrame(nowMs: number, perfInfo?: HudPerfInfo): void {
+    // 1. Rolling window FPS за последние 60 с (обновление каждые 500 мс)
+    this.rollingFrames += 1;
+    if (this.rollingLastWindowMs === 0) {
+      this.rollingLastWindowMs = nowMs;
+    } else if (nowMs - this.rollingLastWindowMs >= 500) {
+      const fps = (this.rollingFrames * 1000) / (nowMs - this.rollingLastWindowMs);
+      this.rollingSamples.push({ tsMs: nowMs, fps });
+      this.rollingFrames = 0;
+      this.rollingLastWindowMs = nowMs;
+
+      const cutoff = nowMs - ROADSIDE_ROLLING_WINDOW_MS;
+      while (
+        this.rollingStartIdx < this.rollingSamples.length &&
+        this.rollingSamples[this.rollingStartIdx]!.tsMs < cutoff
+      ) {
+        this.rollingStartIdx += 1;
+      }
+      if (this.rollingStartIdx > 64 && this.rollingStartIdx * 2 > this.rollingSamples.length) {
+        this.rollingSamples.splice(0, this.rollingStartIdx);
+        this.rollingStartIdx = 0;
+      }
+    }
+
+    // 2. Запись 60-секундного замера с шагом 100 мс
+    if (this.state !== 'running') return;
+    this.measureFrames += 1;
+
+    const calls = perfInfo?.calls ?? 0;
+    const triangles = perfInfo?.triangles ?? 0;
+
+    if (nowMs - this.measureLastSampleMs >= ROADSIDE_MEASURE_SAMPLE_INTERVAL_MS) {
+      const dtSec = (nowMs - this.measureLastSampleMs) / 1000;
+      const sampleFps = dtSec > 0 ? this.measureFrames / dtSec : 0;
+      this.sampleCount += 1;
+      this.callsSum += calls;
+      if (calls > this.callsMax) this.callsMax = calls;
+      this.fpsSum += sampleFps;
+      if (sampleFps < this.fpsMin) this.fpsMin = sampleFps;
+      if (triangles > this.trianglesMax) this.trianglesMax = triangles;
+
+      this.measureFrames = 0;
+      this.measureLastSampleMs = nowMs;
+    }
+
+    if (nowMs - this.measureStartMs >= ROADSIDE_MEASURE_DURATION_MS) {
+      if (this.sampleCount === 0) {
+        const dtSec = (nowMs - this.measureLastSampleMs) / 1000;
+        const sampleFps = dtSec > 0 ? this.measureFrames / dtSec : 0;
+        this.sampleCount = 1;
+        this.callsSum = calls;
+        this.callsMax = calls;
+        this.fpsSum = sampleFps;
+        this.fpsMin = sampleFps;
+        this.trianglesMax = triangles;
+      }
+
+      this.summary = {
+        avgDrawCalls: this.callsSum / this.sampleCount,
+        maxDrawCalls: this.callsMax,
+        avgFps: this.fpsSum / this.sampleCount,
+        minFps: Number.isFinite(this.fpsMin) ? this.fpsMin : 0,
+        maxTriangles: this.trianglesMax,
+        geometries: perfInfo?.geometries ?? 0,
+        textures: perfInfo?.textures ?? 0,
+        programs: perfInfo?.programs ?? 0,
+        roadsideInstances: perfInfo?.roadsideInstances ?? 0
+      };
+      this.state = 'completed';
+    }
+  }
 }
 
 const DEFAULT_BORDER = '1px solid rgba(148, 163, 184, 0.32)';
@@ -44,6 +234,12 @@ export class DebugHud {
   private readonly touchBtn: HTMLButtonElement;
   private readonly shadowsBtn: HTMLButtonElement;
   private readonly soundBtn: HTMLButtonElement;
+  private readonly roadsideOverlayEl: HTMLDivElement | null = null;
+  private readonly roadsideStatsEl: HTMLPreElement | null = null;
+  private readonly roadsideMeasureBtn: HTMLButtonElement | null = null;
+  private readonly roadsideSummaryOverlayEl: HTMLDivElement | null = null;
+  private readonly roadsideSummaryTextEl: HTMLPreElement | null = null;
+  private readonly roadsideTracker = new RoadsideMeasurementTracker();
   private dewireAlertUntilMs = 0;
   private hudVisible = true;
   private detailsOpen = false;
@@ -51,7 +247,7 @@ export class DebugHud {
   private fpsLastMs = 0;
   private currentFps = 0;
 
-  public constructor(callbacks: DebugHudCallbacks) {
+  public constructor(callbacks: DebugHudCallbacks, options?: DebugHudOptions) {
     this.root = document.createElement('div');
     this.root.style.cssText = [
       'position: fixed',
@@ -222,6 +418,112 @@ export class DebugHud {
     ].join(';');
     this.showBtn.addEventListener('click', () => this.toggleVisible());
     document.body.appendChild(this.showBtn);
+
+    if (options?.debugHudEnabled === true) {
+      this.roadsideOverlayEl = document.createElement('div');
+      this.roadsideOverlayEl.style.cssText = [
+        'position: fixed',
+        'top: max(8px, env(safe-area-inset-top))',
+        'right: max(8px, env(safe-area-inset-right))',
+        'z-index: 20',
+        'background: rgba(15, 23, 42, 0.82)',
+        'border: 1px solid rgba(56, 189, 248, 0.55)',
+        'border-radius: 7px',
+        'padding: 7px 10px',
+        'font-size: 11px',
+        'line-height: 1.35',
+        'color: #e2e8f0',
+        'pointer-events: auto',
+        'min-width: 195px'
+      ].join(';');
+
+      const roadsideTitle = document.createElement('div');
+      roadsideTitle.style.cssText = 'font-weight: 700; color: #38bdf8; margin-bottom: 4px;';
+      roadsideTitle.textContent = 'Roadside Budget Check';
+
+      this.roadsideStatsEl = document.createElement('pre');
+      this.roadsideStatsEl.style.cssText =
+        'margin: 0 0 6px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;';
+
+      const roadsideActions = document.createElement('div');
+      roadsideActions.style.cssText = 'display: flex; gap: 6px;';
+
+      this.roadsideMeasureBtn = document.createElement('button');
+      this.roadsideMeasureBtn.textContent = 'Замер 60 сек';
+      this.roadsideMeasureBtn.style.cssText = [
+        'background: #0284c7',
+        'color: #ffffff',
+        'border: 1px solid #38bdf8',
+        'border-radius: 5px',
+        'padding: 5px 9px',
+        'font-size: 11px',
+        'font-weight: 700',
+        'font-family: inherit',
+        'cursor: pointer'
+      ].join(';');
+      this.roadsideMeasureBtn.addEventListener('click', () => {
+        if (this.roadsideTracker.getState() !== 'running') {
+          this.roadsideTracker.startMeasurement(performance.now());
+          this.updateRoadsideOverlay(performance.now(), undefined);
+        }
+      });
+
+      const resetMeasureBtn = document.createElement('button');
+      resetMeasureBtn.textContent = 'Сброс';
+      this.styleButton(resetMeasureBtn);
+      resetMeasureBtn.addEventListener('click', () => this.resetRoadsideMeasurement());
+
+      roadsideActions.append(this.roadsideMeasureBtn, resetMeasureBtn);
+      this.roadsideOverlayEl.append(roadsideTitle, this.roadsideStatsEl, roadsideActions);
+      document.body.appendChild(this.roadsideOverlayEl);
+
+      // Крупный итоговый оверлей сводки (остаётся на экране до нажатия «Сброс»)
+      this.roadsideSummaryOverlayEl = document.createElement('div');
+      this.roadsideSummaryOverlayEl.style.cssText = [
+        'position: fixed',
+        'top: 50%',
+        'left: 50%',
+        'transform: translate(-50%, -50%)',
+        'z-index: 40',
+        'display: none',
+        'background: rgba(15, 23, 42, 0.96)',
+        'border: 2px solid #38bdf8',
+        'border-radius: 10px',
+        'padding: 14px 18px',
+        'color: #f8fafc',
+        'pointer-events: auto',
+        'max-width: calc(100vw - 24px)',
+        'box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65)'
+      ].join(';');
+
+      this.roadsideSummaryTextEl = document.createElement('pre');
+      this.roadsideSummaryTextEl.style.cssText = [
+        'margin: 0 0 10px 0',
+        'font-family: ui-monospace, SFMono-Regular, Menlo, monospace',
+        'font-size: 15px',
+        'line-height: 1.45',
+        'font-weight: 700',
+        'white-space: pre'
+      ].join(';');
+
+      const summaryResetBtn = document.createElement('button');
+      summaryResetBtn.textContent = 'Сброс';
+      summaryResetBtn.style.cssText = [
+        'background: #dc2626',
+        'color: #ffffff',
+        'border: 1px solid #f87171',
+        'border-radius: 6px',
+        'padding: 6px 14px',
+        'font-size: 13px',
+        'font-weight: 700',
+        'font-family: inherit',
+        'cursor: pointer'
+      ].join(';');
+      summaryResetBtn.addEventListener('click', () => this.resetRoadsideMeasurement());
+
+      this.roadsideSummaryOverlayEl.append(this.roadsideSummaryTextEl, summaryResetBtn);
+      document.body.appendChild(this.roadsideSummaryOverlayEl);
+    }
   }
 
   private styleButton(btn: HTMLButtonElement): void {
@@ -294,8 +596,71 @@ export class DebugHud {
       : pole.contactState;
   }
 
+  public resetRoadsideMeasurement(): void {
+    this.roadsideTracker.resetMeasurement();
+    if (this.roadsideMeasureBtn) {
+      this.roadsideMeasureBtn.textContent = 'Замер 60 сек';
+      this.roadsideMeasureBtn.disabled = false;
+    }
+    if (this.roadsideSummaryOverlayEl) {
+      this.roadsideSummaryOverlayEl.style.display = 'none';
+    }
+    if (this.roadsideSummaryTextEl) {
+      this.roadsideSummaryTextEl.textContent = '';
+    }
+  }
+
+  private updateRoadsideOverlay(nowMs: number, perfInfo?: HudPerfInfo): void {
+    if (!this.roadsideOverlayEl || !this.roadsideStatsEl) return;
+
+    this.roadsideTracker.recordFrame(nowMs, perfInfo);
+    const rolling = this.roadsideTracker.getRollingFps();
+
+    const calls = perfInfo?.calls ?? 0;
+    const triangles = perfInfo?.triangles ?? 0;
+    const geometries = perfInfo?.geometries ?? 0;
+    const textures = perfInfo?.textures ?? 0;
+    const programs = perfInfo?.programs ?? 0;
+    const roadsideInstances = perfInfo?.roadsideInstances ?? 0;
+
+    this.roadsideStatsEl.textContent =
+      `draw calls: ${calls}\n` +
+      `triangles: ${triangles}\n` +
+      `geometries: ${geometries}\n` +
+      `textures: ${textures}\n` +
+      `programs: ${programs}\n` +
+      `roadside instances: ${roadsideInstances}\n` +
+      `FPS: ${Math.round(rolling.avg)} / ${Math.round(rolling.min)} / ${Math.round(rolling.max)}`;
+
+    const state = this.roadsideTracker.getState();
+    if (this.roadsideMeasureBtn) {
+      if (state === 'running') {
+        const rem = this.roadsideTracker.getRemainingSec(nowMs);
+        this.roadsideMeasureBtn.textContent = `Замер... ${rem}s`;
+        this.roadsideMeasureBtn.disabled = true;
+      } else {
+        this.roadsideMeasureBtn.textContent = 'Замер 60 сек';
+        this.roadsideMeasureBtn.disabled = false;
+      }
+    }
+
+    if (
+      state === 'completed' &&
+      this.roadsideSummaryOverlayEl &&
+      this.roadsideSummaryTextEl &&
+      this.roadsideSummaryOverlayEl.style.display !== 'block'
+    ) {
+      const summary = this.roadsideTracker.getSummary();
+      if (summary) {
+        this.roadsideSummaryTextEl.textContent = formatRoadsideMeasurementSummary(summary);
+        this.roadsideSummaryOverlayEl.style.display = 'block';
+      }
+    }
+  }
+
   public update(snapshot: SimSnapshot, cameraMode: CameraMode, perfInfo?: HudPerfInfo): void {
     const nowMs = performance.now();
+    this.updateRoadsideOverlay(nowMs, perfInfo);
     this.fpsFrames += 1;
     if (this.fpsLastMs === 0) {
       this.fpsLastMs = nowMs;
@@ -404,5 +769,7 @@ export class DebugHud {
   public dispose(): void {
     this.root.remove();
     this.showBtn.remove();
+    this.roadsideOverlayEl?.remove();
+    this.roadsideSummaryOverlayEl?.remove();
   }
 }

@@ -62,6 +62,7 @@
         "shadowMapSize": { "type": "integer", "enum": [512, 1024, 2048, 4096] },
         "shadowMapType": { "type": "string", "enum": ["basic", "pcf", "auto"] },
         "debugWireGraph": { "type": "boolean" },
+        "debugHud": { "type": "boolean" },
         "roadside": { "type": "boolean" },
         "roadsideBudget": {
           "type": "object",

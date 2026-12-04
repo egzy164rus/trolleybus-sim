@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import type {
   CatenaryConfig,
+  RoadsideConfig,
   SimSettingsConfig,
   StopsConfig,
   TrolleybusConfig,
@@ -20,6 +21,7 @@ import { RenderDisposer } from './memory/disposer';
 import { TrolleybusVisual } from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createGroundMesh } from './world/ground-mesh';
+import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
 import { createWireGraphDebugMesh } from './world/wire-graph-debug-mesh';
 
@@ -42,6 +44,7 @@ export class TrolleybusRenderer {
   private readonly catenaryVisual: CatenaryVisual | null = null;
   private readonly stopsGroup: THREE.Group | null = null;
   private readonly wireGraphDebugGroup: THREE.Group | null = null;
+  private readonly roadsideGroup: THREE.Group | null = null;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private shadowsEnabled: boolean;
@@ -52,7 +55,8 @@ export class TrolleybusRenderer {
     simSettings: SimSettingsConfig,
     catenaryCfg?: CatenaryConfig,
     stopsCfg?: StopsConfig,
-    wireGraphCfg?: WireGraph
+    wireGraphCfg?: WireGraph,
+    roadsideCfg?: RoadsideConfig
   ) {
     this.scene.background = new THREE.Color(0xc5dcf0);
     this.scene.fog = new THREE.Fog(0xd8e6f2, 130, 440);
@@ -141,6 +145,11 @@ export class TrolleybusRenderer {
     if (simSettings.graphics?.debugWireGraph === true && wireGraphCfg) {
       this.wireGraphDebugGroup = createWireGraphDebugMesh(wireGraphCfg, this.disposer);
       this.scene.add(this.wireGraphDebugGroup);
+    }
+
+    if (simSettings.graphics?.roadside === true && roadsideCfg) {
+      this.roadsideGroup = createRoadsideMesh(roadsideCfg, simSettings.graphics, this.disposer);
+      this.scene.add(this.roadsideGroup);
     }
 
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
@@ -238,12 +247,16 @@ export class TrolleybusRenderer {
     textures: number;
     calls: number;
     triangles: number;
+    programs?: number;
+    roadsideInstances?: number;
   }): void {
+    out.roadsideInstances = this.getRoadsideInstanceCount();
     if (!this.renderer) {
       out.geometries = 0;
       out.textures = 0;
       out.calls = 0;
       out.triangles = 0;
+      out.programs = 0;
       return;
     }
     const info = this.renderer.info;
@@ -251,6 +264,7 @@ export class TrolleybusRenderer {
     out.textures = info.memory.textures;
     out.calls = info.render.calls;
     out.triangles = info.render.triangles;
+    out.programs = info.programs ? info.programs.length : 0;
   }
 
   public getSunLight(): THREE.DirectionalLight {
@@ -299,6 +313,22 @@ export class TrolleybusRenderer {
 
   public getWireGraphDebugGroup(): THREE.Group | null {
     return this.wireGraphDebugGroup;
+  }
+
+  public getRoadsideGroup(): THREE.Group | null {
+    return this.roadsideGroup;
+  }
+
+  public getRoadsideInstanceCount(): number {
+    if (!this.roadsideGroup) return 0;
+    let total = 0;
+    for (let i = 0; i < this.roadsideGroup.children.length; i++) {
+      const child = this.roadsideGroup.children[i];
+      if (child instanceof THREE.InstancedMesh) {
+        total += child.count;
+      }
+    }
+    return total;
   }
 
   public getSceneChildCount(): number {

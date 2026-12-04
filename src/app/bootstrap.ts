@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   validateCatenaryConfig,
+  validateRoadsideConfig,
   validateRouteConfig,
   validateSimSettingsConfig,
   validateStopsConfig,
@@ -11,7 +12,9 @@ import { SimulationCore } from '@core/index';
 import { KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import { DerailSoundPlayer, DerailToast, TrolleybusRenderer } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
+import roadsideRaw from '../../configs/roadside.json';
 import route1Raw from '../../configs/routes/route-1.json';
+import simSettingsDebugRoadsideRaw from '../../configs/sim-settings.debug-roadside.json';
 import simSettingsRaw from '../../configs/sim-settings.json';
 import stopsRaw from '../../configs/stops.json';
 import ziu9Raw from '../../configs/vehicles/ziu9.example.json';
@@ -26,12 +29,18 @@ import { FixedSimClock, SwitchTraversalSystem } from './switch-traversal-system'
 
 export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
   // 1. Валидация конфигов в runtime перед стартом физики и рендера.
+  const useDebugRoadside =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('debugRoadside') === '1';
   const vehicleCfg = validateTrolleybusConfig(ziu9Raw);
-  const simSettings = validateSimSettingsConfig(simSettingsRaw);
+  const simSettings = validateSimSettingsConfig(
+    useDebugRoadside ? simSettingsDebugRoadsideRaw : simSettingsRaw
+  );
   const catenaryCfg = validateCatenaryConfig(catenaryRaw);
   const stopsCfg = validateStopsConfig(stopsRaw);
   const routeCfg = validateRouteConfig(route1Raw, stopsCfg);
   const wireGraphCfg = validateWireGraphConfig(demoWireGraphRaw);
+  const roadsideCfg = validateRoadsideConfig(roadsideRaw);
 
   // 2. Асинхронная инициализация Rapier WASM.
   await RAPIER.init();
@@ -52,7 +61,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     simSettings,
     catenaryCfg,
     stopsCfg,
-    wireGraphCfg
+    wireGraphCfg,
+    roadsideCfg
   );
   const poleSound = new PoleSoundPlayer();
   const derailSound = new DerailSoundPlayer(
@@ -126,59 +136,70 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     }
   });
 
-  hud = new DebugHud({
-    onCycleCamera: () => {
-      poleSound.unlock();
-      renderer.cycleCameraMode();
-    },
-    onTopDownCamera: () => {
-      poleSound.unlock();
-      renderer.setCameraMode('top-down');
-    },
-    onToggleDoors: () => {
-      poleSound.unlock();
-      input.onKeyDown('KeyE', false);
-      input.onKeyUp('KeyE');
-    },
-    onToggleFullscreen: () => {
-      poleSound.unlock();
-      toggleFullscreen();
-    },
-    onToggleTouchControls: () => {
-      poleSound.unlock();
-      const next = touchControls?.toggleVisible() ?? false;
-      hud?.setTouchControlsState(next);
-    },
-    onToggleShadows: () => {
-      poleSound.unlock();
-      const next = renderer.setShadowsEnabled(!renderer.isShadowsEnabled());
-      hud?.setShadowsState(next);
-    },
-    onToggleSound: () => {
-      const next = derailSound.setEnabled(!derailSound.isEnabled());
-      if (next) {
+  hud = new DebugHud(
+    {
+      onCycleCamera: () => {
         poleSound.unlock();
-        derailSound.unlock();
-      }
-      hud?.setSoundState(next);
+        renderer.cycleCameraMode();
+      },
+      onTopDownCamera: () => {
+        poleSound.unlock();
+        renderer.setCameraMode('top-down');
+      },
+      onToggleDoors: () => {
+        poleSound.unlock();
+        input.onKeyDown('KeyE', false);
+        input.onKeyUp('KeyE');
+      },
+      onToggleFullscreen: () => {
+        poleSound.unlock();
+        toggleFullscreen();
+      },
+      onToggleTouchControls: () => {
+        poleSound.unlock();
+        const next = touchControls?.toggleVisible() ?? false;
+        hud?.setTouchControlsState(next);
+      },
+      onToggleShadows: () => {
+        poleSound.unlock();
+        const next = renderer.setShadowsEnabled(!renderer.isShadowsEnabled());
+        hud?.setShadowsState(next);
+      },
+      onToggleSound: () => {
+        const next = derailSound.setEnabled(!derailSound.isEnabled());
+        if (next) {
+          poleSound.unlock();
+          derailSound.unlock();
+        }
+        hud?.setSoundState(next);
+      },
+      onReattachPoles: () => {
+        poleSound.unlock();
+        input.onKeyDown('KeyP', false);
+        input.onKeyUp('KeyP');
+      },
+      onLowerPoles: () => {
+        poleSound.unlock();
+        input.onKeyDown('KeyO', false);
+        input.onKeyUp('KeyO');
+      },
+      onResetVehicle: resetVehicle
     },
-    onReattachPoles: () => {
-      poleSound.unlock();
-      input.onKeyDown('KeyP', false);
-      input.onKeyUp('KeyP');
-    },
-    onLowerPoles: () => {
-      poleSound.unlock();
-      input.onKeyDown('KeyO', false);
-      input.onKeyUp('KeyO');
-    },
-    onResetVehicle: resetVehicle
-  });
+    { debugHudEnabled: simSettings.graphics?.debugHud === true }
+  );
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
   hud.setSoundState(derailSound.isEnabled());
 
-  const renderStats = { geometries: 0, textures: 0, calls: 0, triangles: 0, shadowsEnabled: true };
+  const renderStats = {
+    geometries: 0,
+    textures: 0,
+    calls: 0,
+    triangles: 0,
+    programs: 0,
+    roadsideInstances: 0,
+    shadowsEnabled: true
+  };
 
   loop = new GameLoop(core.getFixedDtSec(), simSettings.maxFrameDeltaSec, {
     onStep: () => {

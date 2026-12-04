@@ -41,6 +41,10 @@ describe('JSON Schema validation of configs', () => {
     const data = readJson('configs/sim-settings.json');
     const ok = validate(data);
     expect(ok, JSON.stringify(validate.errors)).toBe(true);
+
+    const debugRoadsideData = readJson('configs/sim-settings.debug-roadside.json');
+    const okDebug = validate(debugRoadsideData);
+    expect(okDebug, JSON.stringify(validate.errors)).toBe(true);
   });
 
   it('validates stops.json against stops.schema.json', () => {

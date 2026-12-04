@@ -22,4 +22,5 @@ export {
   generateRoadsideDescriptors,
   generateRoadsideIfEnabled
 } from './world/roadside-generator';
+export { createRoadsideMesh, ROADSIDE_CATEGORIES } from './world/roadside-renderer';
 export { TrolleybusRenderer } from './trolleybus-renderer';

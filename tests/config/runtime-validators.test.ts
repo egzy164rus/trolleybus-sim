@@ -278,7 +278,14 @@ describe('Runtime config invariant validators (anti-mirroring & geometry)', () =
     expect(roadsideCfg.zones).toHaveLength(1);
 
     const sim = validateSimSettingsConfig(cloneJson('configs/sim-settings.json'));
+    expect(sim.graphics?.debugHud).toBe(false);
     expect(sim.graphics?.roadside).toBe(false);
+
+    const debugRoadsideSim = validateSimSettingsConfig(
+      cloneJson('configs/sim-settings.debug-roadside.json')
+    );
+    expect(debugRoadsideSim.graphics?.debugHud).toBe(true);
+    expect(debugRoadsideSim.graphics?.roadside).toBe(true);
     expect(sim.graphics?.roadsideBudget).toEqual({
       maxInstancesPerCategory: 600,
       maxDrawCalls: 12,

@@ -41,6 +41,7 @@ for (const file of readdirSync(join(root, 'configs/catenary')).filter((f) => f.e
 }
 
 checkFile('configs/sim-settings.json', validators.simSettings);
+checkFile('configs/sim-settings.debug-roadside.json', validators.simSettings);
 checkFile('configs/stops.json', validators.stops);
 checkFile('configs/roadside.json', validators.roadside);
 

@@ -33,6 +33,7 @@ export interface GraphicsSettingsConfig {
   readonly shadowMapSize: number;
   readonly shadowMapType: ShadowMapTypeSetting;
   readonly debugWireGraph?: boolean;
+  readonly debugHud?: boolean;
   readonly roadside?: boolean;
   readonly roadsideBudget?: RoadsideBudgetConfig;
 }
