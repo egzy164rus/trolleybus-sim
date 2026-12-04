@@ -88,9 +88,9 @@ export class StopsAndDoorsSubsystem {
 
     this.passengerMassKgPerPerson = stopsCfg?.passengerMassKgPerPerson ?? 75;
     this.boardingRatePerSec = stopsCfg?.boardingRatePerSec ?? 2;
-    this.maxPassengers = Math.max(
-      0,
-      Math.floor(vehicleCfg.mass.maxPassengerMassKg / this.passengerMassKgPerPerson)
+    this.maxPassengers = Math.min(
+      50,
+      Math.max(0, Math.floor(vehicleCfg.mass.maxPassengerMassKg / this.passengerMassKgPerPerson))
     );
     this.passengersOnBoard = Math.min(this.maxPassengers, Math.max(0, initialPassengers));
     this.totalPassengersServed = this.passengersOnBoard;
@@ -350,7 +350,12 @@ export class StopsAndDoorsSubsystem {
     }
 
     const doorInterlockActive = maxOpenRatio > 0.01;
-    if (doorInterlockActive && rawThrottle > 0.1 && simTimeSec >= this.nextTractionPenaltyAtSec) {
+    const isMovingWithOpenDoors = Math.abs(forwardSpeedMps) > 1 / 3.6;
+    if (
+      doorInterlockActive &&
+      (rawThrottle > 0.1 || isMovingWithOpenDoors) &&
+      simTimeSec >= this.nextTractionPenaltyAtSec
+    ) {
       this.nextTractionPenaltyAtSec = simTimeSec + 1.5;
       this.ratingScore = Math.max(0, this.ratingScore - 5);
       eventsOut.push({
@@ -359,8 +364,13 @@ export class StopsAndDoorsSubsystem {
       });
     }
 
-    // Посадка и высадка пассажиров (со скоростью boardingRatePerSec) при открытых дверях.
-    if (activeStop !== null && this.targetOpenRatio === 1 && minOpenRatio >= 0.8) {
+    // Посадка и высадка пассажиров (со скоростью boardingRatePerSec) при открытых дверях и скорости < 1 км/ч.
+    if (
+      activeStop !== null &&
+      this.targetOpenRatio === 1 &&
+      minOpenRatio >= 0.8 &&
+      Math.abs(forwardSpeedMps) < 1 / 3.6
+    ) {
       const hasWork =
         this.pendingAlight > 0 ||
         (this.pendingBoard > 0 &&
@@ -398,6 +408,7 @@ export class StopsAndDoorsSubsystem {
     stopStateOut.inStopZone = activeStop !== null;
     stopStateOut.waitingPassengers = displayStop ? displayStop.waitingPassengers : 0;
     stopStateOut.passengersOnBoard = this.passengersOnBoard;
+    stopStateOut.maxPassengers = this.maxPassengers;
     stopStateOut.passengerMassKg = passengerMassKg;
     stopStateOut.bumperErrorM = activeStop ? activeStopSFront : this.lastBumperErrorM;
     stopStateOut.lastStopResult = this.lastStopResult;

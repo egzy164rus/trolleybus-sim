@@ -20,6 +20,7 @@ export type { RouteConfig, RouteStopScheduleConfig } from './types/route';
 export type {
   RoadsideBudgetConfig,
   ComfortThresholdsConfig,
+  EnvironmentSettingsConfig,
   GraphicsSettingsConfig,
   PoleReverseRuleConfig,
   ScoringWeightsConfig,
@@ -27,6 +28,7 @@ export type {
   SimSettingsConfig,
   SoundConfig,
   SwitchTraversalConfig,
+  VehicleLiverySetting,
   VehicleModelSetting,
   VehicleVisualSettingsConfig
 } from './types/sim-settings';

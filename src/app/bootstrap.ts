@@ -14,7 +14,7 @@ import {
   SimulationCore,
   wireGraphToCatenaryConfig
 } from '@core/index';
-import { KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
+import { InputSmoother, KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import { DerailSoundPlayer, DerailToast, TrolleybusRenderer } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
@@ -120,6 +120,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       })
     : null;
   const input = new KeyboardInputSource();
+  const inputSmoother = new InputSmoother();
   const renderer = new TrolleybusRenderer(
     canvas,
     vehicleCfg,
@@ -186,6 +187,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     announcerSound.cancel();
     routeHud.reset();
     input.reset();
+    inputSmoother.reset();
     touchControls?.reset();
     loop?.resetAccumulator();
     hud?.reset();
@@ -316,6 +318,18 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         poleSound.unlock();
         return renderer.toggleVehicleModel();
       },
+      onToggleLivery: () => {
+        poleSound.unlock();
+        return renderer.cycleVehicleLivery();
+      },
+      onToggleDayNight: () => {
+        poleSound.unlock();
+        return renderer.toggleDayNight();
+      },
+      onToggleWeather: () => {
+        poleSound.unlock();
+        return renderer.toggleWeather();
+      },
       onTestSound: () => {
         poleSound.unlock();
         derailSound.unlock();
@@ -342,6 +356,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   hud.setWipersState(renderer.isWipersEnabled());
   hud.setTurnSignalState(renderer.getTurnSignalState());
   hud.setVehicleModelState(renderer.getVehicleModelType());
+  hud.setVehicleLiveryState(renderer.getVehicleLivery());
+  hud.setDayNightState(renderer.getEnvironmentSystem().getDayNightMode());
+  hud.setWeatherState(renderer.getEnvironmentSystem().getWeatherMode());
+  renderer.setAutoHeadlightsCallback((enabled) => {
+    hud?.setHeadlightsState(enabled);
+  });
 
   const renderStats = {
     geometries: 0,
@@ -365,7 +385,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
             brake: Math.max(kbRaw.brake, touchAxes.brake)
           }
         : kbRaw;
-      const cmd = mapRawInputToSimCommand(mergedRaw);
+      const smoothedRaw = inputSmoother.step(mergedRaw, core.getFixedDtSec());
+      const cmd = mapRawInputToSimCommand(smoothedRaw);
       const { curr } = core.step(cmd);
       simClock.advance(core.getFixedDtSec());
       switchTraversalSystem?.step(curr);
@@ -443,6 +464,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       renderer.render();
       renderer.getRenderMemoryStats(renderStats);
       renderStats.shadowsEnabled = renderer.isShadowsEnabled();
+      hud?.setDayNightState(renderer.getEnvironmentSystem().getDayNightMode());
+      hud?.setWeatherState(renderer.getEnvironmentSystem().getWeatherMode());
       hud?.update(curr, renderer.getCameraMode(), renderStats);
       touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
     }

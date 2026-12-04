@@ -7,12 +7,23 @@ import { PoleVisualAnimator } from '../trolleybus/pole-visual';
 import {
   type LoadedVehicleModel,
   type ModelDoorNode,
-  loadVehicleModel
+  loadVehicleRawScene,
+  prepareLoadedVehicleScene
 } from './model-loader';
 import { buildProceduralSinaraModel } from './procedural-sinara';
 
 export type TurnSignalState = 'off' | 'left' | 'right' | 'hazard';
-export type VehicleModelType = 'ziu9' | 'sinara';
+export type VehicleModelType = 'ziu9' | 'articulated' | 'sinara';
+export type VehicleLiveryType = 'classic' | 'modern' | 'eco';
+
+export const LIVERY_PALETTE: Record<
+  VehicleLiveryType,
+  { readonly bodyMainHex: number; readonly skirtAccentHex: number; readonly label: string }
+> = {
+  classic: { bodyMainHex: 0xc81e1e, skirtAccentHex: 0xa8091e, label: 'Классика' },
+  modern: { bodyMainHex: 0x1d4ed8, skirtAccentHex: 0x0284c7, label: 'Модерн' },
+  eco: { bodyMainHex: 0x15803d, skirtAccentHex: 0x16a34a, label: 'Эко' }
+};
 
 interface WheelVisual {
   readonly id: string;
@@ -85,7 +96,13 @@ export class TrolleybusVisual {
   private lastSteeringAngleApplied = 0;
 
   private requestedModelType: VehicleModelType;
+  private liveryType: VehicleLiveryType;
+  private readonly cfg: TrolleybusConfig;
+  private readonly disposer: RenderDisposer;
+  private readonly fallbackStripeMat: THREE.MeshStandardMaterial;
+  private rawZiuScene: THREE.Object3D | null = null;
   private ziuModel: LoadedVehicleModel | null = null;
+  private articulatedModel: LoadedVehicleModel | null = null;
   private readonly sinaraModel: LoadedVehicleModel;
   private activeModel: LoadedVehicleModel | null = null;
   private readonly modelWheels: BoundModelWheel[] = [];
@@ -119,9 +136,13 @@ export class TrolleybusVisual {
   public constructor(
     cfg: TrolleybusConfig,
     disposer: RenderDisposer,
-    initialModelType: VehicleModelType = 'ziu9'
+    initialModelType: VehicleModelType = 'ziu9',
+    initialLiveryType: VehicleLiveryType = 'classic'
   ) {
+    this.cfg = cfg;
+    this.disposer = disposer;
     this.requestedModelType = initialModelType;
+    this.liveryType = initialLiveryType;
     this.root = new THREE.Group();
     this.root.name = 'trolleybus-visual-root';
 
@@ -178,8 +199,9 @@ export class TrolleybusVisual {
       new THREE.BoxGeometry(dim.width + 0.02, 0.45, dim.length + 0.02)
     );
     const stripeMat = disposer.track(
-      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.6 })
+      new THREE.MeshStandardMaterial({ color: 0xc81e1e, roughness: 0.6 })
     );
+    this.fallbackStripeMat = stripeMat;
     const stripeMesh = new THREE.Mesh(stripeGeo, stripeMat);
     stripeMesh.position.set(bodyCenterX, dim.floorHeight + 0.55, bodyCenterZ);
     this.fallbackBodyGroup.add(stripeMesh);
@@ -375,7 +397,7 @@ export class TrolleybusVisual {
       p.shoeMesh.castShadow = false;
     }
 
-    // 1. Создаём процедурную модель Синары сразу (готова синхронно, без сети)
+    // 1. Создаём процедурную модель Синары (скрыта, оставлена только для совместимости / deepDebug)
     this.sinaraModel = buildProceduralSinaraModel(cfg, disposer);
     this.sinaraModel.group.visible = false;
     this.chassisGroup.add(this.sinaraModel.group);
@@ -384,20 +406,46 @@ export class TrolleybusVisual {
       this.activateModel(this.sinaraModel, 'sinara');
     }
 
-    // 2. Асинхронно загружаем GLB-модель ЗиУ-682
-    this.readyPromise = loadVehicleModel(DEFAULT_MODEL_URL, cfg, disposer).then((loaded) => {
-      if (!loaded || this.disposed) return;
-      this.ziuModel = loaded;
-      loaded.group.visible = false;
-      this.chassisGroup.add(loaded.group);
-      if (this.requestedModelType === 'ziu9') {
-        this.activateModel(loaded, 'ziu9');
+    // 2. Асинхронно загружаем GLB-модель ЗиУ-682 один раз и строим ziu9 / articulated из её клонов
+    this.readyPromise = loadVehicleRawScene(DEFAULT_MODEL_URL).then((raw) => {
+      if (!raw || this.disposed) return;
+      this.rawZiuScene = raw;
+
+      const ziu = prepareLoadedVehicleScene(raw.clone(true), cfg, disposer, {
+        articulated: false
+      });
+      this.ziuModel = ziu;
+      ziu.group.visible = false;
+      this.chassisGroup.add(ziu.group);
+      this.applyLiveryToModel(ziu, this.liveryType);
+
+      if (this.requestedModelType === 'articulated') {
+        const art = this.ensureArticulatedModel();
+        if (art) this.activateModel(art, 'articulated');
+      } else if (this.requestedModelType === 'ziu9') {
+        this.activateModel(ziu, 'ziu9');
       }
     });
+
+    this.setLivery(this.liveryType);
+  }
+
+  private ensureArticulatedModel(): LoadedVehicleModel | null {
+    if (this.articulatedModel) return this.articulatedModel;
+    if (!this.rawZiuScene) return null;
+    const art = prepareLoadedVehicleScene(this.rawZiuScene.clone(true), this.cfg, this.disposer, {
+      articulated: true
+    });
+    this.articulatedModel = art;
+    art.group.visible = false;
+    this.chassisGroup.add(art.group);
+    this.applyLiveryToModel(art, this.liveryType);
+    return art;
   }
 
   private activateModel(model: LoadedVehicleModel | null, type: VehicleModelType): void {
     if (this.ziuModel) this.ziuModel.group.visible = false;
+    if (this.articulatedModel) this.articulatedModel.group.visible = false;
     this.sinaraModel.group.visible = false;
 
     this.activeModel = model;
@@ -464,10 +512,46 @@ export class TrolleybusVisual {
     this.requestedModelType = type;
     if (type === 'sinara') {
       this.activateModel(this.sinaraModel, 'sinara');
+    } else if (type === 'articulated') {
+      const art = this.ensureArticulatedModel();
+      this.activateModel(art, 'articulated');
     } else {
       this.activateModel(this.ziuModel, 'ziu9');
     }
     return this.requestedModelType;
+  }
+
+  private applyLiveryToModel(model: LoadedVehicleModel | null, livery: VehicleLiveryType): void {
+    if (!model?.liveryMaterials) return;
+    const palette = LIVERY_PALETTE[livery];
+    for (const mat of model.liveryMaterials.bodyMain) {
+      mat.color.setHex(palette.bodyMainHex);
+      mat.needsUpdate = true;
+    }
+    for (const mat of model.liveryMaterials.skirtAccent) {
+      mat.color.setHex(palette.skirtAccentHex);
+      mat.needsUpdate = true;
+    }
+  }
+
+  public getLivery(): VehicleLiveryType {
+    return this.liveryType;
+  }
+
+  public setLivery(livery: VehicleLiveryType): VehicleLiveryType {
+    this.liveryType = livery;
+    const palette = LIVERY_PALETTE[livery];
+    this.fallbackStripeMat.color.setHex(palette.bodyMainHex);
+    this.applyLiveryToModel(this.ziuModel, livery);
+    this.applyLiveryToModel(this.articulatedModel, livery);
+    return this.liveryType;
+  }
+
+  public cycleLivery(): VehicleLiveryType {
+    const order: readonly VehicleLiveryType[] = ['classic', 'modern', 'eco'];
+    const idx = order.indexOf(this.liveryType);
+    const next = order[(idx + 1) % order.length] ?? 'classic';
+    return this.setLivery(next);
   }
 
   public whenReady(): Promise<void> {
@@ -479,7 +563,7 @@ export class TrolleybusVisual {
   }
 
   private applyHeadlightsEmissive(enabled: boolean): void {
-    const models = [this.ziuModel, this.sinaraModel];
+    const models = [this.ziuModel, this.articulatedModel, this.sinaraModel];
     for (let mIdx = 0; mIdx < models.length; mIdx++) {
       const m = models[mIdx];
       if (!m) continue;
@@ -677,6 +761,22 @@ export class TrolleybusVisual {
           mw.spinGroup.quaternion.set(0, 0, Math.sin(halfSpin), Math.cos(halfSpin));
         } else {
           mw.spinGroup.quaternion.set(Math.sin(halfSpin), 0, 0, Math.cos(halfSpin));
+        }
+      }
+      if (this.activeModel.extraSpinGroups && this.activeModel.extraSpinGroups.length > 0) {
+        const rearPrev = prev.wheels[2] ?? prev.wheels[0]!;
+        const rearCurr = curr.wheels[2] ?? curr.wheels[0]!;
+        const rearSpin =
+          (rearPrev.spinAngleRad + (rearCurr.spinAngleRad - rearPrev.spinAngleRad) * alpha) *
+          spinSign;
+        const halfRearSpin = rearSpin * 0.5;
+        for (let i = 0; i < this.activeModel.extraSpinGroups.length; i++) {
+          const eg = this.activeModel.extraSpinGroups[i]!;
+          if (spinAxis === 'z') {
+            eg.quaternion.set(0, 0, Math.sin(halfRearSpin), Math.cos(halfRearSpin));
+          } else {
+            eg.quaternion.set(Math.sin(halfRearSpin), 0, 0, Math.cos(halfRearSpin));
+          }
         }
       }
     }

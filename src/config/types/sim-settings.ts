@@ -64,10 +64,17 @@ export interface SoundConfig {
   readonly enabled: boolean;
 }
 
-export type VehicleModelSetting = 'ziu9' | 'sinara';
+export type VehicleModelSetting = 'ziu9' | 'articulated' | 'sinara';
+export type VehicleLiverySetting = 'classic' | 'modern' | 'eco';
 
 export interface VehicleVisualSettingsConfig {
   readonly model: VehicleModelSetting;
+  readonly livery?: VehicleLiverySetting;
+}
+
+export interface EnvironmentSettingsConfig {
+  readonly timeScale: number;
+  readonly dynamicWeather: boolean;
 }
 
 export interface SimSettingsConfig {
@@ -84,4 +91,5 @@ export interface SimSettingsConfig {
   readonly switchTraversal?: SwitchTraversalConfig;
   readonly sound?: SoundConfig;
   readonly vehicle?: VehicleVisualSettingsConfig;
+  readonly environment?: EnvironmentSettingsConfig;
 }

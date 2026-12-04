@@ -20,10 +20,20 @@ import { CameraController } from './camera/camera-controller';
 import { type CameraMode, CameraRig } from './camera/camera-rig';
 import { createDirectionalAxesGizmo } from './debug/axes-gizmo';
 import { RenderDisposer } from './memory/disposer';
-import { type TurnSignalState, TrolleybusVisual, type VehicleModelType } from './vehicle/trolleybus-mesh';
+import {
+  type TurnSignalState,
+  TrolleybusVisual,
+  type VehicleLiveryType,
+  type VehicleModelType
+} from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createCityRoadMesh } from './world/city-road-renderer';
 import { createCityZoneMesh } from './world/city-zone-renderer';
+import {
+  type DayNightMode,
+  EnvironmentSystem,
+  type WeatherMode
+} from './world/environment-system';
 import { createGroundMesh } from './world/ground-mesh';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
@@ -43,6 +53,7 @@ export class TrolleybusRenderer {
   private readonly shadowProfile: ResolvedShadowProfile;
   private readonly sky: Sky;
   private readonly sun: THREE.DirectionalLight;
+  private readonly hemi: THREE.HemisphereLight;
   private readonly sunOffset = new THREE.Vector3(24, 38, 18);
   private readonly groundGroup: THREE.Group;
   private readonly catenaryVisual: CatenaryVisual | null = null;
@@ -51,10 +62,14 @@ export class TrolleybusRenderer {
   private readonly roadsideGroup: THREE.Group | null = null;
   private readonly cityRoadGroup: THREE.Group | null = null;
   private readonly cityZoneGroup: THREE.Group | null = null;
+  private readonly environmentSystem: EnvironmentSystem;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private readonly cameraController: CameraController | null = null;
   private shadowsEnabled: boolean;
+  private lastEnvWallMs = 0;
+  private lastEnvSimS = -1;
+  private onAutoHeadlightsChange: ((enabled: boolean) => void) | undefined = undefined;
 
   public constructor(
     canvas: HTMLCanvasElement | null,
@@ -113,8 +128,8 @@ export class TrolleybusRenderer {
     }
     this.scene.add(this.sky);
 
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 1.15);
-    this.scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 1.15);
+    this.scene.add(this.hemi);
 
     // Солнечный свет с компактным динамическим shadow-фрустумом ±28 м вокруг троллейбуса
     this.sun = new THREE.DirectionalLight(0xfff7ed, 2.2);
@@ -188,9 +203,23 @@ export class TrolleybusRenderer {
     this.vehicleVisual = new TrolleybusVisual(
       vehicleCfg,
       this.disposer,
-      simSettings.vehicle?.model ?? 'ziu9'
+      simSettings.vehicle?.model ?? 'ziu9',
+      simSettings.vehicle?.livery ?? 'classic'
     );
     this.scene.add(this.vehicleVisual.root);
+
+    this.environmentSystem = new EnvironmentSystem({
+      scene: this.scene,
+      sky: this.sky,
+      sun: this.sun,
+      hemi: this.hemi,
+      sunOffset: this.sunOffset,
+      disposer: this.disposer,
+      groundGroup: this.groundGroup,
+      cityRoadGroup: this.cityRoadGroup,
+      timeScale: simSettings.environment?.timeScale ?? 1.0,
+      dynamicWeather: simSettings.environment?.dynamicWeather ?? true
+    });
 
     this.cameraRig = new CameraRig(this.camera, vehicleCfg, simSettings.groundY);
     if (
@@ -255,8 +284,41 @@ export class TrolleybusRenderer {
 
   public toggleVehicleModel(): VehicleModelType {
     const next: VehicleModelType =
-      this.vehicleVisual.getVehicleModelType() === 'ziu9' ? 'sinara' : 'ziu9';
+      this.vehicleVisual.getVehicleModelType() === 'ziu9' ? 'articulated' : 'ziu9';
     return this.vehicleVisual.setVehicleModel(next);
+  }
+
+  public getVehicleLivery(): VehicleLiveryType {
+    return this.vehicleVisual.getLivery();
+  }
+
+  public setVehicleLivery(livery: VehicleLiveryType): VehicleLiveryType {
+    return this.vehicleVisual.setLivery(livery);
+  }
+
+  public cycleVehicleLivery(): VehicleLiveryType {
+    return this.vehicleVisual.cycleLivery();
+  }
+
+  public getEnvironmentSystem(): EnvironmentSystem {
+    return this.environmentSystem;
+  }
+
+  public toggleDayNight(): DayNightMode {
+    const mode = this.environmentSystem.toggleDayNight();
+    if (mode === 'night' && !this.vehicleVisual.isHeadlightsEnabled()) {
+      this.vehicleVisual.setHeadlightsEnabled(true);
+      this.onAutoHeadlightsChange?.(true);
+    }
+    return mode;
+  }
+
+  public toggleWeather(): WeatherMode {
+    return this.environmentSystem.toggleWeather();
+  }
+
+  public setAutoHeadlightsCallback(cb: ((enabled: boolean) => void) | undefined): void {
+    this.onAutoHeadlightsChange = cb;
   }
 
   public getDoorLeafCount(): number {
@@ -323,7 +385,28 @@ export class TrolleybusRenderer {
    * Строго без аллокаций в кадре.
    */
   public update(prev: SimSnapshot, curr: SimSnapshot, alpha: number): void {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const wallDtSec =
+      this.lastEnvWallMs > 0
+        ? Math.max(0, Math.min(0.1, (nowMs - this.lastEnvWallMs) / 1000))
+        : 0.016;
+    this.lastEnvWallMs = nowMs;
+    const interpSimS = prev.simTimeSec + (curr.simTimeSec - prev.simTimeSec) * alpha;
+    const simDtSec =
+      this.lastEnvSimS >= 0 ? Math.max(0, Math.min(0.1, interpSimS - this.lastEnvSimS)) : 0;
+    this.lastEnvSimS = interpSimS;
+    const envDtSec = Math.max(wallDtSec, simDtSec);
+
     this.vehicleVisual.update(prev, curr, alpha);
+    const envRes = this.environmentSystem.update(
+      envDtSec,
+      this.vehicleVisual.chassisGroup.position
+    );
+    if (envRes.autoEnableHeadlights && !this.vehicleVisual.isHeadlightsEnabled()) {
+      this.vehicleVisual.setHeadlightsEnabled(true);
+      this.onAutoHeadlightsChange?.(true);
+    }
+
     this.catenaryVisual?.updateSwitches(curr.switches);
     this.cameraRig.update(
       this.vehicleVisual.chassisGroup.position,

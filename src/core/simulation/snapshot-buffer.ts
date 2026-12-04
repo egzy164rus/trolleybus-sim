@@ -71,6 +71,7 @@ export interface MutableStopPassengerSnapshot {
   inStopZone: boolean;
   waitingPassengers: number;
   passengersOnBoard: number;
+  maxPassengers: number;
   passengerMassKg: number;
   bumperErrorM: number;
   lastStopResult: StopAccuracyResult;
@@ -235,6 +236,7 @@ function createEmptySnapshot(
       inStopZone: false,
       waitingPassengers: 0,
       passengersOnBoard: 0,
+      maxPassengers: 50,
       passengerMassKg: 0,
       bumperErrorM: 0,
       lastStopResult: 'none',
@@ -372,6 +374,7 @@ function copySnapshotInto(dst: MutableSimSnapshot, src: MutableSimSnapshot): voi
   ds.inStopZone = ss.inStopZone;
   ds.waitingPassengers = ss.waitingPassengers;
   ds.passengersOnBoard = ss.passengersOnBoard;
+  ds.maxPassengers = ss.maxPassengers;
   ds.passengerMassKg = ss.passengerMassKg;
   ds.bumperErrorM = ss.bumperErrorM;
   ds.lastStopResult = ss.lastStopResult;

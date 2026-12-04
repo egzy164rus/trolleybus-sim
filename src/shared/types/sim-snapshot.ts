@@ -55,6 +55,7 @@ export interface StopPassengerSnapshot {
   readonly inStopZone: boolean;
   readonly waitingPassengers: number;
   readonly passengersOnBoard: number;
+  readonly maxPassengers?: number;
   readonly passengerMassKg: number;
   readonly bumperErrorM: number;
   readonly lastStopResult: StopAccuracyResult;

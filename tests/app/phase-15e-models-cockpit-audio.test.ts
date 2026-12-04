@@ -225,10 +225,12 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
       // Руль повернулся пропорционально углу поворота
       expect(Math.abs(renderer.getSteeringWheelAngleRad())).toBeGreaterThan(1.0);
 
-      // Живое переключение Синара <-> ЗиУ-9
-      expect(renderer.toggleVehicleModel()).toBe('ziu9');
+      // Живое переключение моделей через setVehicleModel и toggleVehicleModel (ЗиУ-682 <-> Гармошка)
+      expect(renderer.setVehicleModel('ziu9')).toBe('ziu9');
       expect(renderer.getVehicleModelType()).toBe('ziu9');
-      expect(renderer.toggleVehicleModel()).toBe('sinara');
+      expect(renderer.toggleVehicleModel()).toBe('articulated');
+      expect(renderer.getVehicleModelType()).toBe('articulated');
+      expect(renderer.setVehicleModel('sinara')).toBe('sinara');
       expect(renderer.getVehicleModelType()).toBe('sinara');
     } finally {
       renderer.dispose();

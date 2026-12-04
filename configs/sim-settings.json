@@ -44,6 +44,11 @@
     "enabled": true
   },
   "vehicle": {
-    "model": "ziu9"
+    "model": "ziu9",
+    "livery": "classic"
+  },
+  "environment": {
+    "timeScale": 1.0,
+    "dynamicWeather": true
   }
 }

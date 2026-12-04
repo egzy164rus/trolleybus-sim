@@ -1,4 +1,11 @@
-import type { CameraMode, TurnSignalState, VehicleModelType } from '@render/index';
+import type {
+  CameraMode,
+  DayNightMode,
+  TurnSignalState,
+  VehicleLiveryType,
+  VehicleModelType,
+  WeatherMode
+} from '@render/index';
 import type { PoleDewireReason, SimSnapshot } from '@shared/index';
 
 export interface DebugHudCallbacks {
@@ -14,6 +21,9 @@ export interface DebugHudCallbacks {
   readonly onToggleTurnSignalLeft?: () => void;
   readonly onToggleTurnSignalRight?: () => void;
   readonly onToggleModel?: () => VehicleModelType;
+  readonly onToggleLivery?: () => VehicleLiveryType;
+  readonly onToggleDayNight?: () => DayNightMode;
+  readonly onToggleWeather?: () => WeatherMode;
   readonly onTestSound?: () => void;
   readonly onReattachPoles: () => void;
   readonly onLowerPoles?: () => void;
@@ -324,6 +334,8 @@ export class DebugHud {
   private readonly tractionEl: HTMLSpanElement;
   private readonly gearEl: HTMLSpanElement;
   private readonly polesEl: HTMLSpanElement;
+  private readonly passengersEl: HTMLSpanElement;
+  private readonly ratingEl: HTMLSpanElement;
   private readonly routeEl: HTMLSpanElement;
 
   private readonly turnLeftBtn: HTMLButtonElement;
@@ -346,6 +358,9 @@ export class DebugHud {
   private readonly toggleTouchBtn: HTMLButtonElement | null = null;
   private readonly toggleShadowsBtn: HTMLButtonElement | null = null;
   private readonly toggleModelBtn: HTMLButtonElement | null = null;
+  private readonly toggleLiveryBtn: HTMLButtonElement | null = null;
+  private readonly toggleDayNightBtn: HTMLButtonElement | null = null;
+  private readonly toggleWeatherBtn: HTMLButtonElement | null = null;
   private readonly testSoundBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureEl: HTMLDivElement | null = null;
@@ -423,6 +438,19 @@ export class DebugHud {
     this.polesEl.style.color = '#cbd5e1';
     this.polesEl.textContent = 'Л✓ П✓';
 
+    this.passengersEl = document.createElement('span');
+    this.passengersEl.dataset.hudMetric = 'passengers';
+    this.passengersEl.style.color = '#e2e8f0';
+    this.passengersEl.style.fontVariantNumeric = 'tabular-nums';
+    this.passengersEl.textContent = 'Пассажиры: 0/50';
+
+    this.ratingEl = document.createElement('span');
+    this.ratingEl.dataset.hudMetric = 'rating';
+    this.ratingEl.style.color = '#86efac';
+    this.ratingEl.style.fontWeight = '700';
+    this.ratingEl.style.fontVariantNumeric = 'tabular-nums';
+    this.ratingEl.textContent = 'Рейт: 100%';
+
     this.routeEl = document.createElement('span');
     this.routeEl.style.color = '#bae6fd';
     this.routeEl.style.fontSize = '11px';
@@ -433,6 +461,8 @@ export class DebugHud {
       this.gearEl,
       this.tractionEl,
       this.polesEl,
+      this.passengersEl,
+      this.ratingEl,
       this.routeEl
     );
     topRow.appendChild(this.telemetryBar);
@@ -554,13 +584,34 @@ export class DebugHud {
       this.toggleShadowsBtn = this.makeDebugButton('Тени: ВКЛ', () =>
         callbacks.onToggleShadows?.()
       );
-      this.toggleModelBtn = this.makeDebugButton('Модель: ЗиУ-9', () => {
+      this.toggleModelBtn = this.makeDebugButton('Модель: ЗиУ-682', () => {
         const next = callbacks.onToggleModel?.();
         if (next) {
           this.setVehicleModelState(next);
         }
       });
       this.toggleModelBtn.dataset.hudControl = 'toggle-model';
+      this.toggleLiveryBtn = this.makeDebugButton('Скин: Классика', () => {
+        const next = callbacks.onToggleLivery?.();
+        if (next) {
+          this.setVehicleLiveryState(next);
+        }
+      });
+      this.toggleLiveryBtn.dataset.hudControl = 'toggle-livery';
+      this.toggleDayNightBtn = this.makeDebugButton('Время: День', () => {
+        const next = callbacks.onToggleDayNight?.();
+        if (next) {
+          this.setDayNightState(next);
+        }
+      });
+      this.toggleDayNightBtn.dataset.hudControl = 'toggle-day-night';
+      this.toggleWeatherBtn = this.makeDebugButton('Погода: Ясно', () => {
+        const next = callbacks.onToggleWeather?.();
+        if (next) {
+          this.setWeatherState(next);
+        }
+      });
+      this.toggleWeatherBtn.dataset.hudControl = 'toggle-weather';
       this.testSoundBtn = this.makeDebugButton('Проверить звук', () =>
         callbacks.onTestSound?.()
       );
@@ -582,6 +633,9 @@ export class DebugHud {
         this.toggleTouchBtn,
         this.toggleShadowsBtn,
         this.toggleModelBtn,
+        this.toggleLiveryBtn,
+        this.toggleDayNightBtn,
+        this.toggleWeatherBtn,
         this.testSoundBtn,
         this.roadsideMeasureBtn
       );
@@ -700,7 +754,36 @@ export class DebugHud {
 
   public setVehicleModelState(model: VehicleModelType): void {
     if (this.toggleModelBtn) {
-      this.toggleModelBtn.textContent = model === 'sinara' ? 'Модель: Синара' : 'Модель: ЗиУ-9';
+      if (model === 'articulated') {
+        this.toggleModelBtn.textContent = 'Модель: Гармошка';
+      } else if (model === 'sinara') {
+        this.toggleModelBtn.textContent = 'Модель: Синара';
+      } else {
+        this.toggleModelBtn.textContent = 'Модель: ЗиУ-682';
+      }
+    }
+  }
+
+  public setVehicleLiveryState(livery: VehicleLiveryType): void {
+    if (!this.toggleLiveryBtn) return;
+    if (livery === 'modern') {
+      this.toggleLiveryBtn.textContent = 'Скин: Модерн';
+    } else if (livery === 'eco') {
+      this.toggleLiveryBtn.textContent = 'Скин: Эко';
+    } else {
+      this.toggleLiveryBtn.textContent = 'Скин: Классика';
+    }
+  }
+
+  public setDayNightState(mode: DayNightMode): void {
+    if (this.toggleDayNightBtn) {
+      this.toggleDayNightBtn.textContent = mode === 'night' ? 'Время: Ночь' : 'Время: День';
+    }
+  }
+
+  public setWeatherState(mode: WeatherMode): void {
+    if (this.toggleWeatherBtn) {
+      this.toggleWeatherBtn.textContent = mode === 'rain' ? 'Погода: Дождь' : 'Погода: Ясно';
     }
   }
 
@@ -792,6 +875,13 @@ export class DebugHud {
       leftPole?.contactState === 'on_wire' && rightPole?.contactState === 'on_wire'
         ? '#cbd5e1'
         : '#fca5a5';
+
+    const maxPass = snapshot.stopState.maxPassengers ?? 50;
+    const ratingVal = Math.max(0, Math.round(snapshot.stopState.ratingScore));
+    this.passengersEl.textContent = `Пассажиры: ${snapshot.stopState.passengersOnBoard}/${maxPass}`;
+    this.ratingEl.textContent = `Рейт: ${ratingVal}%`;
+    this.ratingEl.style.color =
+      ratingVal >= 80 ? '#86efac' : ratingVal >= 50 ? '#fde047' : '#fca5a5';
 
     this.doorsBtn.classList.toggle('active', doorsOpen);
 

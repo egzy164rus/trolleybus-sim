@@ -255,8 +255,45 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
   if (vehicleRaw !== undefined) {
     if (!isRecord(vehicleRaw)) {
       issues.push('vehicle должен быть объектом');
-    } else if (vehicleRaw['model'] !== 'ziu9' && vehicleRaw['model'] !== 'sinara') {
-      issues.push("vehicle.model должен быть 'ziu9' или 'sinara'");
+    } else {
+      if (
+        vehicleRaw['model'] !== 'ziu9' &&
+        vehicleRaw['model'] !== 'articulated' &&
+        vehicleRaw['model'] !== 'sinara'
+      ) {
+        issues.push("vehicle.model должен быть 'ziu9', 'articulated' или 'sinara'");
+      }
+      if (
+        vehicleRaw['livery'] !== undefined &&
+        vehicleRaw['livery'] !== 'classic' &&
+        vehicleRaw['livery'] !== 'modern' &&
+        vehicleRaw['livery'] !== 'eco'
+      ) {
+        issues.push("vehicle.livery должен быть 'classic', 'modern' или 'eco'");
+      }
+    }
+  }
+
+  const envRaw = raw['environment'];
+  if (envRaw !== undefined) {
+    if (!isRecord(envRaw)) {
+      issues.push('environment должен быть объектом');
+    } else {
+      if (
+        envRaw['timeScale'] !== undefined &&
+        (typeof envRaw['timeScale'] !== 'number' ||
+          !Number.isFinite(envRaw['timeScale']) ||
+          envRaw['timeScale'] < 0 ||
+          envRaw['timeScale'] > 120)
+      ) {
+        issues.push('environment.timeScale должен быть числом в [0, 120]');
+      }
+      if (
+        envRaw['dynamicWeather'] !== undefined &&
+        typeof envRaw['dynamicWeather'] !== 'boolean'
+      ) {
+        issues.push('environment.dynamicWeather должен быть boolean');
+      }
     }
   }
 
@@ -286,6 +323,13 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     ...(normalizedGraphics ? { graphics: normalizedGraphics } : {}),
     ...(normalizedSwitchTraversal ? { switchTraversal: normalizedSwitchTraversal } : {}),
     sound: parsed.sound ?? { enabled: true },
-    vehicle: parsed.vehicle ?? { model: 'ziu9' }
+    vehicle: {
+      model: parsed.vehicle?.model ?? 'ziu9',
+      livery: parsed.vehicle?.livery ?? 'classic'
+    },
+    environment: {
+      timeScale: parsed.environment?.timeScale ?? 1.0,
+      dynamicWeather: parsed.environment?.dynamicWeather ?? true
+    }
   };
 }

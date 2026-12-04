@@ -29,6 +29,15 @@ export interface ModelSteeringWheelNode {
   readonly axis: THREE.Vector3;
 }
 
+export interface LiveryMaterialsTarget {
+  readonly bodyMain: readonly THREE.MeshStandardMaterial[];
+  readonly skirtAccent: readonly THREE.MeshStandardMaterial[];
+}
+
+export interface PrepareVehicleOptions {
+  readonly articulated?: boolean;
+}
+
 export interface LoadedVehicleModel {
   readonly group: THREE.Group;
   readonly wheels: readonly ModelWheelNode[];
@@ -38,6 +47,8 @@ export interface LoadedVehicleModel {
   readonly headlightPositions: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 } | null;
   readonly turnLeftMeshes: readonly THREE.Mesh[];
   readonly turnRightMeshes: readonly THREE.Mesh[];
+  readonly liveryMaterials?: LiveryMaterialsTarget;
+  readonly extraSpinGroups?: readonly THREE.Group[];
   readonly spinAxis: 'x' | 'z';
   readonly spinSign: 1 | -1;
 }
@@ -1099,6 +1110,19 @@ function mergeStaticBodyMeshes(
     }
     const matLower = (mat.name ?? '').toLowerCase();
     if (matLower.includes('chassis')) continue;
+    // Оставляем материалы кузова с ливреей (.007, .009, .011 и цвета #36796f / #a8091e)
+    // незапечёнными, чтобы динамически менять скин (classic / modern / eco).
+    const hex = mat.color?.getHex?.() ?? 0;
+    if (
+      matLower === '.007' ||
+      matLower === '.009' ||
+      matLower === '.011' ||
+      hex === 0xa8091e ||
+      hex === 0x36796f ||
+      hex === 0x007c5b
+    ) {
+      continue;
+    }
     solidPlainMeshes.push(m);
   }
 
@@ -1136,6 +1160,312 @@ function mergeStaticBodyMeshes(
   }
 }
 
+function isColorCloseHex(color: THREE.Color | undefined, targetHex: number): boolean {
+  if (!color) return false;
+  const target = new THREE.Color(targetHex);
+  return (
+    Math.abs(color.r - target.r) < 0.04 &&
+    Math.abs(color.g - target.g) < 0.04 &&
+    Math.abs(color.b - target.b) < 0.04
+  );
+}
+
+function collectLiveryMaterials(
+  rootGroup: THREE.Group,
+  disposer: RenderDisposer
+): LiveryMaterialsTarget {
+  const bodyMain: THREE.MeshStandardMaterial[] = [];
+  const skirtAccent: THREE.MeshStandardMaterial[] = [];
+  const seen = new Set<string>();
+
+  rootGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || Array.isArray(obj.material)) return;
+    const mat = obj.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+    if (seen.has(mat.uuid)) return;
+
+    const lower = (mat.name ?? '').toLowerCase();
+    if (
+      lower === '.009' ||
+      isColorCloseHex(mat.color, 0xa8091e)
+    ) {
+      const cloned = disposer.track(mat.clone());
+      cloned.name = mat.name;
+      obj.material = cloned;
+      seen.add(cloned.uuid);
+      skirtAccent.push(cloned);
+    } else if (
+      lower === '.007' ||
+      lower === '.011' ||
+      isColorCloseHex(mat.color, 0x36796f) ||
+      isColorCloseHex(mat.color, 0x007c5b)
+    ) {
+      const cloned = disposer.track(mat.clone());
+      cloned.name = mat.name;
+      obj.material = cloned;
+      seen.add(cloned.uuid);
+      bodyMain.push(cloned);
+    }
+  });
+
+  // Если отдельные части используют общий материал с другим именем (например, после split),
+  // синхронизируем все ссылки по имени материала.
+  const matNameMap = new Map<string, THREE.MeshStandardMaterial>();
+  for (const m of [...bodyMain, ...skirtAccent]) {
+    if (m.name) matNameMap.set(m.name.toLowerCase(), m);
+  }
+  rootGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || Array.isArray(obj.material)) return;
+    const mat = obj.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+    const mapped = matNameMap.get((mat.name ?? '').toLowerCase());
+    if (mapped && mapped !== mat) {
+      obj.material = mapped;
+    }
+  });
+
+  return { bodyMain, skirtAccent };
+}
+
+const ARTICULATED_SPLIT_Z = 3.55;
+const ARTICULATED_GAP_M = 3.4;
+
+/**
+ * Преобразует подготовленную GLB-модель ЗиУ-682 в сочленённую «Гармошку» (ЗиУ-683):
+ * - разрезает статические меши кузова в плоскости Z = ARTICULATED_SPLIT_Z (сразу за средней осью);
+ * - сдвигает заднюю секцию, заднюю дверь и задние поворотники на +3.4 м вдоль +Z;
+ * - оставляет руль, передние/средние двери, фары и штанги на исходных местах;
+ * - вставляет процедурный узел сочленения (11 гофрированных колец TorusGeometry + тоннель);
+ * - добавляет поддерживающую 3-ю ось колёс в прицепной секции.
+ */
+function convertToArticulatedModel(
+  rootGroup: THREE.Group,
+  orientGroup: THREE.Group,
+  wheels: readonly ModelWheelNode[],
+  doors: ModelDoorNode[],
+  dynamicRoots: ReadonlySet<THREE.Object3D>,
+  vehicleCfg: TrolleybusConfig,
+  disposer: RenderDisposer
+): THREE.Group[] {
+  rootGroup.updateMatrixWorld(true);
+  const invRoot = rootGroup.matrixWorld.clone().invert();
+  const scaleZ = Math.max(0.01, orientGroup.scale.z);
+  const orientShiftZ = ARTICULATED_GAP_M / scaleZ;
+
+  // 1. Сдвигаем заднюю дверь (doorIndex === 2) и её закрытую позицию назад на +3.4 м
+  for (let i = 0; i < doors.length; i++) {
+    const d = doors[i]!;
+    if (d.index >= 2) {
+      d.group.position.z += orientShiftZ;
+      doors[i] = {
+        ...d,
+        closedZ: d.closedZ + orientShiftZ
+      };
+    }
+  }
+
+  // 2. Сдвигаем задние поворотники целиком назад на +3.4 м
+  orientGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.name.includes('turn_rear')) {
+      obj.position.z += orientShiftZ;
+    }
+  });
+
+  // 3. Разрезаем статические меши кузова по ARTICULATED_SPLIT_Z в координатах rootGroup
+  const staticMeshes: THREE.Mesh[] = [];
+  const collectStatic = (obj: THREE.Object3D): void => {
+    if (dynamicRoots.has(obj)) return;
+    if (obj instanceof THREE.Mesh && obj.geometry) {
+      staticMeshes.push(obj);
+    }
+    for (let i = 0; i < obj.children.length; i++) {
+      collectStatic(obj.children[i]!);
+    }
+  };
+  collectStatic(orientGroup);
+
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  const rearGroup = new THREE.Group();
+  rearGroup.name = 'articulated-rear-section';
+  rootGroup.add(rearGroup);
+
+  for (const mesh of staticMeshes) {
+    const toRoot = invRoot.clone().multiply(mesh.matrixWorld);
+    const rootGeo = mesh.geometry.clone();
+    rootGeo.applyMatrix4(toRoot);
+    rootGeo.computeBoundingBox();
+
+    const posAttr = rootGeo.attributes['position'] as THREE.BufferAttribute | undefined;
+    if (!posAttr || !rootGeo.boundingBox) {
+      rootGeo.dispose();
+      continue;
+    }
+
+    if (rootGeo.boundingBox.max.z < ARTICULATED_SPLIT_Z) {
+      // Целиком в передней секции — оставляем без изменений
+      rootGeo.dispose();
+      continue;
+    }
+
+    if (rootGeo.boundingBox.min.z >= ARTICULATED_SPLIT_Z) {
+      // Целиком в задней секции — переводим в rearGroup со сдвигом +3.4 м
+      rootGeo.translate(0, 0, ARTICULATED_GAP_M);
+      disposer.track(rootGeo);
+      const moved = new THREE.Mesh(rootGeo, mesh.material);
+      moved.name = `${mesh.name}_rear`;
+      moved.castShadow = mesh.castShadow;
+      moved.receiveShadow = mesh.receiveShadow;
+      rearGroup.add(moved);
+      mesh.parent?.remove(mesh);
+      continue;
+    }
+
+    // Меш пересекает линию разреза -> делим треугольники на переднюю и заднюю секции
+    const frontIndices: number[] = [];
+    const rearIndices: number[] = [];
+    const indexAttr = rootGeo.index;
+    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+      v0.fromBufferAttribute(posAttr, i0);
+      v1.fromBufferAttribute(posAttr, i1);
+      v2.fromBufferAttribute(posAttr, i2);
+      const cz = (v0.z + v1.z + v2.z) / 3;
+      if (cz < ARTICULATED_SPLIT_Z) {
+        frontIndices.push(i0, i1, i2);
+      } else {
+        rearIndices.push(i0, i1, i2);
+      }
+    }
+
+    if (frontIndices.length > 0) {
+      const frontGeo = buildGeometryFromIndices(rootGeo, frontIndices);
+      disposer.track(frontGeo);
+      const frontMesh = new THREE.Mesh(frontGeo, mesh.material);
+      frontMesh.name = `${mesh.name}_front`;
+      frontMesh.castShadow = mesh.castShadow;
+      frontMesh.receiveShadow = mesh.receiveShadow;
+      rootGroup.add(frontMesh);
+    }
+
+    if (rearIndices.length > 0) {
+      const rearGeo = buildGeometryFromIndices(rootGeo, rearIndices);
+      rearGeo.translate(0, 0, ARTICULATED_GAP_M);
+      disposer.track(rearGeo);
+      const rearMesh = new THREE.Mesh(rearGeo, mesh.material);
+      rearMesh.name = `${mesh.name}_rear`;
+      rearMesh.castShadow = mesh.castShadow;
+      rearMesh.receiveShadow = mesh.receiveShadow;
+      rearGroup.add(rearMesh);
+    }
+
+    rootGeo.dispose();
+    mesh.parent?.remove(mesh);
+  }
+
+  // 4. Процедурная секция «гармошки» в зазоре Z ∈ [3.55, 6.95]
+  const bellowsGroup = new THREE.Group();
+  bellowsGroup.name = 'articulated-bellows-section';
+
+  const rubberMat = disposer.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1b1f26,
+      roughness: 0.88,
+      metalness: 0.08
+    })
+  );
+  const bellowsTrimMat = disposer.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.72,
+      metalness: 0.2
+    })
+  );
+
+  const dim = vehicleCfg.dimensions;
+  const centerX = (dim.leftSideX + dim.rightSideX) * 0.5;
+  const bodyLowY = Math.max(0.48, dim.floorHeight - 0.26);
+  const bodyHighY = dim.roofHeight - 0.14;
+  const bellowsCenterY = (bodyLowY + bodyHighY) * 0.5;
+  const halfW = (dim.width - 0.16) * 0.5;
+  const halfH = (bodyHighY - bodyLowY) * 0.5;
+
+  // 11 объёмных гофрированных колец из TorusGeometry (сплющенных под прямоугольно-овальное сечение)
+  const ringCount = 11;
+  const ringGeo = disposer.track(new THREE.TorusGeometry(1.0, 0.095, 10, 28));
+  for (let i = 0; i < ringCount; i++) {
+    const t = i / (ringCount - 1);
+    const z = ARTICULATED_SPLIT_Z + 0.12 + t * (ARTICULATED_GAP_M - 0.24);
+    const ringMesh = new THREE.Mesh(ringGeo, i % 2 === 0 ? rubberMat : bellowsTrimMat);
+    ringMesh.name = `articulated-bellows-ring-${i}`;
+    ringMesh.position.set(centerX, bellowsCenterY, z);
+    ringMesh.scale.set(halfW, halfH, 1.35);
+    ringMesh.castShadow = true;
+    ringMesh.receiveShadow = true;
+    bellowsGroup.add(ringMesh);
+  }
+
+  // Внутренний тёмный тоннель, пол-площадка и верхняя перемычка сочленения
+  const tunnelGeo = disposer.track(
+    new THREE.BoxGeometry(dim.width - 0.32, bodyHighY - bodyLowY - 0.12, ARTICULATED_GAP_M + 0.12)
+  );
+  const tunnelMesh = new THREE.Mesh(tunnelGeo, rubberMat);
+  tunnelMesh.name = 'articulated-bellows-tunnel';
+  tunnelMesh.position.set(centerX, bellowsCenterY, ARTICULATED_SPLIT_Z + ARTICULATED_GAP_M * 0.5);
+  tunnelMesh.castShadow = true;
+  tunnelMesh.receiveShadow = true;
+  bellowsGroup.add(tunnelMesh);
+
+  const turntableGeo = disposer.track(new THREE.CylinderGeometry(0.95, 0.95, 0.12, 20));
+  const turntableMesh = new THREE.Mesh(turntableGeo, bellowsTrimMat);
+  turntableMesh.name = 'articulated-turntable-plate';
+  turntableMesh.position.set(
+    centerX,
+    dim.roofHeight - 0.12,
+    ARTICULATED_SPLIT_Z + ARTICULATED_GAP_M * 0.5
+  );
+  bellowsGroup.add(turntableMesh);
+
+  rootGroup.add(bellowsGroup);
+
+  // 5. Поддерживающая 3-я ось на прицепной секции (клоны задних колёс на z ≈ 6.35)
+  const extraSpinGroups: THREE.Group[] = [];
+  const rearWheels = wheels.filter((w) => w.axle === 'rear');
+  for (const rw of rearWheels) {
+    rw.steerGroup.updateMatrixWorld(true);
+    const cloneGroup = new THREE.Group();
+    cloneGroup.name = `articulated-trailer-wheel-${rw.side}`;
+    const worldPos = new THREE.Vector3();
+    rw.steerGroup.getWorldPosition(worldPos);
+    const localPos = rootGroup.worldToLocal(worldPos.clone());
+    cloneGroup.position.set(localPos.x, localPos.y, localPos.z + ARTICULATED_GAP_M + 0.45);
+
+    const spinClone = new THREE.Group();
+    rw.spinGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.geometry) {
+        const clonedGeo = child.geometry.clone();
+        const relMat = rw.spinGroup.matrixWorld.clone().invert().multiply(child.matrixWorld);
+        clonedGeo.applyMatrix4(relMat);
+        disposer.track(clonedGeo);
+        const m = new THREE.Mesh(clonedGeo, child.material);
+        m.castShadow = child.castShadow;
+        m.receiveShadow = child.receiveShadow;
+        spinClone.add(m);
+      }
+    });
+    cloneGroup.add(spinClone);
+    rootGroup.add(cloneGroup);
+    extraSpinGroups.push(spinClone);
+  }
+
+  return extraSpinGroups;
+}
+
 /**
  * Выравнивает загруженную сцену glTF под координаты симулятора (-Z вперёд, +X право,
  * Y=0 контакт с дорогой), масштабирует под TrolleybusConfig и привязывает узлы колёс.
@@ -1143,7 +1473,8 @@ function mergeStaticBodyMeshes(
 export function prepareLoadedVehicleScene(
   rawScene: THREE.Object3D,
   vehicleCfg: TrolleybusConfig,
-  disposer: RenderDisposer
+  disposer: RenderDisposer,
+  options: PrepareVehicleOptions = {}
 ): LoadedVehicleModel {
   trackSceneResources(rawScene, disposer);
   removeStaticPolesAndArtifacts(rawScene);
@@ -1190,7 +1521,7 @@ export function prepareLoadedVehicleScene(
   const targetCenterX = (dim.leftSideX + dim.rightSideX) * 0.5;
 
   const rootGroup = new THREE.Group();
-  rootGroup.name = 'loaded-trolleybus-model';
+  rootGroup.name = options.articulated ? 'loaded-articulated-trolleybus-model' : 'loaded-trolleybus-model';
   orientGroup.scale.set(scaleX, scaleY, scaleZ);
   orientGroup.position.set(
     targetCenterX - orientedCenter.x * scaleX,
@@ -1221,6 +1552,20 @@ export function prepareLoadedVehicleScene(
     }
   });
 
+  const extraSpinGroups = options.articulated
+    ? convertToArticulatedModel(
+        rootGroup,
+        orientGroup,
+        bound.wheels,
+        boundDoors,
+        dynamicRoots,
+        vehicleCfg,
+        disposer
+      )
+    : [];
+
+  const liveryMaterials = collectLiveryMaterials(rootGroup, disposer);
+
   return {
     group: rootGroup,
     wheels: bound.wheels,
@@ -1230,20 +1575,18 @@ export function prepareLoadedVehicleScene(
     headlightPositions: lights.headlightPositions,
     turnLeftMeshes: lights.turnLeftMeshes,
     turnRightMeshes: lights.turnRightMeshes,
+    liveryMaterials,
+    extraSpinGroups,
     spinAxis: bound.spinAxis,
     spinSign: bound.spinSign
   };
 }
 
 /**
- * Асинхронно загружает GLB/GLTF-модель троллейбуса/автобуса.
- * При ошибке (или в headless Node) возвращает null (работает fallback).
+ * Загружает исходную glTF-сцену один раз, чтобы строить из неё обычную ЗиУ-682
+ * и сочленённую версию «Гармошка» без повторных сетевых запросов.
  */
-export async function loadVehicleModel(
-  url: string,
-  vehicleCfg: TrolleybusConfig,
-  disposer: RenderDisposer
-): Promise<LoadedVehicleModel | null> {
+export async function loadVehicleRawScene(url: string): Promise<THREE.Object3D | null> {
   if (
     typeof window === 'undefined' ||
     typeof fetch === 'undefined' ||
@@ -1255,10 +1598,24 @@ export async function loadVehicleModel(
   try {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(url);
-    if (!gltf.scene) return null;
-    return prepareLoadedVehicleScene(gltf.scene, vehicleCfg, disposer);
+    return gltf.scene ?? null;
   } catch (err) {
     console.warn(`[TrolleybusVisual] Не удалось загрузить 3D-модель (${url}), используется запасной кузов:`, err);
     return null;
   }
+}
+
+/**
+ * Асинхронно загружает GLB/GLTF-модель троллейбуса/автобуса.
+ * При ошибке (или в headless Node) возвращает null (работает fallback).
+ */
+export async function loadVehicleModel(
+  url: string,
+  vehicleCfg: TrolleybusConfig,
+  disposer: RenderDisposer,
+  options: PrepareVehicleOptions = {}
+): Promise<LoadedVehicleModel | null> {
+  const scene = await loadVehicleRawScene(url);
+  if (!scene) return null;
+  return prepareLoadedVehicleScene(scene, vehicleCfg, disposer, options);
 }

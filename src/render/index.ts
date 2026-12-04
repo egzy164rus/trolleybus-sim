@@ -20,7 +20,17 @@ export {
   type CameraMode,
   CameraRig
 } from './camera/camera-rig';
-export type { TurnSignalState, VehicleModelType } from './vehicle/trolleybus-mesh';
+export {
+  LIVERY_PALETTE,
+  type TurnSignalState,
+  type VehicleLiveryType,
+  type VehicleModelType
+} from './vehicle/trolleybus-mesh';
+export {
+  type DayNightMode,
+  EnvironmentSystem,
+  type WeatherMode
+} from './world/environment-system';
 export {
   DERAIL_REASON_MESSAGES,
   DERAIL_TOAST_DURATION_S,
