@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import {
   ConfigValidationError,
   validateCatenaryConfig,
+  validateCityMapConfig,
   validateRoadsideConfig,
   validateRouteConfig,
   validateSimSettingsConfig,
@@ -351,5 +352,28 @@ describe('Runtime config invariant validators (anti-mirroring & geometry)', () =
     expect(() => validateSimSettingsConfig(tooManyPerCategory)).toThrow(
       /graphics\.roadsideBudget\.maxInstancesPerCategory превышает допустимый предел 2000/
     );
+  });
+
+  it('accepts valid city-map.json and graphics.cityRoads, rejects broken stop roadId or invalid depot/zone', () => {
+    const cityMap = validateCityMapConfig(cloneJson('configs/city-map.json'));
+    expect(cityMap.zones.length).toBeGreaterThanOrEqual(5);
+    expect(cityMap.depots.length).toBe(4);
+    expect(cityMap.roads.length).toBeGreaterThanOrEqual(10);
+    expect(cityMap.stops.length).toBeGreaterThanOrEqual(30);
+
+    const sim = validateSimSettingsConfig(cloneJson('configs/sim-settings.json'));
+    expect(sim.graphics?.cityRoads).toBe(false);
+
+    const badStopRoad = cloneJson<Record<string, unknown>>('configs/city-map.json');
+    ((badStopRoad['stops'] as Array<Record<string, unknown>>)[0]!)['roadId'] = 'missing_road';
+    expect(() => validateCityMapConfig(badStopRoad)).toThrow(ConfigValidationError);
+
+    const badDepotRadius = cloneJson<Record<string, unknown>>('configs/city-map.json');
+    ((badDepotRadius['depots'] as Array<Record<string, unknown>>)[0]!)['radius'] = -10;
+    expect(() => validateCityMapConfig(badDepotRadius)).toThrow(ConfigValidationError);
+
+    const badZoneType = cloneJson<Record<string, unknown>>('configs/city-map.json');
+    ((badZoneType['zones'] as Array<Record<string, unknown>>)[0]!)['type'] = 'depot';
+    expect(() => validateCityMapConfig(badZoneType)).toThrow(ConfigValidationError);
   });
 });

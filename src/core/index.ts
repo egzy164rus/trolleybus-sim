@@ -2,6 +2,14 @@ export { SimulationCore } from './simulation/step';
 export type { SnapshotPair } from './simulation/snapshot-buffer';
 
 export {
+  buildCityWireNetwork,
+  type CityIntersection,
+  type CityWireNetworkResult,
+  type DepotTurnaroundLoopSummary,
+  generateWireFromMap
+} from './catenary/generate-wire-from-map';
+
+export {
   evaluateSwitchTraversal,
   resetSwitchDerailCooldowns,
   SwitchTraversalEvaluator

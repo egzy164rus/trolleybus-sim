@@ -35,6 +35,7 @@ export interface GraphicsSettingsConfig {
   readonly debugWireGraph?: boolean;
   readonly debugHud?: boolean;
   readonly roadside?: boolean;
+  readonly cityRoads?: boolean;
   readonly roadsideBudget?: RoadsideBudgetConfig;
 }
 

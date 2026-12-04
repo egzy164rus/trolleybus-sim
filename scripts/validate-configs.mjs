@@ -16,7 +16,8 @@ const validators = {
   simSettings: ajv.compile(loadJson('configs/schemas/sim-settings.schema.json')),
   stops: ajv.compile(loadJson('configs/schemas/stops.schema.json')),
   route: ajv.compile(loadJson('configs/schemas/route.schema.json')),
-  roadside: ajv.compile(loadJson('configs/schemas/roadside.schema.json'))
+  roadside: ajv.compile(loadJson('configs/schemas/roadside.schema.json')),
+  cityMap: ajv.compile(loadJson('configs/schemas/city-map.schema.json'))
 };
 
 let failed = false;
@@ -44,6 +45,7 @@ checkFile('configs/sim-settings.json', validators.simSettings);
 checkFile('configs/sim-settings.debug-roadside.json', validators.simSettings);
 checkFile('configs/stops.json', validators.stops);
 checkFile('configs/roadside.json', validators.roadside);
+checkFile('configs/city-map.json', validators.cityMap);
 
 for (const file of readdirSync(join(root, 'configs/routes')).filter((f) => f.endsWith('.json'))) {
   checkFile(`configs/routes/${file}`, validators.route);

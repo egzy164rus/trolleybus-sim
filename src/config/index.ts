@@ -4,6 +4,18 @@ export type {
   CatenarySwitchConfig,
   SwitchMode
 } from './types/catenary';
+export type {
+  CityMapBounds,
+  CityMapConfig,
+  CityMapDepot,
+  CityMapDepotPosition,
+  CityMapPoint2D,
+  CityMapRoad,
+  CityMapRoadKind,
+  CityMapStop,
+  CityMapZone,
+  CityMapZoneType
+} from './types/city-map';
 export type { RouteConfig, RouteStopScheduleConfig } from './types/route';
 export type {
   RoadsideBudgetConfig,
@@ -56,6 +68,7 @@ export type {
 } from './types/wire-graph';
 
 export { validateCatenaryConfig } from './loaders/validate-catenary';
+export { validateCityMapConfig } from './loaders/validate-city-map';
 export { validateRoadsideConfig } from './loaders/validate-roadside';
 export { validateRouteConfig } from './loaders/validate-route';
 export { validateSimSettingsConfig } from './loaders/validate-sim-settings';

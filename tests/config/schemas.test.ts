@@ -79,4 +79,11 @@ describe('JSON Schema validation of configs', () => {
     const ok = validate(data);
     expect(ok, JSON.stringify(validate.errors)).toBe(true);
   });
+
+  it('validates city-map.json against city-map.schema.json', () => {
+    const validate = ajv.compile(readJson('configs/schemas/city-map.schema.json') as object);
+    const data = readJson('configs/city-map.json');
+    const ok = validate(data);
+    expect(ok, JSON.stringify(validate.errors)).toBe(true);
+  });
 });

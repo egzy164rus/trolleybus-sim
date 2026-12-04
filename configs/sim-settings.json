@@ -24,6 +24,7 @@
     "shadowMapType": "auto",
     "debugWireGraph": false,
     "roadside": false,
+    "cityRoads": false,
     "roadsideBudget": {
       "maxInstancesPerCategory": 600,
       "maxDrawCalls": 12,

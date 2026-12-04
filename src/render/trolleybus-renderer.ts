@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import type {
   CatenaryConfig,
+  CityMapConfig,
   RoadsideConfig,
   SimSettingsConfig,
   StopsConfig,
@@ -20,6 +21,7 @@ import { createDirectionalAxesGizmo } from './debug/axes-gizmo';
 import { RenderDisposer } from './memory/disposer';
 import { TrolleybusVisual } from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
+import { createCityRoadMesh } from './world/city-road-renderer';
 import { createGroundMesh } from './world/ground-mesh';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
@@ -45,6 +47,7 @@ export class TrolleybusRenderer {
   private readonly stopsGroup: THREE.Group | null = null;
   private readonly wireGraphDebugGroup: THREE.Group | null = null;
   private readonly roadsideGroup: THREE.Group | null = null;
+  private readonly cityRoadGroup: THREE.Group | null = null;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private shadowsEnabled: boolean;
@@ -56,7 +59,8 @@ export class TrolleybusRenderer {
     catenaryCfg?: CatenaryConfig,
     stopsCfg?: StopsConfig,
     wireGraphCfg?: WireGraph,
-    roadsideCfg?: RoadsideConfig
+    roadsideCfg?: RoadsideConfig,
+    cityMapCfg?: CityMapConfig
   ) {
     this.scene.background = new THREE.Color(0xc5dcf0);
     this.scene.fog = new THREE.Fog(0xd8e6f2, 130, 440);
@@ -151,6 +155,11 @@ export class TrolleybusRenderer {
     if (simSettings.graphics?.roadside === true && roadsideCfg) {
       this.roadsideGroup = createRoadsideMesh(roadsideCfg, simSettings.graphics, this.disposer);
       this.scene.add(this.roadsideGroup);
+    }
+
+    if (simSettings.graphics?.cityRoads === true && cityMapCfg) {
+      this.cityRoadGroup = createCityRoadMesh(cityMapCfg, this.disposer);
+      this.scene.add(this.cityRoadGroup);
     }
 
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
@@ -318,6 +327,10 @@ export class TrolleybusRenderer {
 
   public getRoadsideGroup(): THREE.Group | null {
     return this.roadsideGroup;
+  }
+
+  public getCityRoadGroup(): THREE.Group | null {
+    return this.cityRoadGroup;
   }
 
   public getRoadsideInstanceCount(): number {

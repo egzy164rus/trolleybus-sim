@@ -23,4 +23,10 @@ export {
   generateRoadsideIfEnabled
 } from './world/roadside-generator';
 export { createRoadsideMesh, ROADSIDE_CATEGORIES } from './world/roadside-renderer';
+export {
+  buildCityRenderDescriptors,
+  type CityQuadDescriptor,
+  type CityRenderLayer
+} from './world/city-map-geometry';
+export { createCityRoadMesh } from './world/city-road-renderer';
 export { TrolleybusRenderer } from './trolleybus-renderer';

@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   validateCatenaryConfig,
+  validateCityMapConfig,
   validateRoadsideConfig,
   validateRouteConfig,
   validateSimSettingsConfig,
@@ -12,6 +13,7 @@ import { SimulationCore } from '@core/index';
 import { KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import { DerailSoundPlayer, DerailToast, TrolleybusRenderer } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
+import cityMapRaw from '../../configs/city-map.json';
 import roadsideRaw from '../../configs/roadside.json';
 import route1Raw from '../../configs/routes/route-1.json';
 import simSettingsDebugRoadsideRaw from '../../configs/sim-settings.debug-roadside.json';
@@ -41,6 +43,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const routeCfg = validateRouteConfig(route1Raw, stopsCfg);
   const wireGraphCfg = validateWireGraphConfig(demoWireGraphRaw);
   const roadsideCfg = validateRoadsideConfig(roadsideRaw);
+  const cityMapCfg = validateCityMapConfig(cityMapRaw);
 
   // 2. Асинхронная инициализация Rapier WASM.
   await RAPIER.init();
@@ -62,7 +65,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     catenaryCfg,
     stopsCfg,
     wireGraphCfg,
-    roadsideCfg
+    roadsideCfg,
+    cityMapCfg
   );
   const poleSound = new PoleSoundPlayer();
   const derailSound = new DerailSoundPlayer(
