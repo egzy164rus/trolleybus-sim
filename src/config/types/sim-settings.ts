@@ -22,11 +22,19 @@ export interface ScoringWeightsConfig {
 
 export type ShadowMapTypeSetting = 'basic' | 'pcf' | 'auto';
 
+export interface RoadsideBudgetConfig {
+  readonly maxInstancesPerCategory: number;
+  readonly maxDrawCalls: number;
+  readonly maxTotalInstances: number;
+}
+
 export interface GraphicsSettingsConfig {
   readonly shadowsEnabled: boolean;
   readonly shadowMapSize: number;
   readonly shadowMapType: ShadowMapTypeSetting;
   readonly debugWireGraph?: boolean;
+  readonly roadside?: boolean;
+  readonly roadsideBudget?: RoadsideBudgetConfig;
 }
 
 export interface SwitchTraversalConfig {

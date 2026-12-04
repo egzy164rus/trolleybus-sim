@@ -15,4 +15,11 @@ export {
   POLE_STOWED_PITCH_RAD,
   PoleVisualAnimator
 } from './trolleybus/pole-visual';
+export {
+  type GenerateRoadsideFn,
+  RoadsideBudgetExceededError,
+  type RoadsideObjectDescriptor,
+  generateRoadsideDescriptors,
+  generateRoadsideIfEnabled
+} from './world/roadside-generator';
 export { TrolleybusRenderer } from './trolleybus-renderer';

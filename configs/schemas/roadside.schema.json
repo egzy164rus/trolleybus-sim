@@ -1,0 +1,108 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "roadside.schema.json",
+  "title": "RoadsideConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "seed", "groundY", "zones", "categories"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "seed": { "type": "integer" },
+    "groundY": { "type": "number" },
+    "categories": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["building", "curb", "tree"],
+      "properties": {
+        "building": { "$ref": "#/definitions/categoryRule" },
+        "curb": { "$ref": "#/definitions/categoryRule" },
+        "tree": { "$ref": "#/definitions/categoryRule" }
+      }
+    },
+    "zones": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "side",
+          "zStartM",
+          "zEndM",
+          "lateralOffsetMinM",
+          "lateralOffsetMaxM",
+          "allowedCategories"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "side": { "type": "string", "enum": ["left", "right", "both"] },
+          "zStartM": { "type": "number" },
+          "zEndM": { "type": "number" },
+          "lateralOffsetMinM": { "type": "number", "exclusiveMinimum": 0 },
+          "lateralOffsetMaxM": { "type": "number", "exclusiveMinimum": 0 },
+          "allowedCategories": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "enum": ["building", "curb", "tree"] }
+          }
+        }
+      }
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "side", "zMinM", "zMaxM"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "side": { "type": "string", "enum": ["left", "right", "both"] },
+          "zMinM": { "type": "number" },
+          "zMaxM": { "type": "number" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "categoryRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "densityPerMeter",
+        "blockLengthM",
+        "variantsCount",
+        "lateralDistanceMinM",
+        "lateralDistanceMaxM",
+        "sizeRange"
+      ],
+      "properties": {
+        "densityPerMeter": { "type": "number", "minimum": 0 },
+        "blockLengthM": { "type": "number", "exclusiveMinimum": 0 },
+        "variantsCount": { "type": "integer", "minimum": 1 },
+        "lateralDistanceMinM": { "type": "number", "exclusiveMinimum": 0 },
+        "lateralDistanceMaxM": { "type": "number", "exclusiveMinimum": 0 },
+        "sizeRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "minWidthM",
+            "maxWidthM",
+            "minHeightM",
+            "maxHeightM",
+            "minDepthM",
+            "maxDepthM"
+          ],
+          "properties": {
+            "minWidthM": { "type": "number", "exclusiveMinimum": 0 },
+            "maxWidthM": { "type": "number", "exclusiveMinimum": 0 },
+            "minHeightM": { "type": "number", "exclusiveMinimum": 0 },
+            "maxHeightM": { "type": "number", "exclusiveMinimum": 0 },
+            "minDepthM": { "type": "number", "exclusiveMinimum": 0 },
+            "maxDepthM": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

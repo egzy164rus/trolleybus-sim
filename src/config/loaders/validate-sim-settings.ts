@@ -1,4 +1,9 @@
-import type { SimSettingsConfig, SwitchTraversalConfig } from '../types/sim-settings';
+import type {
+  GraphicsSettingsConfig,
+  RoadsideBudgetConfig,
+  SimSettingsConfig,
+  SwitchTraversalConfig
+} from '../types/sim-settings';
 import {
   assertFiniteNonNegative,
   assertFiniteNumber,
@@ -9,6 +14,19 @@ import {
 
 export const DEFAULT_CROSSING_ZONE_M = 0.5;
 export const MAX_CROSSING_ZONE_M = 5.0;
+
+// Консервативные дефолты и верхние пределы бюджета придорожной среды под мобильный WebGL2 (iPhone WebView):
+// - <= 20 draw calls (InstancedMesh батчи по категориям/вариантам, чтобы не раздувать CPU overhead в WebGL2);
+// - <= 5000 суммарных инстансов для удержания матриц/геометрии в лимите памяти iOS;
+// - <= 2000 инстансов на категорию (две плотные категории дают 4000 < 5000, плюс защита от перекоса в одной категории).
+export const DEFAULT_ROADSIDE_BUDGET: RoadsideBudgetConfig = {
+  maxInstancesPerCategory: 600,
+  maxDrawCalls: 12,
+  maxTotalInstances: 1500
+};
+export const MAX_ROADSIDE_INSTANCES_PER_CATEGORY = 2000;
+export const MAX_ROADSIDE_DRAW_CALLS = 20;
+export const MAX_ROADSIDE_TOTAL_INSTANCES = 5000;
 
 export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
   const issues: string[] = [];
@@ -85,6 +103,46 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       }
       if (graphics['debugWireGraph'] !== undefined && typeof graphics['debugWireGraph'] !== 'boolean') {
         issues.push('graphics.debugWireGraph должен быть boolean');
+      }
+      if (graphics['roadside'] !== undefined && typeof graphics['roadside'] !== 'boolean') {
+        issues.push('graphics.roadside должен быть boolean');
+      }
+      const rb = graphics['roadsideBudget'];
+      if (rb !== undefined) {
+        if (!isRecord(rb)) {
+          issues.push('graphics.roadsideBudget должен быть объектом');
+        } else {
+          const checkBudgetField = (
+            val: unknown,
+            label: string,
+            maxLimit: number
+          ): void => {
+            if (!assertFinitePositive(val, label, issues)) return;
+            if (!Number.isInteger(val)) {
+              issues.push(`${label} должен быть целым числом (получено: ${val})`);
+              return;
+            }
+            if (val > maxLimit) {
+              issues.push(`${label} превышает допустимый предел ${maxLimit} (получено: ${val})`);
+            }
+          };
+
+          checkBudgetField(
+            rb['maxInstancesPerCategory'],
+            'graphics.roadsideBudget.maxInstancesPerCategory',
+            MAX_ROADSIDE_INSTANCES_PER_CATEGORY
+          );
+          checkBudgetField(
+            rb['maxDrawCalls'],
+            'graphics.roadsideBudget.maxDrawCalls',
+            MAX_ROADSIDE_DRAW_CALLS
+          );
+          checkBudgetField(
+            rb['maxTotalInstances'],
+            'graphics.roadsideBudget.maxTotalInstances',
+            MAX_ROADSIDE_TOTAL_INSTANCES
+          );
+        }
       }
     }
   }
@@ -189,6 +247,13 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
   }
 
   const parsed = raw as unknown as SimSettingsConfig;
+  const normalizedGraphics: GraphicsSettingsConfig | undefined = parsed.graphics
+    ? {
+        ...parsed.graphics,
+        roadside: parsed.graphics.roadside ?? false,
+        roadsideBudget: parsed.graphics.roadsideBudget ?? DEFAULT_ROADSIDE_BUDGET
+      }
+    : undefined;
   const normalizedSwitchTraversal: SwitchTraversalConfig | undefined = parsed.switchTraversal
     ? {
         ...parsed.switchTraversal,
@@ -197,6 +262,7 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     : undefined;
   return {
     ...parsed,
+    ...(normalizedGraphics ? { graphics: normalizedGraphics } : {}),
     ...(normalizedSwitchTraversal ? { switchTraversal: normalizedSwitchTraversal } : {}),
     sound: parsed.sound ?? { enabled: true }
   };

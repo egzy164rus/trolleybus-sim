@@ -61,7 +61,18 @@
         "shadowsEnabled": { "type": "boolean" },
         "shadowMapSize": { "type": "integer", "enum": [512, 1024, 2048, 4096] },
         "shadowMapType": { "type": "string", "enum": ["basic", "pcf", "auto"] },
-        "debugWireGraph": { "type": "boolean" }
+        "debugWireGraph": { "type": "boolean" },
+        "roadside": { "type": "boolean" },
+        "roadsideBudget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxInstancesPerCategory", "maxDrawCalls", "maxTotalInstances"],
+          "properties": {
+            "maxInstancesPerCategory": { "type": "integer", "minimum": 1 },
+            "maxDrawCalls": { "type": "integer", "minimum": 1 },
+            "maxTotalInstances": { "type": "integer", "minimum": 1 }
+          }
+        }
       }
     },
     "switchTraversal": {

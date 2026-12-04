@@ -15,7 +15,8 @@ const validators = {
   wireGraph: ajv.compile(loadJson('configs/schemas/wire-graph.schema.json')),
   simSettings: ajv.compile(loadJson('configs/schemas/sim-settings.schema.json')),
   stops: ajv.compile(loadJson('configs/schemas/stops.schema.json')),
-  route: ajv.compile(loadJson('configs/schemas/route.schema.json'))
+  route: ajv.compile(loadJson('configs/schemas/route.schema.json')),
+  roadside: ajv.compile(loadJson('configs/schemas/roadside.schema.json'))
 };
 
 let failed = false;
@@ -41,6 +42,7 @@ for (const file of readdirSync(join(root, 'configs/catenary')).filter((f) => f.e
 
 checkFile('configs/sim-settings.json', validators.simSettings);
 checkFile('configs/stops.json', validators.stops);
+checkFile('configs/roadside.json', validators.roadside);
 
 for (const file of readdirSync(join(root, 'configs/routes')).filter((f) => f.endsWith('.json'))) {
   checkFile(`configs/routes/${file}`, validators.route);

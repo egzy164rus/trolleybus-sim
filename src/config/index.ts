@@ -6,6 +6,7 @@ export type {
 } from './types/catenary';
 export type { RouteConfig, RouteStopScheduleConfig } from './types/route';
 export type {
+  RoadsideBudgetConfig,
   ComfortThresholdsConfig,
   GraphicsSettingsConfig,
   PoleReverseRuleConfig,
@@ -15,6 +16,15 @@ export type {
   SoundConfig,
   SwitchTraversalConfig
 } from './types/sim-settings';
+export type {
+  RoadsideCategory,
+  RoadsideCategoryRuleConfig,
+  RoadsideConfig,
+  RoadsideExclusionZoneConfig,
+  RoadsideSide,
+  RoadsideSizeRange,
+  RoadsideZoneConfig
+} from './types/roadside';
 export type { StopConfig, StopsConfig } from './types/stops';
 export type {
   BrakesConfig,
@@ -46,6 +56,7 @@ export type {
 } from './types/wire-graph';
 
 export { validateCatenaryConfig } from './loaders/validate-catenary';
+export { validateRoadsideConfig } from './loaders/validate-roadside';
 export { validateRouteConfig } from './loaders/validate-route';
 export { validateSimSettingsConfig } from './loaders/validate-sim-settings';
 export { validateStopsConfig } from './loaders/validate-stops';

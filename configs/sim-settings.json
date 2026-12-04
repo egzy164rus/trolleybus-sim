@@ -22,7 +22,13 @@
     "shadowsEnabled": true,
     "shadowMapSize": 2048,
     "shadowMapType": "auto",
-    "debugWireGraph": false
+    "debugWireGraph": false,
+    "roadside": false,
+    "roadsideBudget": {
+      "maxInstancesPerCategory": 600,
+      "maxDrawCalls": 12,
+      "maxTotalInstances": 1500
+    }
   },
   "switchTraversal": {
     "lateralToleranceM": 0.35,

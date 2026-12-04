@@ -68,4 +68,11 @@ describe('JSON Schema validation of configs', () => {
       expect(ok, JSON.stringify(validate.errors)).toBe(true);
     }
   });
+
+  it('validates roadside.json against roadside.schema.json', () => {
+    const validate = ajv.compile(readJson('configs/schemas/roadside.schema.json') as object);
+    const data = readJson('configs/roadside.json');
+    const ok = validate(data);
+    expect(ok, JSON.stringify(validate.errors)).toBe(true);
+  });
 });

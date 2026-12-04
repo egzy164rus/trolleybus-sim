@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import {
   ConfigValidationError,
   validateCatenaryConfig,
+  validateRoadsideConfig,
   validateRouteConfig,
   validateSimSettingsConfig,
   validateStopsConfig,
@@ -269,5 +270,79 @@ describe('Runtime config invariant validators (anti-mirroring & geometry)', () =
     const badTime = cloneJson<typeof raw>('configs/routes/route-1.json');
     badTime.stops[1]!.scheduledTimeSec = 10;
     expect(() => validateRouteConfig(badTime, stopsCfg)).toThrow(ConfigValidationError);
+  });
+
+  it('accepts valid roadside.json and graphics.roadsideBudget, rejects zero/negative/excessive budgets', () => {
+    const roadsideCfg = validateRoadsideConfig(cloneJson('configs/roadside.json'));
+    expect(roadsideCfg.seed).toBe(68201);
+    expect(roadsideCfg.zones).toHaveLength(1);
+
+    const sim = validateSimSettingsConfig(cloneJson('configs/sim-settings.json'));
+    expect(sim.graphics?.roadside).toBe(false);
+    expect(sim.graphics?.roadsideBudget).toEqual({
+      maxInstancesPerCategory: 600,
+      maxDrawCalls: 12,
+      maxTotalInstances: 1500
+    });
+
+    // Дефолты подставляются при отсутствии graphics.roadside / graphics.roadsideBudget
+    const withoutRoadside = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    const graphics = withoutRoadside['graphics'] as Record<string, unknown>;
+    delete graphics['roadside'];
+    delete graphics['roadsideBudget'];
+    const normalized = validateSimSettingsConfig(withoutRoadside);
+    expect(normalized.graphics?.roadside).toBe(false);
+    expect(normalized.graphics?.roadsideBudget).toEqual({
+      maxInstancesPerCategory: 600,
+      maxDrawCalls: 12,
+      maxTotalInstances: 1500
+    });
+
+    // Отрицательные / нулевые бюджеты отвергаются
+    const zeroBudget = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    ((zeroBudget['graphics'] as Record<string, unknown>)['roadsideBudget'] as Record<string, number>)[
+      'maxTotalInstances'
+    ] = 0;
+    expect(() => validateSimSettingsConfig(zeroBudget)).toThrow(ConfigValidationError);
+
+    const negBudget = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    ((negBudget['graphics'] as Record<string, unknown>)['roadsideBudget'] as Record<string, number>)[
+      'maxDrawCalls'
+    ] = -5;
+    expect(() => validateSimSettingsConfig(negBudget)).toThrow(ConfigValidationError);
+
+    // Превышение верхних пределов отвергается с явным сообщением
+    const tooManyDrawCalls = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (
+      (tooManyDrawCalls['graphics'] as Record<string, unknown>)['roadsideBudget'] as Record<
+        string,
+        number
+      >
+    )['maxDrawCalls'] = 21;
+    expect(() => validateSimSettingsConfig(tooManyDrawCalls)).toThrow(
+      /graphics\.roadsideBudget\.maxDrawCalls превышает допустимый предел 20/
+    );
+
+    const tooManyTotal = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (
+      (tooManyTotal['graphics'] as Record<string, unknown>)['roadsideBudget'] as Record<
+        string,
+        number
+      >
+    )['maxTotalInstances'] = 5001;
+    expect(() => validateSimSettingsConfig(tooManyTotal)).toThrow(
+      /graphics\.roadsideBudget\.maxTotalInstances превышает допустимый предел 5000/
+    );
+
+    const tooManyPerCategory = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (
+      (tooManyPerCategory['graphics'] as Record<string, unknown>)['roadsideBudget'] as Record<
+        string,
+        number
+      >
+    )['maxInstancesPerCategory'] = 2001;
+    expect(() => validateSimSettingsConfig(tooManyPerCategory)).toThrow(
+      /graphics\.roadsideBudget\.maxInstancesPerCategory превышает допустимый предел 2000/
+    );
   });
 });

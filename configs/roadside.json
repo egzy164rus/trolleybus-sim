@@ -1,0 +1,68 @@
+{
+  "id": "demo-urban-roadside",
+  "seed": 68201,
+  "groundY": 0,
+  "categories": {
+    "building": {
+      "densityPerMeter": 0.045,
+      "blockLengthM": 45,
+      "variantsCount": 3,
+      "lateralDistanceMinM": 15.0,
+      "lateralDistanceMaxM": 23.0,
+      "sizeRange": {
+        "minWidthM": 8.0,
+        "maxWidthM": 16.0,
+        "minHeightM": 9.0,
+        "maxHeightM": 24.0,
+        "minDepthM": 10.0,
+        "maxDepthM": 18.0
+      }
+    },
+    "curb": {
+      "densityPerMeter": 0.25,
+      "blockLengthM": 40,
+      "variantsCount": 1,
+      "lateralDistanceMinM": 5.5,
+      "lateralDistanceMaxM": 5.6,
+      "sizeRange": {
+        "minWidthM": 0.3,
+        "maxWidthM": 0.35,
+        "minHeightM": 0.16,
+        "maxHeightM": 0.18,
+        "minDepthM": 3.8,
+        "maxDepthM": 3.9
+      }
+    },
+    "tree": {
+      "densityPerMeter": 0.08,
+      "blockLengthM": 40,
+      "variantsCount": 2,
+      "lateralDistanceMinM": 7.2,
+      "lateralDistanceMaxM": 9.8,
+      "sizeRange": {
+        "minWidthM": 2.4,
+        "maxWidthM": 4.2,
+        "minHeightM": 4.5,
+        "maxHeightM": 8.5,
+        "minDepthM": 2.4,
+        "maxDepthM": 4.2
+      }
+    }
+  },
+  "zones": [
+    {
+      "id": "main_corridor_north",
+      "side": "both",
+      "zStartM": 20,
+      "zEndM": -340,
+      "lateralOffsetMinM": 5.5,
+      "lateralOffsetMaxM": 26.0,
+      "allowedCategories": ["curb", "tree", "building"]
+    }
+  ],
+  "exclusions": [
+    { "id": "stop_1_bay", "side": "right", "zMinM": -85, "zMaxM": -65 },
+    { "id": "stop_2_bay", "side": "right", "zMinM": -205, "zMaxM": -185 },
+    { "id": "stop_terminal_bay", "side": "right", "zMinM": -295, "zMaxM": -275 }
+  ]
+}
