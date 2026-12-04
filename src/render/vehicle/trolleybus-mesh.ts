@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { TrolleybusConfig } from '@config/index';
 import type { SimSnapshot } from '@shared/index';
 import { createDirectionalAxesGizmo } from '../debug/axes-gizmo';
-import type { RenderDisposer } from '../memory/disposer';
+import { RenderDisposer } from '../memory/disposer';
 import { PoleVisualAnimator } from '../trolleybus/pole-visual';
 import {
   type LoadedVehicleModel,
@@ -111,6 +111,7 @@ export class TrolleybusVisual {
   private readonly customModelUrl: string | undefined;
   private readonly fallbackStripeMat: THREE.MeshStandardMaterial;
   private readonly loadedModels: Partial<Record<VehicleModelType, LoadedVehicleModel>> = {};
+  private readonly modelDisposers: Partial<Record<VehicleModelType, RenderDisposer>> = {};
   private readonly loadingModels: Partial<Record<VehicleModelType, Promise<LoadedVehicleModel | null>>> = {};
   private readonly sinaraModel: LoadedVehicleModel;
   private activeModel: LoadedVehicleModel | null = null;
@@ -434,6 +435,26 @@ export class TrolleybusVisual {
     this.setLivery(this.liveryType);
   }
 
+  private disposeOtherGlbModels(keepType: VehicleModelType): void {
+    for (const key of Object.keys(this.loadedModels) as VehicleModelType[]) {
+      if (key === keepType) continue;
+      const model = this.loadedModels[key];
+      if (model) {
+        if (this.activeModel === model) {
+          this.activateModel(null, key);
+        }
+        this.chassisGroup.remove(model.group);
+        delete this.loadedModels[key];
+      }
+      const disp = this.modelDisposers[key];
+      if (disp) {
+        disp.disposeAll();
+        delete this.modelDisposers[key];
+      }
+      delete this.loadingModels[key];
+    }
+  }
+
   private ensureGlbModelLoaded(
     type: VehicleModelType,
     overrideUrl?: string
@@ -443,6 +464,9 @@ export class TrolleybusVisual {
     if (cached) return Promise.resolve(cached);
     const inFlight = this.loadingModels[type];
     if (inFlight) return inFlight;
+
+    // Перед загрузкой и декодированием новой тяжёлой GLB-модели выгружаем предыдущую из RAM/VRAM (критично для iOS Safari!)
+    this.disposeOtherGlbModels(type);
 
     const primaryUrl = overrideUrl ?? PARK_MODEL_META[type].url;
     const promise = loadVehicleRawScene(primaryUrl)
@@ -458,12 +482,23 @@ export class TrolleybusVisual {
       })
       .then((raw) => {
         if (!raw || this.disposed) return null;
-        const prepared = prepareLoadedVehicleScene(raw, this.cfg, this.disposer);
-        prepared.group.visible = false;
-        this.chassisGroup.add(prepared.group);
-        this.applyLiveryToModel(prepared, this.liveryType);
-        this.loadedModels[type] = prepared;
-        return prepared;
+        const localDisposer = new RenderDisposer();
+        try {
+          const prepared = prepareLoadedVehicleScene(raw, this.cfg, localDisposer);
+          prepared.group.visible = false;
+          this.chassisGroup.add(prepared.group);
+          this.applyLiveryToModel(prepared, this.liveryType);
+          this.loadedModels[type] = prepared;
+          this.modelDisposers[type] = localDisposer;
+          return prepared;
+        } catch (err) {
+          localDisposer.disposeAll();
+          console.warn(`[TrolleybusVisual] Ошибка подготовки 3D-модели (${primaryUrl}):`, err);
+          return null;
+        }
+      })
+      .finally(() => {
+        delete this.loadingModels[type];
       });
     this.loadingModels[type] = promise;
     return promise;
@@ -719,6 +754,9 @@ export class TrolleybusVisual {
 
   public dispose(): void {
     this.disposed = true;
+    for (const disp of Object.values(this.modelDisposers)) {
+      disp?.disposeAll();
+    }
   }
 
   /**
