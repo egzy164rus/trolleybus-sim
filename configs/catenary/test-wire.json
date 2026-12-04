@@ -1,0 +1,39 @@
+{
+  "id": "test-wire-polygon",
+  "nominalWireHeightM": 5.7,
+  "defaultWireSpacingM": 0.6,
+  "zigzagAmplitudeM": 0.3,
+  "zigzagPeriodM": 30,
+  "segments": [
+    {
+      "id": "straight_north",
+      "start": { "x": 0, "y": 5.7, "z": 20 },
+      "end": { "x": 0, "y": 5.7, "z": -30 },
+      "wireSpacingM": 0.6,
+      "zigzagAmplitudeM": 0,
+      "zigzagPeriodM": 0
+    },
+    {
+      "id": "zigzag_north",
+      "start": { "x": 0, "y": 5.7, "z": -30 },
+      "end": { "x": 0, "y": 5.7, "z": -240 },
+      "wireSpacingM": 0.6,
+      "zigzagAmplitudeM": 0.3,
+      "zigzagPeriodM": 30
+    }
+  ],
+  "switches": [
+    {
+      "id": "sw_right_01",
+      "switchMode": "currentDraw",
+      "branchSide": "right",
+      "inputNode": { "x": 0, "y": 5.7, "z": -240 },
+      "splitNode": { "x": 0, "y": 5.7, "z": -250 },
+      "mainBranchEnd": { "x": 0, "y": 5.7, "z": -300 },
+      "branchEnd": { "x": 18, "y": 5.7, "z": -295 },
+      "wireSpacingM": 0.6,
+      "maxPassSpeedKmh": 20,
+      "lateralSelectThresholdM": 0.45
+    }
+  ]
+}

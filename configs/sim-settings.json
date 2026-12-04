@@ -1,0 +1,21 @@
+{
+  "fixedHz": 120,
+  "maxFrameDeltaSec": 0.05,
+  "gravityMps2": 9.81,
+  "groundY": 0,
+  "poleReverseRule": {
+    "reverseMaxTravelMeters": 0.4,
+    "reverseMaxSpeedMps": 0.6
+  },
+  "comfort": {
+    "passengerJoltJerkMps3": 2.5,
+    "hardBrakeAccelMps2": 3.2,
+    "hardLateralAccelMps2": 2.4
+  },
+  "scoring": {
+    "stopPrecisionMeters": 0.3,
+    "poleDewirePenalty": 25,
+    "passengerJoltPenalty": 5,
+    "scheduleLatePenaltyPerSec": 0.5
+  }
+}

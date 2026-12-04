@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "sim-settings.schema.json",
+  "title": "SimSettingsConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "fixedHz",
+    "maxFrameDeltaSec",
+    "gravityMps2",
+    "groundY",
+    "poleReverseRule",
+    "comfort",
+    "scoring"
+  ],
+  "properties": {
+    "fixedHz": { "type": "number", "minimum": 120, "maximum": 240 },
+    "maxFrameDeltaSec": { "type": "number", "exclusiveMinimum": 0 },
+    "gravityMps2": { "type": "number", "exclusiveMinimum": 0 },
+    "groundY": { "type": "number" },
+    "poleReverseRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reverseMaxTravelMeters", "reverseMaxSpeedMps"],
+      "properties": {
+        "reverseMaxTravelMeters": { "type": "number", "exclusiveMinimum": 0 },
+        "reverseMaxSpeedMps": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "comfort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passengerJoltJerkMps3", "hardBrakeAccelMps2", "hardLateralAccelMps2"],
+      "properties": {
+        "passengerJoltJerkMps3": { "type": "number", "exclusiveMinimum": 0 },
+        "hardBrakeAccelMps2": { "type": "number", "exclusiveMinimum": 0 },
+        "hardLateralAccelMps2": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "scoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stopPrecisionMeters",
+        "poleDewirePenalty",
+        "passengerJoltPenalty",
+        "scheduleLatePenaltyPerSec"
+      ],
+      "properties": {
+        "stopPrecisionMeters": { "type": "number", "exclusiveMinimum": 0 },
+        "poleDewirePenalty": { "type": "number" },
+        "passengerJoltPenalty": { "type": "number" },
+        "scheduleLatePenaltyPerSec": { "type": "number" }
+      }
+    }
+  }
+}

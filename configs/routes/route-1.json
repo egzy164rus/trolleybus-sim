@@ -1,0 +1,22 @@
+{
+  "id": "route-1",
+  "name": "Маршрут №1: Полигон — Северная",
+  "terminalStopId": "stop_terminal",
+  "stops": [
+    {
+      "stopId": "stop_1",
+      "scheduledTimeSec": 30,
+      "toleranceSec": 15
+    },
+    {
+      "stopId": "stop_2",
+      "scheduledTimeSec": 65,
+      "toleranceSec": 15
+    },
+    {
+      "stopId": "stop_terminal",
+      "scheduledTimeSec": 105,
+      "toleranceSec": 20
+    }
+  ]
+}

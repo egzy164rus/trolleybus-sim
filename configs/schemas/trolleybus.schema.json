@@ -1,0 +1,249 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "trolleybus.schema.json",
+  "title": "TrolleybusConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "dimensions",
+    "mass",
+    "wheels",
+    "drivetrain",
+    "brakes",
+    "steering",
+    "cabin",
+    "poles"
+  ],
+  "definitions": {
+    "vec3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" }
+      }
+    }
+  },
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "dimensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "length",
+        "width",
+        "height",
+        "wheelbase",
+        "frontAxleZ",
+        "rearAxleZ",
+        "frontOverhang",
+        "rearOverhang",
+        "leftSideX",
+        "rightSideX",
+        "frontTrackWidth",
+        "rearTrackWidth",
+        "floorHeight",
+        "roofHeight",
+        "centerOfMassY"
+      ],
+      "properties": {
+        "length": { "type": "number", "exclusiveMinimum": 0 },
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 },
+        "wheelbase": { "type": "number", "exclusiveMinimum": 0 },
+        "frontAxleZ": { "type": "number", "exclusiveMaximum": 0 },
+        "rearAxleZ": { "type": "number", "exclusiveMinimum": 0 },
+        "frontOverhang": { "type": "number", "exclusiveMinimum": 0 },
+        "rearOverhang": { "type": "number", "exclusiveMinimum": 0 },
+        "leftSideX": { "type": "number", "exclusiveMaximum": 0 },
+        "rightSideX": { "type": "number", "exclusiveMinimum": 0 },
+        "frontTrackWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "rearTrackWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "floorHeight": { "type": "number", "exclusiveMinimum": 0 },
+        "roofHeight": { "type": "number", "exclusiveMinimum": 0 },
+        "centerOfMassY": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "mass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emptyMassKg", "maxPassengerMassKg", "inertiaDiagonal"],
+      "properties": {
+        "emptyMassKg": { "type": "number", "exclusiveMinimum": 0 },
+        "maxPassengerMassKg": { "type": "number", "exclusiveMinimum": 0 },
+        "inertiaDiagonal": { "$ref": "#/definitions/vec3" }
+      }
+    },
+    "wheels": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "side",
+          "axle",
+          "position",
+          "radius",
+          "width",
+          "steerable",
+          "driven",
+          "suspensionRestLengthM",
+          "suspensionStiffness",
+          "suspensionDampingCompression",
+          "suspensionDampingRebound",
+          "maxSuspensionTravelM",
+          "maxSuspensionForceN",
+          "frictionSlip"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "side": { "type": "string", "enum": ["left", "right"] },
+          "axle": { "type": "string", "enum": ["front", "rear"] },
+          "position": { "$ref": "#/definitions/vec3" },
+          "radius": { "type": "number", "exclusiveMinimum": 0 },
+          "width": { "type": "number", "exclusiveMinimum": 0 },
+          "steerable": { "type": "boolean" },
+          "driven": { "type": "boolean" },
+          "visualDual": { "type": "boolean" },
+          "suspensionRestLengthM": { "type": "number", "exclusiveMinimum": 0 },
+          "suspensionStiffness": { "type": "number", "exclusiveMinimum": 0 },
+          "suspensionDampingCompression": { "type": "number", "exclusiveMinimum": 0 },
+          "suspensionDampingRebound": { "type": "number", "exclusiveMinimum": 0 },
+          "maxSuspensionTravelM": { "type": "number", "exclusiveMinimum": 0 },
+          "maxSuspensionForceN": { "type": "number", "exclusiveMinimum": 0 },
+          "frictionSlip": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    },
+    "drivetrain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxMotorTorqueNm",
+        "maxPowerKw",
+        "maxSpeedKmh",
+        "maxReverseSpeedKmh",
+        "gearRatio",
+        "throttleRiseRatePerSec",
+        "throttleFallRatePerSec",
+        "regenMaxTorqueNm",
+        "regenMinSpeedMps"
+      ],
+      "properties": {
+        "maxMotorTorqueNm": { "type": "number", "exclusiveMinimum": 0 },
+        "maxPowerKw": { "type": "number", "exclusiveMinimum": 0 },
+        "maxSpeedKmh": { "type": "number", "exclusiveMinimum": 0 },
+        "maxReverseSpeedKmh": { "type": "number", "exclusiveMinimum": 0 },
+        "gearRatio": { "type": "number", "exclusiveMinimum": 0 },
+        "throttleRiseRatePerSec": { "type": "number", "exclusiveMinimum": 0 },
+        "throttleFallRatePerSec": { "type": "number", "exclusiveMinimum": 0 },
+        "regenMaxTorqueNm": { "type": "number", "exclusiveMinimum": 0 },
+        "regenMinSpeedMps": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "brakes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxPneumaticTorqueNm",
+        "pneumaticBuildDelaySec",
+        "pneumaticReleaseDelaySec",
+        "maxPressureBar",
+        "handbrakeTorqueNm"
+      ],
+      "properties": {
+        "maxPneumaticTorqueNm": { "type": "number", "exclusiveMinimum": 0 },
+        "pneumaticBuildDelaySec": { "type": "number", "exclusiveMinimum": 0 },
+        "pneumaticReleaseDelaySec": { "type": "number", "exclusiveMinimum": 0 },
+        "maxPressureBar": { "type": "number", "exclusiveMinimum": 0 },
+        "handbrakeTorqueNm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "steering": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxSteerAngleRad",
+        "steerSpeedRadPerSec",
+        "nonLinearityExponent",
+        "highSpeedReductionFactor"
+      ],
+      "properties": {
+        "maxSteerAngleRad": { "type": "number", "exclusiveMinimum": 0 },
+        "steerSpeedRadPerSec": { "type": "number", "exclusiveMinimum": 0 },
+        "nonLinearityExponent": { "type": "number", "minimum": 1 },
+        "highSpeedReductionFactor": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 }
+      }
+    },
+    "cabin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driverSeat", "doors"],
+      "properties": {
+        "driverSeat": { "$ref": "#/definitions/vec3" },
+        "doors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "position",
+              "width",
+              "height",
+              "openDurationSec",
+              "closeDurationSec"
+            ],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "position": { "$ref": "#/definitions/vec3" },
+              "width": { "type": "number", "exclusiveMinimum": 0 },
+              "height": { "type": "number", "exclusiveMinimum": 0 },
+              "openDurationSec": { "type": "number", "exclusiveMinimum": 0 },
+              "closeDurationSec": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "poles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "leftBase",
+        "rightBase",
+        "poleLengthM",
+        "shoeMassKg",
+        "nominalWireHeightM",
+        "upwardSpringForceN",
+        "lateralCenteringStiffnessNmPerRad",
+        "lateralDampingNmsPerRad",
+        "maxYawDeviationRad",
+        "maxLateralDisplacementM",
+        "reattachDurationSec"
+      ],
+      "properties": {
+        "leftBase": { "$ref": "#/definitions/vec3" },
+        "rightBase": { "$ref": "#/definitions/vec3" },
+        "poleLengthM": { "type": "number", "exclusiveMinimum": 0 },
+        "shoeMassKg": { "type": "number", "exclusiveMinimum": 0 },
+        "nominalWireHeightM": { "type": "number", "exclusiveMinimum": 0 },
+        "upwardSpringForceN": { "type": "number", "exclusiveMinimum": 0 },
+        "lateralCenteringStiffnessNmPerRad": { "type": "number", "exclusiveMinimum": 0 },
+        "lateralDampingNmsPerRad": { "type": "number", "exclusiveMinimum": 0 },
+        "maxYawDeviationRad": { "type": "number", "exclusiveMinimum": 0 },
+        "maxLateralDisplacementM": { "type": "number", "exclusiveMinimum": 0 },
+        "reattachDurationSec": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

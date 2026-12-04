@@ -1,0 +1,170 @@
+{
+  "id": "ziu-682",
+  "name": "ЗиУ-682 (ЗиУ-9)",
+  "dimensions": {
+    "length": 11.9,
+    "width": 2.5,
+    "height": 3.45,
+    "wheelbase": 6.0,
+    "frontAxleZ": -3.1,
+    "rearAxleZ": 2.9,
+    "frontOverhang": 2.65,
+    "rearOverhang": 3.25,
+    "leftSideX": -1.25,
+    "rightSideX": 1.25,
+    "frontTrackWidth": 2.04,
+    "rearTrackWidth": 1.84,
+    "floorHeight": 0.78,
+    "roofHeight": 3.22,
+    "centerOfMassY": 1.05
+  },
+  "mass": {
+    "emptyMassKg": 10400,
+    "maxPassengerMassKg": 7600,
+    "inertiaDiagonal": {
+      "x": 115000,
+      "y": 135000,
+      "z": 18000
+    }
+  },
+  "wheels": [
+    {
+      "id": "front_left",
+      "side": "left",
+      "axle": "front",
+      "position": { "x": -1.02, "y": 0.71, "z": -3.1 },
+      "radius": 0.51,
+      "width": 0.28,
+      "steerable": true,
+      "driven": false,
+      "visualDual": false,
+      "suspensionRestLengthM": 0.2,
+      "suspensionStiffness": 185000,
+      "suspensionDampingCompression": 14000,
+      "suspensionDampingRebound": 16000,
+      "maxSuspensionTravelM": 0.16,
+      "maxSuspensionForceN": 120000,
+      "frictionSlip": 1.05
+    },
+    {
+      "id": "front_right",
+      "side": "right",
+      "axle": "front",
+      "position": { "x": 1.02, "y": 0.71, "z": -3.1 },
+      "radius": 0.51,
+      "width": 0.28,
+      "steerable": true,
+      "driven": false,
+      "visualDual": false,
+      "suspensionRestLengthM": 0.2,
+      "suspensionStiffness": 185000,
+      "suspensionDampingCompression": 14000,
+      "suspensionDampingRebound": 16000,
+      "maxSuspensionTravelM": 0.16,
+      "maxSuspensionForceN": 120000,
+      "frictionSlip": 1.05
+    },
+    {
+      "id": "rear_left",
+      "side": "left",
+      "axle": "rear",
+      "position": { "x": -0.92, "y": 0.71, "z": 2.9 },
+      "radius": 0.51,
+      "width": 0.28,
+      "steerable": false,
+      "driven": true,
+      "visualDual": true,
+      "suspensionRestLengthM": 0.2,
+      "suspensionStiffness": 240000,
+      "suspensionDampingCompression": 18000,
+      "suspensionDampingRebound": 20000,
+      "maxSuspensionTravelM": 0.16,
+      "maxSuspensionForceN": 160000,
+      "frictionSlip": 1.1
+    },
+    {
+      "id": "rear_right",
+      "side": "right",
+      "axle": "rear",
+      "position": { "x": 0.92, "y": 0.71, "z": 2.9 },
+      "radius": 0.51,
+      "width": 0.28,
+      "steerable": false,
+      "driven": true,
+      "visualDual": true,
+      "suspensionRestLengthM": 0.2,
+      "suspensionStiffness": 240000,
+      "suspensionDampingCompression": 18000,
+      "suspensionDampingRebound": 20000,
+      "maxSuspensionTravelM": 0.16,
+      "maxSuspensionForceN": 160000,
+      "frictionSlip": 1.1
+    }
+  ],
+  "drivetrain": {
+    "maxMotorTorqueNm": 1350,
+    "maxPowerKw": 115,
+    "maxSpeedKmh": 65,
+    "maxReverseSpeedKmh": 15,
+    "gearRatio": 9.8,
+    "throttleRiseRatePerSec": 2.2,
+    "throttleFallRatePerSec": 4.5,
+    "regenMaxTorqueNm": 650,
+    "regenMinSpeedMps": 1.5
+  },
+  "brakes": {
+    "maxPneumaticTorqueNm": 18000,
+    "pneumaticBuildDelaySec": 0.28,
+    "pneumaticReleaseDelaySec": 0.35,
+    "maxPressureBar": 8.0,
+    "handbrakeTorqueNm": 22000
+  },
+  "steering": {
+    "maxSteerAngleRad": 0.68,
+    "steerSpeedRadPerSec": 0.95,
+    "nonLinearityExponent": 1.45,
+    "highSpeedReductionFactor": 0.45
+  },
+  "cabin": {
+    "driverSeat": { "x": -0.78, "y": 1.45, "z": -4.45 },
+    "doors": [
+      {
+        "id": "front_door",
+        "position": { "x": 1.25, "y": 0.78, "z": -4.55 },
+        "width": 1.15,
+        "height": 2.05,
+        "openDurationSec": 1.4,
+        "closeDurationSec": 1.6
+      },
+      {
+        "id": "middle_door",
+        "position": { "x": 1.25, "y": 0.78, "z": -0.35 },
+        "width": 1.3,
+        "height": 2.05,
+        "openDurationSec": 1.4,
+        "closeDurationSec": 1.6
+      },
+      {
+        "id": "rear_door",
+        "position": { "x": 1.25, "y": 0.78, "z": 4.35 },
+        "width": 1.3,
+        "height": 2.05,
+        "openDurationSec": 1.4,
+        "closeDurationSec": 1.6
+      }
+    ]
+  },
+  "poles": {
+    "leftBase": { "x": -0.32, "y": 3.32, "z": 1.2 },
+    "rightBase": { "x": 0.32, "y": 3.32, "z": 1.2 },
+    "poleLengthM": 5.8,
+    "shoeMassKg": 2.4,
+    "nominalWireHeightM": 5.7,
+    "upwardSpringForceN": 95,
+    "lateralCenteringStiffnessNmPerRad": 18,
+    "lateralDampingNmsPerRad": 6.5,
+    "maxYawDeviationRad": 0.55,
+    "maxLateralDisplacementM": 3.8,
+    "reattachDurationSec": 3.5
+  }
+}

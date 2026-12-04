@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "route.schema.json",
+  "title": "RouteConfig",
+  "description": "Схема маршрута и расписания остановок (ШАГ 10).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "terminalStopId", "stops"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "terminalStopId": { "type": "string", "minLength": 1 },
+    "stops": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stopId", "scheduledTimeSec", "toleranceSec"],
+        "properties": {
+          "stopId": { "type": "string", "minLength": 1 },
+          "scheduledTimeSec": { "type": "number", "minimum": 0 },
+          "toleranceSec": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "id": "polygon-stops",
+  "passengerMassKgPerPerson": 75,
+  "boardingRatePerSec": 2,
+  "stops": [
+    {
+      "id": "stop_1",
+      "name": "Пл. Восстания",
+      "position": { "x": 2.6, "y": 0, "z": -75 },
+      "lengthM": 15,
+      "side": "right",
+      "forwardYawRad": 0,
+      "waitingPassengers": 8,
+      "alightRatio": 0.25
+    },
+    {
+      "id": "stop_2",
+      "name": "Парк Победы",
+      "position": { "x": 2.6, "y": 0, "z": -195 },
+      "lengthM": 15,
+      "side": "right",
+      "forwardYawRad": 0,
+      "waitingPassengers": 6,
+      "alightRatio": 0.35
+    },
+    {
+      "id": "stop_terminal",
+      "name": "Конечная «Северная»",
+      "position": { "x": 2.6, "y": 0, "z": -285 },
+      "lengthM": 15,
+      "side": "right",
+      "forwardYawRad": 0,
+      "waitingPassengers": 0,
+      "alightRatio": 1.0
+    }
+  ]
+}

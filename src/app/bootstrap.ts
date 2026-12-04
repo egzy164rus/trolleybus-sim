@@ -1,0 +1,277 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import {
+  validateCatenaryConfig,
+  validateRouteConfig,
+  validateSimSettingsConfig,
+  validateStopsConfig,
+  validateTrolleybusConfig
+} from '@config/index';
+import { SimulationCore } from '@core/index';
+import { KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
+import { TrolleybusRenderer } from '@render/index';
+import catenaryRaw from '../../configs/catenary/test-wire.json';
+import route1Raw from '../../configs/routes/route-1.json';
+import simSettingsRaw from '../../configs/sim-settings.json';
+import stopsRaw from '../../configs/stops.json';
+import ziu9Raw from '../../configs/vehicles/ziu9.example.json';
+import { PoleSoundPlayer } from './audio/pole-sound';
+import { GameLoop } from './game-loop';
+import { DebugHud } from './hud/debug-hud';
+import { RouteSummaryOverlay } from './hud/route-summary';
+import { TouchControls } from './input/touch-controls';
+
+export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
+  // 1. Валидация конфигов в runtime перед стартом физики и рендера.
+  const vehicleCfg = validateTrolleybusConfig(ziu9Raw);
+  const simSettings = validateSimSettingsConfig(simSettingsRaw);
+  const catenaryCfg = validateCatenaryConfig(catenaryRaw);
+  const stopsCfg = validateStopsConfig(stopsRaw);
+  const routeCfg = validateRouteConfig(route1Raw, stopsCfg);
+
+  // 2. Асинхронная инициализация Rapier WASM.
+  await RAPIER.init();
+
+  let core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
+  const input = new KeyboardInputSource();
+  const renderer = new TrolleybusRenderer(canvas, vehicleCfg, simSettings, catenaryCfg, stopsCfg);
+  const poleSound = new PoleSoundPlayer();
+  let loop: GameLoop | null = null;
+  let hud: DebugHud | null = null;
+  let summary: RouteSummaryOverlay | null = null;
+  let touchControls: TouchControls | null = null;
+
+  const resetVehicle = (): void => {
+    summary?.hide();
+    core.dispose();
+    core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
+    input.reset();
+    touchControls?.reset();
+    loop?.resetAccumulator();
+    hud?.reset();
+    if (hud) {
+      const { prev, curr } = core.getSnapshots();
+      renderer.update(prev, curr, 1.0);
+      hud.update(curr, renderer.getCameraMode());
+    }
+  };
+
+  summary = new RouteSummaryOverlay(() => {
+    poleSound.unlock();
+    resetVehicle();
+  });
+
+  const toggleFullscreen = (): void => {
+    if (!document.fullscreenElement) {
+      const target = document.documentElement;
+      if (typeof target.requestFullscreen === 'function') {
+        void target.requestFullscreen().catch(() => {});
+      } else if (typeof canvas.requestFullscreen === 'function') {
+        void canvas.requestFullscreen().catch(() => {});
+      }
+    } else if (typeof document.exitFullscreen === 'function') {
+      void document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  touchControls = new TouchControls({
+    onToggleDoors: () => {
+      poleSound.unlock();
+      input.onKeyDown('KeyE', false);
+      input.onKeyUp('KeyE');
+    },
+    onToggleHandbrake: () => {
+      poleSound.unlock();
+      input.onKeyDown('Space', false);
+      input.onKeyUp('Space');
+    },
+    onToggleReverse: () => {
+      poleSound.unlock();
+      input.onKeyDown('KeyR', false);
+      input.onKeyUp('KeyR');
+    },
+    onReattachPoles: () => {
+      poleSound.unlock();
+      input.onKeyDown('KeyP', false);
+      input.onKeyUp('KeyP');
+    },
+    onHorn: () => {
+      poleSound.playHorn();
+    }
+  });
+
+  hud = new DebugHud({
+    onCycleCamera: () => {
+      poleSound.unlock();
+      renderer.cycleCameraMode();
+    },
+    onTopDownCamera: () => {
+      poleSound.unlock();
+      renderer.setCameraMode('top-down');
+    },
+    onToggleDoors: () => {
+      poleSound.unlock();
+      input.onKeyDown('KeyE', false);
+      input.onKeyUp('KeyE');
+    },
+    onToggleFullscreen: () => {
+      poleSound.unlock();
+      toggleFullscreen();
+    },
+    onToggleTouchControls: () => {
+      poleSound.unlock();
+      const next = touchControls?.toggleVisible() ?? false;
+      hud?.setTouchControlsState(next);
+    },
+    onReattachPoles: () => {
+      poleSound.unlock();
+      input.onKeyDown('KeyP', false);
+      input.onKeyUp('KeyP');
+    },
+    onLowerPoles: () => {
+      poleSound.unlock();
+      input.onKeyDown('KeyO', false);
+      input.onKeyUp('KeyO');
+    },
+    onResetVehicle: resetVehicle
+  });
+  hud.setTouchControlsState(touchControls.isVisible());
+
+  loop = new GameLoop(core.getFixedDtSec(), simSettings.maxFrameDeltaSec, {
+    onStep: () => {
+      const kbRaw = input.sample();
+      const touchAxes = touchControls?.sampleAxes();
+      const mergedRaw = touchAxes
+        ? {
+            ...kbRaw,
+            steer: Math.abs(touchAxes.steer) > 0 ? touchAxes.steer : kbRaw.steer,
+            throttle: Math.max(kbRaw.throttle, touchAxes.throttle),
+            brake: Math.max(kbRaw.brake, touchAxes.brake)
+          }
+        : kbRaw;
+      const cmd = mapRawInputToSimCommand(mergedRaw);
+      const { curr } = core.step(cmd);
+      for (const ev of curr.events) {
+        if (ev.type === 'pole_dewired') {
+          hud?.notifyDewired(ev.side, ev.reason);
+          poleSound.playDewireSpark();
+        } else if (ev.type === 'pole_reattached') {
+          poleSound.playReattachClick();
+        } else if (ev.type === 'switch_passed') {
+          if (ev.success) {
+            poleSound.playSwitchClack();
+            console.info(`[SWITCH] Пройдена стрелка ${ev.switchId} -> ${ev.selectedBranch} [OK]`);
+          } else {
+            console.warn(`[SWITCH] Ошибка на стрелке ${ev.switchId} -> ${ev.selectedBranch} [FAIL]`);
+          }
+        } else if (ev.type === 'door_open_rejected') {
+          poleSound.playErrorBuzzer();
+          console.warn(`[DOORS] ${ev.reason}`);
+        } else if (ev.type === 'door_traction_penalty') {
+          poleSound.playErrorBuzzer();
+          console.warn('[DOORS] Попытка движения с открытыми дверями (-5)');
+        } else if (ev.type === 'door_pinch_penalty') {
+          poleSound.playErrorBuzzer();
+          console.warn('[DOORS] Двери закрыты во время посадки/высадки (-2)');
+        } else if (ev.type === 'stop_perfect') {
+          poleSound.playReattachClick();
+          console.info(
+            `[STOP] Идеальная остановка ${ev.stopId}: ошибка ${ev.bumperErrorM.toFixed(2)} м (+10)`
+          );
+        } else if (ev.type === 'stop_missed') {
+          poleSound.playErrorBuzzer();
+          console.warn(
+            `[STOP] Нарушение остановки ${ev.stopId}: проезд=${ev.passedWithoutStopping}, ошибка ${ev.bumperErrorM.toFixed(2)} м (-20)`
+          );
+        } else if (ev.type === 'passenger_jolt') {
+          poleSound.playErrorBuzzer();
+          console.warn(
+            `[COMFORT] Толчок пассажиров (${ev.direction}, ${ev.jerkMps3.toFixed(2)})`
+          );
+        } else if (ev.type === 'route_completed') {
+          poleSound.playReattachClick();
+          console.info(
+            `[ROUTE] Рейс ${ev.routeId} завершён за ${ev.elapsedTimeSec.toFixed(1)} с | Рейтинг: ${ev.ratingScore} | Оценка: ${ev.finalGrade}`
+          );
+          summary?.show(curr.route, curr.comfort, ev.ratingScore);
+        }
+      }
+    },
+    onRender: (alpha: number) => {
+      const { prev, curr } = core.getSnapshots();
+      renderer.update(prev, curr, alpha);
+      renderer.render();
+      hud?.update(curr, renderer.getCameraMode());
+      touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
+    }
+  });
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    poleSound.unlock();
+    if (e.code === 'Space' || e.code === 'F1' || e.code.startsWith('Arrow')) {
+      e.preventDefault();
+    }
+    if (!e.repeat && e.code === 'KeyF') {
+      toggleFullscreen();
+      return;
+    }
+    if (!e.repeat && (e.code === 'KeyH' || e.code === 'F1')) {
+      hud?.toggleVisible();
+      return;
+    }
+    if (!e.repeat && e.code === 'KeyC') {
+      renderer.cycleCameraMode();
+      return;
+    }
+    if (!e.repeat && e.code === 'KeyT') {
+      renderer.setCameraMode(renderer.getCameraMode() === 'top-down' ? 'chase' : 'top-down');
+      return;
+    }
+    if (!e.repeat && e.code === 'Backspace') {
+      resetVehicle();
+      return;
+    }
+    input.onKeyDown(e.code, e.repeat);
+  };
+
+  const onKeyUp = (e: KeyboardEvent): void => {
+    input.onKeyUp(e.code);
+  };
+
+  const onResize = (): void => {
+    renderer.resize(window.innerWidth, window.innerHeight);
+  };
+
+  const onFullscreenChange = (): void => {
+    hud?.setFullscreenState(Boolean(document.fullscreenElement));
+    onResize();
+  };
+
+  const onBlur = (): void => {
+    input.reset();
+    touchControls?.reset();
+  };
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('resize', onResize);
+  window.addEventListener('blur', onBlur);
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+
+  onResize();
+  loop.start();
+
+  return (): void => {
+    loop?.stop();
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('resize', onResize);
+    window.removeEventListener('blur', onBlur);
+    document.removeEventListener('fullscreenchange', onFullscreenChange);
+    touchControls?.dispose();
+    summary?.dispose();
+    hud?.dispose();
+    poleSound.dispose();
+    renderer.dispose();
+    core.dispose();
+  };
+}

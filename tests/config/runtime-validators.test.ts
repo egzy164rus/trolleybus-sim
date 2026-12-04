@@ -1,0 +1,211 @@
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  ConfigValidationError,
+  validateCatenaryConfig,
+  validateRouteConfig,
+  validateSimSettingsConfig,
+  validateStopsConfig,
+  validateTrolleybusConfig
+} from '@config/index';
+import { describe, expect, it } from 'vitest';
+
+const root = resolve(__dirname, '../..');
+
+function cloneJson<T>(relPath: string): T {
+  return JSON.parse(readFileSync(join(root, relPath), 'utf8')) as T;
+}
+
+describe('Runtime config invariant validators (anti-mirroring & geometry)', () => {
+  it('accepts valid ziu9.example.json', () => {
+    const raw = cloneJson('configs/vehicles/ziu9.example.json');
+    const cfg = validateTrolleybusConfig(raw);
+    expect(cfg.id).toBe('ziu-682');
+    expect(cfg.poles.leftBase.x).toBeLessThan(0);
+    expect(cfg.poles.rightBase.x).toBeGreaterThan(0);
+    expect(cfg.cabin.driverSeat.x).toBeLessThan(0);
+    expect(cfg.cabin.doors.every((d) => d.position.x > 0)).toBe(true);
+  });
+
+  it('rejects mirrored driverSeat (x > 0)', () => {
+    const raw = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    const cabin = raw['cabin'] as Record<string, unknown>;
+    (cabin['driverSeat'] as { x: number }).x = 0.78;
+    expect(() => validateTrolleybusConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('rejects door on left side (x < 0)', () => {
+    const raw = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    const cabin = raw['cabin'] as { doors: Array<{ position: { x: number } }> };
+    cabin.doors[0]!.position.x = -1.25;
+    expect(() => validateTrolleybusConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('rejects swapped left/right poles', () => {
+    const raw = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    const poles = raw['poles'] as { leftBase: { x: number }; rightBase: { x: number } };
+    poles.leftBase.x = 0.32;
+    poles.rightBase.x = -0.32;
+    expect(() => validateTrolleybusConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('rejects mismatched length / overhangs / wheelbase / width', () => {
+    const rawLen = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    (rawLen['dimensions'] as { length: number }).length = 12.5;
+    expect(() => validateTrolleybusConfig(rawLen)).toThrow(ConfigValidationError);
+
+    const rawWidth = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    (rawWidth['dimensions'] as { width: number }).width = 2.8;
+    expect(() => validateTrolleybusConfig(rawWidth)).toThrow(ConfigValidationError);
+
+    const rawBase = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    (rawBase['dimensions'] as { wheelbase: number }).wheelbase = 5.5;
+    expect(() => validateTrolleybusConfig(rawBase)).toThrow(ConfigValidationError);
+  });
+
+  it('rejects wheel with wrong side X sign', () => {
+    const raw = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    const wheels = raw['wheels'] as Array<{ side: string; position: { x: number } }>;
+    wheels[0]!.position.x = 1.02;
+    expect(() => validateTrolleybusConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('accepts valid test-wire.json', () => {
+    const raw = cloneJson('configs/catenary/test-wire.json');
+    const cfg = validateCatenaryConfig(raw);
+    expect(cfg.switches[0]?.switchMode).toBe('currentDraw');
+    expect(cfg.switches[0]?.branchSide).toBe('right');
+  });
+
+  it('rejects mirrored catenary switch (branchSide=left but geometry branches right)', () => {
+    const raw = cloneJson<{
+      switches: Array<{ branchSide: string }>;
+    }>('configs/catenary/test-wire.json');
+    raw.switches[0]!.branchSide = 'left';
+    expect(() => validateCatenaryConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('accepts northbound switch with branchSide=left going to -X', () => {
+    const raw = cloneJson<{
+      switches: Array<{
+        branchSide: string;
+        inputNode: { x: number; y: number; z: number };
+        splitNode: { x: number; y: number; z: number };
+        mainBranchEnd: { x: number; y: number; z: number };
+        branchEnd: { x: number; y: number; z: number };
+      }>;
+    }>('configs/catenary/test-wire.json');
+    raw.switches[0]!.branchSide = 'left';
+    raw.switches[0]!.inputNode = { x: 0, y: 5.7, z: -240 };
+    raw.switches[0]!.splitNode = { x: 0, y: 5.7, z: -250 };
+    raw.switches[0]!.mainBranchEnd = { x: 0, y: 5.7, z: -300 };
+    raw.switches[0]!.branchEnd = { x: -18, y: 5.7, z: -295 };
+    const cfg = validateCatenaryConfig(raw);
+    expect(cfg.switches[0]?.branchSide).toBe('left');
+  });
+
+  it('accepts southbound (+Z) switch with branchSide=left going to +X (East)', () => {
+    const raw = cloneJson<{
+      switches: Array<{
+        branchSide: string;
+        inputNode: { x: number; y: number; z: number };
+        splitNode: { x: number; y: number; z: number };
+        mainBranchEnd: { x: number; y: number; z: number };
+        branchEnd: { x: number; y: number; z: number };
+      }>;
+    }>('configs/catenary/test-wire.json');
+    raw.switches[0]!.branchSide = 'left';
+    raw.switches[0]!.inputNode = { x: 0, y: 5.7, z: 0 };
+    raw.switches[0]!.splitNode = { x: 0, y: 5.7, z: 10 };
+    raw.switches[0]!.mainBranchEnd = { x: 0, y: 5.7, z: 60 };
+    // При движении на юг (+Z) поворот влево по ходу — это на восток (+X)
+    raw.switches[0]!.branchEnd = { x: 18, y: 5.7, z: 55 };
+    const cfg = validateCatenaryConfig(raw);
+    expect(cfg.switches[0]?.branchSide).toBe('left');
+  });
+
+  it('rejects northbound switch with branchSide=right when branch goes to -X', () => {
+    const raw = cloneJson<{
+      switches: Array<{
+        branchSide: string;
+        inputNode: { x: number; y: number; z: number };
+        splitNode: { x: number; y: number; z: number };
+        mainBranchEnd: { x: number; y: number; z: number };
+        branchEnd: { x: number; y: number; z: number };
+      }>;
+    }>('configs/catenary/test-wire.json');
+    raw.switches[0]!.branchSide = 'right';
+    raw.switches[0]!.inputNode = { x: 0, y: 5.7, z: -240 };
+    raw.switches[0]!.splitNode = { x: 0, y: 5.7, z: -250 };
+    raw.switches[0]!.mainBranchEnd = { x: 0, y: 5.7, z: -300 };
+    raw.switches[0]!.branchEnd = { x: -18, y: 5.7, z: -295 };
+    expect(() => validateCatenaryConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('rejects collinear catenary switch (delta ≈ 0)', () => {
+    const raw = cloneJson<{
+      switches: Array<{
+        branchSide: string;
+        inputNode: { x: number; y: number; z: number };
+        splitNode: { x: number; y: number; z: number };
+        mainBranchEnd: { x: number; y: number; z: number };
+        branchEnd: { x: number; y: number; z: number };
+      }>;
+    }>('configs/catenary/test-wire.json');
+    raw.switches[0]!.branchSide = 'right';
+    raw.switches[0]!.inputNode = { x: 0, y: 5.7, z: -240 };
+    raw.switches[0]!.splitNode = { x: 0, y: 5.7, z: -250 };
+    raw.switches[0]!.mainBranchEnd = { x: 0, y: 5.7, z: -300 };
+    raw.switches[0]!.branchEnd = { x: 0, y: 5.7, z: -290 };
+    expect(() => validateCatenaryConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('rejects centerOfMassY >= roofHeight - 0.5 and mismatched axle Z sign', () => {
+    const rawCom = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    (rawCom['dimensions'] as { centerOfMassY: number }).centerOfMassY = 2.9;
+    expect(() => validateTrolleybusConfig(rawCom)).toThrow(ConfigValidationError);
+
+    const rawWheelZ = cloneJson<Record<string, unknown>>('configs/vehicles/ziu9.example.json');
+    const wheels = rawWheelZ['wheels'] as Array<{ position: { z: number } }>;
+    wheels[0]!.position.z = 1.5; // front wheel with z > 0
+    expect(() => validateTrolleybusConfig(rawWheelZ)).toThrow(ConfigValidationError);
+  });
+
+  it('accepts valid sim-settings.json and rejects fixedHz outside [120..240]', () => {
+    const raw = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    const cfg = validateSimSettingsConfig(raw);
+    expect(cfg.fixedHz).toBe(120);
+
+    raw['fixedHz'] = 60;
+    expect(() => validateSimSettingsConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('accepts valid stops.json and rejects left-side stops (anti-mirroring)', () => {
+    const raw = cloneJson<{ stops: Array<{ side: string }> }>('configs/stops.json');
+    const cfg = validateStopsConfig(raw);
+    expect(cfg.stops[0]?.side).toBe('right');
+    expect(cfg.stops[0]?.position.x).toBeGreaterThan(0);
+
+    raw.stops[0]!.side = 'left';
+    expect(() => validateStopsConfig(raw)).toThrow(ConfigValidationError);
+  });
+
+  it('accepts valid route-1.json and rejects mismatched terminalStopId or non-monotonic schedule', () => {
+    const stopsCfg = validateStopsConfig(cloneJson('configs/stops.json'));
+    const raw = cloneJson<{
+      terminalStopId: string;
+      stops: Array<{ stopId: string; scheduledTimeSec: number }>;
+    }>('configs/routes/route-1.json');
+    const route = validateRouteConfig(raw, stopsCfg);
+    expect(route.terminalStopId).toBe('stop_terminal');
+    expect(route.stops).toHaveLength(3);
+
+    const badTerminal = cloneJson<typeof raw>('configs/routes/route-1.json');
+    badTerminal.terminalStopId = 'stop_1';
+    expect(() => validateRouteConfig(badTerminal, stopsCfg)).toThrow(ConfigValidationError);
+
+    const badTime = cloneJson<typeof raw>('configs/routes/route-1.json');
+    badTime.stops[1]!.scheduledTimeSec = 10;
+    expect(() => validateRouteConfig(badTime, stopsCfg)).toThrow(ConfigValidationError);
+  });
+});
