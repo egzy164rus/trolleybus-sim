@@ -22,11 +22,18 @@ import stopsRaw from '../../configs/stops.json';
 import ziu9Raw from '../../configs/vehicles/ziu9.example.json';
 import demoWireGraphRaw from '../../configs/wire-graphs/demo-left-switch.json';
 import { PoleSoundPlayer } from './audio/pole-sound';
+import { RouteAnnouncerSound } from './audio/route-announcer-sound';
 import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
 import { DebugHud } from './hud/debug-hud';
+import { RouteLedHud } from './hud/route-hud';
 import { RouteSummaryOverlay } from './hud/route-summary';
 import { TouchControls } from './input/touch-controls';
+import {
+  forwardXZFromQuat,
+  RouteAnnouncer,
+  stopsFromStopsConfig
+} from './route-announcer';
 import { FixedSimClock, SwitchTraversalSystem } from './switch-traversal-system';
 
 export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
@@ -72,11 +79,35 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const derailSound = new DerailSoundPlayer(
     simSettings.sound ? { sound: simSettings.sound } : undefined
   );
+  const announcerSound = new RouteAnnouncerSound({
+    enabled: simSettings.sound?.enabled ?? true
+  });
+  const routeAnnouncer = new RouteAnnouncer();
+  const announcerStops = stopsFromStopsConfig(stopsCfg);
+  const routeHud = new RouteLedHud();
   const derailToast = new DerailToast();
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
   let touchControls: TouchControls | null = null;
+
+  const unlockAudioOnFirstGesture = (): void => {
+    poleSound.unlock();
+    derailSound.unlock();
+    announcerSound.unlock();
+  };
+  document.body?.addEventListener('pointerdown', unlockAudioOnFirstGesture, {
+    once: true,
+    passive: true
+  });
+  document.body?.addEventListener('touchstart', unlockAudioOnFirstGesture, {
+    once: true,
+    passive: true
+  });
+  document.body?.addEventListener('click', unlockAudioOnFirstGesture, {
+    once: true,
+    passive: true
+  });
 
   const resetVehicle = (): void => {
     summary?.hide();
@@ -85,6 +116,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
     simClock.reset();
     switchTraversalSystem?.reset();
+    routeAnnouncer.reset();
+    announcerSound.cancel();
+    routeHud.reset();
     input.reset();
     touchControls?.reset();
     loop?.resetAccumulator();
@@ -171,9 +205,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       },
       onToggleSound: () => {
         const next = derailSound.setEnabled(!derailSound.isEnabled());
+        announcerSound.setEnabled(next);
         if (next) {
           poleSound.unlock();
           derailSound.unlock();
+          announcerSound.unlock();
         }
         hud?.setSoundState(next);
       },
@@ -232,6 +268,17 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       }
       derailToast.update(simClock.nowS);
+      const announcerState = routeAnnouncer.step({
+        position: { x: curr.vehicle.position.x, z: curr.vehicle.position.z },
+        forwardXZ: forwardXZFromQuat(curr.vehicle.rotation),
+        speedMps: curr.vehicle.forwardSpeedMps,
+        stops: announcerStops
+      });
+      if (announcerState.event) {
+        announcerSound.announce(announcerState.event.phrase);
+      }
+      const doorsOpen = curr.doors.some((d) => d.openRatio > 0.5);
+      routeHud.update(announcerState, doorsOpen);
       for (const ev of curr.events) {
         if (ev.type === 'pole_dewired') {
           hud?.notifyDewired(ev.side, ev.reason);
@@ -406,11 +453,16 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     document.removeEventListener('fullscreenchange', onFullscreenChange);
     document.removeEventListener('contextmenu', onContextMenu);
     document.removeEventListener('selectstart', onSelectStart);
+    document.body?.removeEventListener('pointerdown', unlockAudioOnFirstGesture);
+    document.body?.removeEventListener('touchstart', unlockAudioOnFirstGesture);
+    document.body?.removeEventListener('click', unlockAudioOnFirstGesture);
     rotateDismissBtn?.removeEventListener('click', onRotateDismiss);
     touchControls?.dispose();
     summary?.dispose();
     derailToast.dispose();
+    routeHud.dispose();
     hud?.dispose();
+    announcerSound.dispose();
     derailSound.dispose();
     poleSound.dispose();
     renderer.dispose();
