@@ -7,6 +7,7 @@ export const WIRE_NODE_DEBUG_COLORS: Readonly<Record<WireNodeType, number>> = {
   switch: 0xfacc15, // жёлтый
   section_insulator: 0xef4444, // красный
   feed: 0x3b82f6, // синий
+  // тип присутствует в WireNodeType (wire-graph.ts), поэтому отображается
   anchor: 0x22c55e // зелёный
 };
 
