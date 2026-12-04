@@ -22,6 +22,7 @@ export {
 } from './camera/camera-rig';
 export {
   LIVERY_PALETTE,
+  PARK_MODEL_META,
   type TurnSignalState,
   type VehicleLiveryType,
   type VehicleModelType

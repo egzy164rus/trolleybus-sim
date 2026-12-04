@@ -1,10 +1,11 @@
-import type {
-  CameraMode,
-  DayNightMode,
-  TurnSignalState,
-  VehicleLiveryType,
-  VehicleModelType,
-  WeatherMode
+import {
+  type CameraMode,
+  type DayNightMode,
+  PARK_MODEL_META,
+  type TurnSignalState,
+  type VehicleLiveryType,
+  type VehicleModelType,
+  type WeatherMode
 } from '@render/index';
 import type { PoleDewireReason, SimSnapshot } from '@shared/index';
 
@@ -24,6 +25,7 @@ export interface DebugHudCallbacks {
   readonly onToggleLivery?: () => VehicleLiveryType;
   readonly onToggleDayNight?: () => DayNightMode;
   readonly onToggleWeather?: () => WeatherMode;
+  readonly onInspectMeshes?: () => readonly string[];
   readonly onTestSound?: () => void;
   readonly onReattachPoles: () => void;
   readonly onLowerPoles?: () => void;
@@ -258,6 +260,8 @@ const ICON_SOUND =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
 const ICON_FULLSCREEN =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
+const ICON_BUS =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M16 6v6"/><path d="M2 12h20"/><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2Z"/><circle cx="7" cy="18" r="1.5"/><circle cx="17" cy="18" r="1.5"/></svg>';
 const ICON_RESET =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
 
@@ -344,6 +348,7 @@ export class DebugHud {
   private readonly wipersBtn: HTMLButtonElement;
   private readonly doorsBtn: HTMLButtonElement;
   private readonly polesBtn: HTMLButtonElement;
+  private readonly modelBtn: HTMLButtonElement;
   private readonly cameraBtn: HTMLButtonElement;
   private readonly soundBtn: HTMLButtonElement;
   private readonly fullscreenBtn: HTMLButtonElement;
@@ -357,10 +362,10 @@ export class DebugHud {
   private readonly lowerPolesBtn: HTMLButtonElement | null = null;
   private readonly toggleTouchBtn: HTMLButtonElement | null = null;
   private readonly toggleShadowsBtn: HTMLButtonElement | null = null;
-  private readonly toggleModelBtn: HTMLButtonElement | null = null;
   private readonly toggleLiveryBtn: HTMLButtonElement | null = null;
   private readonly toggleDayNightBtn: HTMLButtonElement | null = null;
   private readonly toggleWeatherBtn: HTMLButtonElement | null = null;
+  private readonly inspectMeshesBtn: HTMLButtonElement | null = null;
   private readonly testSoundBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureEl: HTMLDivElement | null = null;
@@ -508,6 +513,19 @@ export class DebugHud {
     );
     this.polesBtn.dataset.hudControl = 'poles';
 
+    this.modelBtn = this.makeIconButton(
+      ICON_BUS,
+      'ЗиУ-682',
+      'Сменить троллейбус (ЗиУ-682 / ЗиУ-682Г / БТЗ-5276)',
+      () => {
+        const next = callbacks.onToggleModel?.();
+        if (next) {
+          this.setVehicleModelState(next);
+        }
+      }
+    );
+    this.modelBtn.dataset.hudControl = 'cycle-model';
+
     this.cameraBtn = this.makeIconButton(
       ICON_CAMERA,
       'Chase',
@@ -539,6 +557,7 @@ export class DebugHud {
       this.wipersBtn,
       this.doorsBtn,
       this.polesBtn,
+      this.modelBtn,
       this.cameraBtn,
       this.soundBtn,
       this.fullscreenBtn,
@@ -584,13 +603,6 @@ export class DebugHud {
       this.toggleShadowsBtn = this.makeDebugButton('Тени: ВКЛ', () =>
         callbacks.onToggleShadows?.()
       );
-      this.toggleModelBtn = this.makeDebugButton('Модель: ЗиУ-682', () => {
-        const next = callbacks.onToggleModel?.();
-        if (next) {
-          this.setVehicleModelState(next);
-        }
-      });
-      this.toggleModelBtn.dataset.hudControl = 'toggle-model';
       this.toggleLiveryBtn = this.makeDebugButton('Скин: Классика', () => {
         const next = callbacks.onToggleLivery?.();
         if (next) {
@@ -612,6 +624,18 @@ export class DebugHud {
         }
       });
       this.toggleWeatherBtn.dataset.hudControl = 'toggle-weather';
+      this.inspectMeshesBtn = this.makeDebugButton('Меши модели', () => {
+        const names = callbacks.onInspectMeshes?.() ?? [];
+        console.info('[ModelInspector] Meshes:', names);
+        if (this.roadsideMeasureEl) {
+          this.roadsideMeasureEl.style.display = 'block';
+          this.roadsideMeasureEl.textContent =
+            names.length > 0
+              ? `Меши модели (${names.length}):\n${names.join('\n')}`
+              : 'Меши модели: модель ещё загружается или не содержит мешей.';
+        }
+      });
+      this.inspectMeshesBtn.dataset.hudControl = 'inspect-meshes';
       this.testSoundBtn = this.makeDebugButton('Проверить звук', () =>
         callbacks.onTestSound?.()
       );
@@ -632,10 +656,10 @@ export class DebugHud {
         this.lowerPolesBtn,
         this.toggleTouchBtn,
         this.toggleShadowsBtn,
-        this.toggleModelBtn,
         this.toggleLiveryBtn,
         this.toggleDayNightBtn,
         this.toggleWeatherBtn,
+        this.inspectMeshesBtn,
         this.testSoundBtn,
         this.roadsideMeasureBtn
       );
@@ -657,6 +681,8 @@ export class DebugHud {
       this.roadsideMeasureEl.style.color = '#e0f2fe';
       this.roadsideMeasureEl.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
       this.roadsideMeasureEl.style.whiteSpace = 'pre-wrap';
+      this.roadsideMeasureEl.style.maxHeight = '220px';
+      this.roadsideMeasureEl.style.overflowY = 'auto';
 
       this.debugPanelEl.append(debugBtnRow, this.detailsEl, this.roadsideMeasureEl);
       this.root.appendChild(this.debugPanelEl);
@@ -691,7 +717,12 @@ export class DebugHud {
     btn.dataset.uiControl = 'true';
     btn.title = title;
     btn.setAttribute('aria-label', title);
-    btn.innerHTML = label ? `${svgHtml}<span>${label}</span>` : svgHtml;
+    btn.innerHTML = svgHtml;
+    if (label) {
+      const span = document.createElement('span');
+      span.textContent = label;
+      btn.appendChild(span);
+    }
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       onClick();
@@ -753,13 +784,12 @@ export class DebugHud {
   }
 
   public setVehicleModelState(model: VehicleModelType): void {
-    if (this.toggleModelBtn) {
-      if (model === 'articulated') {
-        this.toggleModelBtn.textContent = 'Модель: Гармошка';
-      } else if (model === 'sinara') {
-        this.toggleModelBtn.textContent = 'Модель: Синара';
+    const labelSpan = this.modelBtn.querySelector('span');
+    if (labelSpan) {
+      if (model === 'sinara') {
+        labelSpan.textContent = 'Синара';
       } else {
-        this.toggleModelBtn.textContent = 'Модель: ЗиУ-682';
+        labelSpan.textContent = PARK_MODEL_META[model]?.label ?? 'ЗиУ-682';
       }
     }
   }

@@ -225,11 +225,14 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
       // Руль повернулся пропорционально углу поворота
       expect(Math.abs(renderer.getSteeringWheelAngleRad())).toBeGreaterThan(1.0);
 
-      // Живое переключение моделей через setVehicleModel и toggleVehicleModel (ЗиУ-682 <-> Гармошка)
+      // Живое переключение моделей через setVehicleModel и toggleVehicleModel
       expect(renderer.setVehicleModel('ziu9')).toBe('ziu9');
       expect(renderer.getVehicleModelType()).toBe('ziu9');
-      expect(renderer.toggleVehicleModel()).toBe('articulated');
-      expect(renderer.getVehicleModelType()).toBe('articulated');
+      expect(renderer.toggleVehicleModel()).toBe('ziu682_blue');
+      expect(renderer.getVehicleModelType()).toBe('ziu682_blue');
+      expect(renderer.toggleVehicleModel()).toBe('btz5276');
+      expect(renderer.getVehicleModelType()).toBe('btz5276');
+      expect(renderer.toggleVehicleModel()).toBe('ziu9');
       expect(renderer.setVehicleModel('sinara')).toBe('sinara');
       expect(renderer.getVehicleModelType()).toBe('sinara');
     } finally {
@@ -326,7 +329,6 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
 
     // Кнопки в ?debug=1
     const dom = makeMinimalDom();
-    let currentModel: 'ziu9' | 'sinara' = 'ziu9';
     let testedSound = false;
     const hud = new DebugHud(
       {
@@ -334,10 +336,7 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
         onToggleDoors: () => {},
         onReattachPoles: () => {},
         onResetVehicle: () => {},
-        onToggleModel: () => {
-          currentModel = currentModel === 'ziu9' ? 'sinara' : 'ziu9';
-          return currentModel;
-        },
+        onInspectMeshes: () => ['sinara-body'],
         onTestSound: () => {
           testedSound = true;
         }
@@ -345,14 +344,10 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
       { debugHudEnabled: isDebugHudQueryEnabled('?debug=1') }
     );
     try {
-      const modelBtn = dom.created.find((e) => e.dataset.hudControl === 'toggle-model');
+      const inspectBtn = dom.created.find((e) => e.dataset.hudControl === 'inspect-meshes');
       const soundBtn = dom.created.find((e) => e.dataset.hudControl === 'test-sound');
-      expect(modelBtn).toBeDefined();
+      expect(inspectBtn).toBeDefined();
       expect(soundBtn).toBeDefined();
-
-      modelBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(currentModel).toBe('sinara');
-      expect(modelBtn!.textContent).toBe('Модель: Синара');
 
       soundBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
       expect(testedSound).toBe(true);

@@ -34,10 +34,6 @@ export interface LiveryMaterialsTarget {
   readonly skirtAccent: readonly THREE.MeshStandardMaterial[];
 }
 
-export interface PrepareVehicleOptions {
-  readonly articulated?: boolean;
-}
-
 export interface LoadedVehicleModel {
   readonly group: THREE.Group;
   readonly wheels: readonly ModelWheelNode[];
@@ -48,7 +44,7 @@ export interface LoadedVehicleModel {
   readonly turnLeftMeshes: readonly THREE.Mesh[];
   readonly turnRightMeshes: readonly THREE.Mesh[];
   readonly liveryMaterials?: LiveryMaterialsTarget;
-  readonly extraSpinGroups?: readonly THREE.Group[];
+  readonly meshNames: readonly string[];
   readonly spinAxis: 'x' | 'z';
   readonly spinSign: 1 | -1;
 }
@@ -73,7 +69,8 @@ function isStaticPoleOrArtifact(obj: THREE.Object3D): boolean {
   if (
     lowerName.includes('shtanga') ||
     lowerName.includes('trolley_pole') ||
-    lowerName.includes('pantograph')
+    lowerName.includes('pantograph') ||
+    lowerName.startsWith('tros_')
   ) {
     return true;
   }
@@ -82,13 +79,17 @@ function isStaticPoleOrArtifact(obj: THREE.Object3D): boolean {
     (m) =>
       m.includes('shtanga') ||
       m.includes('trolley_pole') ||
-      m.includes('pantograph')
+      m.includes('pantograph') ||
+      m === 'rr.0'
   );
 }
 
 function isWheelRelatedMesh(obj: THREE.Object3D): obj is THREE.Mesh {
   if (!(obj instanceof THREE.Mesh) || !obj.geometry) return false;
   const lowerName = obj.name.toLowerCase();
+  if (lowerName.includes('steering') || lowerName.includes('rul') || lowerName.includes('okn')) {
+    return false;
+  }
   if (
     lowerName.includes('wheel') ||
     lowerName.includes('tyre') ||
@@ -107,7 +108,13 @@ function isWheelRelatedMesh(obj: THREE.Object3D): obj is THREE.Mesh {
       m.includes('tire') ||
       m === 'rim' ||
       m.startsWith('rim_') ||
-      m.startsWith('disk_evro')
+      m.startsWith('disk_evro') ||
+      m === 'bruisel' ||
+      m === 'osnowa' ||
+      m === 'resina_01' ||
+      m === 'protektor' ||
+      m === 'obod' ||
+      m === 'disk_01'
   );
 }
 
@@ -208,7 +215,9 @@ function splitAndBindWheelMeshesInOrient(
   if (wheelMeshes.length === 0) return null;
 
   // Проверяем, есть ли объединённые меши (оси или все 4 колеса в одном меше)
+  // или составные колёса из материалов/именных деталей (bruisel/osnowa/resina_01/obod/disk_01)
   let hasCombinedMesh = false;
+  let hasPartMaterialWheel = false;
   const tmpBox = new THREE.Box3();
   const tmpSize = new THREE.Vector3();
   for (const mesh of wheelMeshes) {
@@ -218,8 +227,22 @@ function splitAndBindWheelMeshesInOrient(
       hasCombinedMesh = true;
       break;
     }
+    const mats = getMaterialNames(mesh);
+    if (
+      mats.some(
+        (m) =>
+          m === 'bruisel' ||
+          m === 'osnowa' ||
+          m === 'resina_01' ||
+          m === 'protektor' ||
+          m === 'obod' ||
+          m === 'disk_01'
+      )
+    ) {
+      hasPartMaterialWheel = true;
+    }
   }
-  if (!hasCombinedMesh) return null;
+  if (!hasCombinedMesh && !hasPartMaterialWheel) return null;
 
   const cornerMeshes = new Map<
     WheelCornerKey,
@@ -383,6 +406,7 @@ function bindModelWheels(
   orientGroup.traverse((obj) => {
     if (obj === orientGroup) return;
     const lower = obj.name.toLowerCase();
+    if (lower.includes('steering') || lower.includes('rul')) return;
     if (
       lower === 'tyre' ||
       lower === 'rim' ||
@@ -391,11 +415,25 @@ function bindModelWheels(
     ) {
       tyreOrRimMeshes.push(obj);
     } else if (
-      lower.startsWith('wheel_') ||
-      lower.startsWith('wheel-') ||
-      /^wheel\d+$/.test(lower)
+      lower.includes('wheel') ||
+      lower.includes('tyre') ||
+      lower.includes('tire') ||
+      lower.includes('колес')
     ) {
-      namedWheelNodes.push(obj);
+      // Берём верхний узел колеса (если его родитель уже не в списке)
+      let p: THREE.Object3D | null = obj.parent;
+      let ancestorIsWheel = false;
+      while (p && p !== orientGroup) {
+        const pl = p.name.toLowerCase();
+        if (pl.includes('wheel') || pl.includes('tyre') || pl.includes('tire')) {
+          ancestorIsWheel = true;
+          break;
+        }
+        p = p.parent;
+      }
+      if (!ancestorIsWheel) {
+        namedWheelNodes.push(obj);
+      }
     }
   });
 
@@ -444,40 +482,69 @@ function bindModelWheels(
     };
   }
 
-  // 2. Общий случай: отдельные узлы wheel_FL, wheel_FR, wheel_RL, wheel_RR, wheel_1..4
+  // 2. Общий случай для внешних моделей: отдельные узлы wheel / tyre / tire
   if (namedWheelNodes.length > 0) {
+    const invOrient = orientGroup.matrixWorld.clone().invert();
     for (const wn of namedWheelNodes) {
-      const parent = wn.parent;
-      if (!parent) continue;
+      const box = new THREE.Box3().setFromObject(wn);
+      if (box.isEmpty()) continue;
+      const worldCenter = new THREE.Vector3();
+      box.getCenter(worldCenter);
+      const orientCenter = worldCenter.clone().applyMatrix4(invOrient);
 
+      // Оборачиваем меши узла в steerGroup/spinGroup с пивотом строго в центре колеса
       const steerGroup = new THREE.Group();
-      steerGroup.position.copy(wn.position);
+      steerGroup.name = `wheel_steer_${wn.name}`;
+      steerGroup.position.copy(orientCenter);
       const spinGroup = new THREE.Group();
+      spinGroup.name = `wheel_spin_${wn.name}`;
       steerGroup.add(spinGroup);
-      parent.add(steerGroup);
 
-      wn.position.set(0, 0, 0);
-      spinGroup.add(wn);
-
-      const posInOrient = steerGroup.position.clone();
-      if (orientGroup.children[0]) {
-        posInOrient.applyQuaternion(orientGroup.children[0].quaternion);
+      const childMeshes: THREE.Mesh[] = [];
+      wn.traverse((ch) => {
+        if (ch instanceof THREE.Mesh && ch.geometry) childMeshes.push(ch);
+      });
+      for (const ch of childMeshes) {
+        const relMat = invOrient.clone().multiply(ch.matrixWorld);
+        const geo = ch.geometry.clone();
+        geo.applyMatrix4(relMat);
+        geo.translate(-orientCenter.x, -orientCenter.y, -orientCenter.z);
+        disposer.track(geo);
+        const moved = new THREE.Mesh(geo, ch.material);
+        moved.name = ch.name;
+        spinGroup.add(moved);
+        ch.parent?.remove(ch);
       }
-      const { side, axle } = classifyWheelByNameOrPos(wn.name, posInOrient);
-      wheelNodes.push({ side, axle, steerGroup, spinGroup });
+
+      if (spinGroup.children.length > 0) {
+        orientGroup.add(steerGroup);
+        const { side, axle } = classifyWheelByNameOrPos(wn.name, orientCenter);
+        wheelNodes.push({ side, axle, steerGroup, spinGroup });
+      }
     }
   }
 
   return {
     wheels: wheelNodes,
-    spinAxis: modelRotatedPlus90 ? 'z' : 'x',
+    spinAxis: 'x',
     spinSign: -1
   };
 }
 
 function isNamedDoorNode(name: string): boolean {
   const lower = name.toLowerCase();
-  return lower.includes('door') || lower.includes('dver') || lower.includes('entry');
+  if (lower.includes('dver_cabin')) return false;
+  return (
+    lower.includes('door') ||
+    lower.includes('dver') ||
+    lower.includes('entry')
+  );
+}
+
+function isNamedDoorWithMat(obj: THREE.Object3D): boolean {
+  if (isNamedDoorNode(obj.name)) return true;
+  const mats = getMaterialNames(obj);
+  return mats.some((m) => m.includes('dver') && !m.includes('dver_cabin'));
 }
 
 function bindModelDoors(
@@ -488,50 +555,109 @@ function bindModelDoors(
   orientGroup.updateMatrixWorld(true);
   const invOrientWorld = orientGroup.matrixWorld.clone().invert();
 
-  // 1. Проверяем явные именованные узлы дверей (door / dver / entry)
+  // 1. Проверяем явные именованные узлы дверей (door / dver / entry, исключая dver_cabin)
   const namedDoors: THREE.Object3D[] = [];
-  orientGroup.traverse((obj) => {
-    if (obj !== orientGroup && isNamedDoorNode(obj.name)) {
-      namedDoors.push(obj);
+  const hasDescendantDoor = (node: THREE.Object3D): boolean => {
+    for (const ch of node.children) {
+      if (isNamedDoorWithMat(ch) || hasDescendantDoor(ch)) return true;
     }
+    return false;
+  };
+  orientGroup.traverse((obj) => {
+    if (obj === orientGroup || !isNamedDoorWithMat(obj)) return;
+    // Если внутри группы двери есть вложенные створки (например Dver_03 -> dvery08, dvery09),
+    // берём сами створки, а не общий контейнер проёма
+    if (!(obj instanceof THREE.Mesh) && hasDescendantDoor(obj)) return;
+    let p: THREE.Object3D | null = obj.parent;
+    while (p && p !== orientGroup) {
+      // Пропускаем меши внутри уже выбранной листовой створки (напр. dvery08 -> dvery08_blue_0)
+      if (isNamedDoorWithMat(p) && !hasDescendantDoor(p)) return;
+      if (p instanceof THREE.Object3D && isNamedDoorWithMat(p) && p.children.every((c) => c instanceof THREE.Mesh || !hasDescendantDoor(c))) {
+        // Если родитель — сама створка (содержит только меши, а не другие створки), он уже взят
+        const hasSiblingDoorNodes = p.children.some(
+          (c) => !(c instanceof THREE.Mesh) && isNamedDoorWithMat(c)
+        );
+        if (!hasSiblingDoorNodes) return;
+      }
+      p = p.parent;
+    }
+    namedDoors.push(obj);
   });
 
   if (namedDoors.length > 0) {
-    const entries: Array<{ z: number; obj: THREE.Object3D; box: THREE.Box3 }> = [];
+    const scaleZ = Math.max(0.1, orientGroup.scale.z);
+    const entries: Array<{ z: number; obj: THREE.Object3D; box: THREE.Box3; orientCenter: THREE.Vector3 }> = [];
     for (const obj of namedDoors) {
       const box = new THREE.Box3().setFromObject(obj);
-      const center = new THREE.Vector3();
-      box.getCenter(center);
-      entries.push({ z: center.z, obj, box });
+      if (box.isEmpty()) continue;
+      const worldCenter = new THREE.Vector3();
+      box.getCenter(worldCenter);
+      const orientCenter = worldCenter.clone().applyMatrix4(invOrientWorld);
+      entries.push({ z: orientCenter.z, obj, box, orientCenter });
     }
     entries.sort((a, b) => a.z - b.z);
 
-    const doorNodes: ModelDoorNode[] = [];
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!;
-      const parent = entry.obj.parent;
-      if (!parent) continue;
-      const group = new THREE.Group();
-      group.name = `model-door-${i}`;
-      group.position.copy(entry.obj.position);
-      parent.add(group);
-      entry.obj.position.set(0, 0, 0);
-      group.add(entry.obj);
+    // Группируем створки в проёмы по реальному расстоянию вдоль Z (в пределах 1.8 м — одна дверь)
+    const clusterGapOrientZ = 1.8 / scaleZ;
+    const clusters: Array<typeof entries> = [];
+    for (const entry of entries) {
+      const last = clusters[clusters.length - 1];
+      if (!last || Math.abs(entry.z - last[last.length - 1]!.z) > clusterGapOrientZ) {
+        clusters.push([entry]);
+      } else {
+        last.push(entry);
+      }
+    }
 
-      const size = new THREE.Vector3();
-      entry.box.getSize(size);
-      const cfgWidth = vehicleCfg.cabin.doors[i]?.width ?? 1.2;
-      doorNodes.push({
-        index: i,
-        leafId: entry.obj.name || `door_${i}`,
-        group,
-        closedX: group.position.x,
-        closedY: group.position.y,
-        closedZ: group.position.z,
-        widthM: Math.max(0.6, Math.min(size.z / Math.max(0.1, orientGroup.scale.z), cfgWidth * 1.4)),
-        slideDir: 1,
-        slideDistM: Math.max(0.55, cfgWidth * 0.65)
-      });
+    const doorNodes: ModelDoorNode[] = [];
+    for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
+      const cluster = clusters[cIdx]!;
+      const doorIndex = Math.min(2, cIdx);
+      const clusterCenterZ =
+        cluster.reduce((acc, item) => acc + item.z, 0) / Math.max(1, cluster.length);
+
+      for (let sIdx = 0; sIdx < cluster.length; sIdx++) {
+        const entry = cluster[sIdx]!;
+        const group = new THREE.Group();
+        group.name = `model-door-${doorIndex}-${sIdx}`;
+        group.position.copy(entry.orientCenter);
+
+        const childMeshes: THREE.Mesh[] = [];
+        entry.obj.traverse((ch) => {
+          if (ch instanceof THREE.Mesh && ch.geometry) childMeshes.push(ch);
+        });
+        for (const ch of childMeshes) {
+          const relMat = invOrientWorld.clone().multiply(ch.matrixWorld);
+          const geo = ch.geometry.clone();
+          geo.applyMatrix4(relMat);
+          geo.translate(-entry.orientCenter.x, -entry.orientCenter.y, -entry.orientCenter.z);
+          disposer.track(geo);
+          const moved = new THREE.Mesh(geo, ch.material);
+          moved.name = ch.name;
+          group.add(moved);
+          ch.parent?.remove(ch);
+        }
+        if (group.children.length === 0) continue;
+        orientGroup.add(group);
+
+        const size = new THREE.Vector3();
+        entry.box.getSize(size);
+        const cfgWidth = vehicleCfg.cabin.doors[doorIndex]?.width ?? 1.2;
+        const slideDir: 1 | -1 =
+          cluster.length > 1 ? (entry.z < clusterCenterZ ? -1 : 1) : 1;
+        const physicalSlideM = cluster.length > 1 ? 0.55 : Math.max(0.55, cfgWidth * 0.65);
+        doorNodes.push({
+          index: doorIndex,
+          leafId: entry.obj.name || `door_${doorIndex}_${sIdx}`,
+          group,
+          closedX: group.position.x,
+          closedY: group.position.y,
+          closedZ: group.position.z,
+          widthM: Math.max(0.35, Math.min(size.z / scaleZ, cfgWidth * 1.4)),
+          slideDir,
+          slideDistM: physicalSlideM / scaleZ
+        });
+      }
     }
     if (doorNodes.length > 0) return doorNodes;
   }
@@ -737,10 +863,18 @@ function bindModelSteeringWheel(
     const matNames = getMaterialNames(obj);
     if (
       lowerName.includes('steering') ||
-      lowerName === 'object_6' ||
+      lowerName.startsWith('rul') ||
       matNames.includes('.010')
     ) {
       target = obj;
+    } else if (lowerName === 'object_6') {
+      const box = new THREE.Box3().setFromObject(obj);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      const orientPos = center.applyMatrix4(invOrientWorld);
+      if (orientPos.z < -2.0 && orientPos.x < 0) {
+        target = obj;
+      }
     }
   });
 
@@ -810,7 +944,8 @@ function splitMeshBySideX(
   orientGroup: THREE.Group,
   disposer: RenderDisposer,
   leftName: string,
-  rightName: string
+  rightName: string,
+  centerX: number
 ): { leftMesh: THREE.Mesh | null; rightMesh: THREE.Mesh | null } {
   const toOrient = invOrientWorld.clone().multiply(mesh.matrixWorld);
   const orientedGeo = mesh.geometry.clone();
@@ -839,7 +974,7 @@ function splitMeshBySideX(
     v1.fromBufferAttribute(posAttr, i1);
     v2.fromBufferAttribute(posAttr, i2);
     const cx = (v0.x + v1.x + v2.x) / 3;
-    if (cx < 0) leftIndices.push(i0, i1, i2);
+    if (cx < centerX) leftIndices.push(i0, i1, i2);
     else rightIndices.push(i0, i1, i2);
   }
 
@@ -871,6 +1006,7 @@ function splitMeshBySideX(
 
 function bindModelLights(
   orientGroup: THREE.Group,
+  chassisCenterX: number,
   disposer: RenderDisposer
 ): {
   headlightMeshes: THREE.Mesh[];
@@ -890,9 +1026,17 @@ function bindModelLights(
     if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
     const matNames = getMaterialNames(obj);
     const lowerName = obj.name.toLowerCase();
-    if (matNames.includes('.001') || lowerName === 'object_42') {
+    if (
+      matNames.includes('.001') ||
+      lowerName === 'object_42' ||
+      lowerName.includes('steklofari')
+    ) {
       toProcess.push({ mesh: obj, kind: 'headlight' });
-    } else if (matNames.includes('.002') || lowerName === 'object_43') {
+    } else if (
+      matNames.includes('.002') ||
+      lowerName === 'object_43' ||
+      matNames.includes('opange_glass')
+    ) {
       toProcess.push({ mesh: obj, kind: 'turn_front' });
     } else if (matNames.includes('.006') || lowerName === 'object_46') {
       toProcess.push({ mesh: obj, kind: 'turn_rear' });
@@ -916,7 +1060,8 @@ function bindModelLights(
         orientGroup,
         disposer,
         'model-headlight-left',
-        'model-headlight-right'
+        'model-headlight-right',
+        chassisCenterX
       );
       if (leftMesh) {
         headlightMeshes.push(leftMesh);
@@ -947,7 +1092,8 @@ function bindModelLights(
         orientGroup,
         disposer,
         `model-${item.kind}-left`,
-        `model-${item.kind}-right`
+        `model-${item.kind}-right`,
+        chassisCenterX
       );
       if (leftMesh) turnLeftMeshes.push(leftMesh);
       if (rightMesh) turnRightMeshes.push(rightMesh);
@@ -965,7 +1111,11 @@ function bindModelLights(
   };
 }
 
-function isStaticShadowCaster(mesh: THREE.Mesh, dynamicRoots: ReadonlySet<THREE.Object3D>): boolean {
+function isStaticShadowCaster(
+  mesh: THREE.Mesh,
+  dynamicRoots: ReadonlySet<THREE.Object3D>,
+  hasChassisMaterial: boolean
+): boolean {
   let curr: THREE.Object3D | null = mesh;
   let insideDynamic = false;
   while (curr) {
@@ -977,15 +1127,20 @@ function isStaticShadowCaster(mesh: THREE.Mesh, dynamicRoots: ReadonlySet<THREE.
   }
 
   const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  const matName = (mats[0]?.name ?? '').toLowerCase();
+  const firstMat = mats[0];
+  const matName = (firstMat?.name ?? '').toLowerCase();
 
   if (insideDynamic) {
-    // Внутри динамики (колёса и двери) тени отбрасывают только крупные шины (кузов уже даёт тень).
-    return matName === 'wheel_rf.1';
+    if (hasChassisMaterial) {
+      return matName === 'wheel_rf.1';
+    }
+    return true;
   }
 
-  // На статичном кузове — только основной внешний корпус (chassis.0), без салона/сидений/приборки/стёкол.
-  return matName.includes('chassis') || mesh.name === 'merged-body-chassis';
+  if (hasChassisMaterial) {
+    return matName.includes('chassis') || mesh.name === 'merged-body-chassis';
+  }
+  return !(firstMat instanceof THREE.MeshStandardMaterial && firstMat.transparent);
 }
 
 function normalizeGeometryForMerge(
@@ -1227,257 +1382,27 @@ function collectLiveryMaterials(
   return { bodyMain, skirtAccent };
 }
 
-const ARTICULATED_SPLIT_Z = 3.55;
-const ARTICULATED_GAP_M = 3.4;
-
-/**
- * Преобразует подготовленную GLB-модель ЗиУ-682 в сочленённую «Гармошку» (ЗиУ-683):
- * - разрезает статические меши кузова в плоскости Z = ARTICULATED_SPLIT_Z (сразу за средней осью);
- * - сдвигает заднюю секцию, заднюю дверь и задние поворотники на +3.4 м вдоль +Z;
- * - оставляет руль, передние/средние двери, фары и штанги на исходных местах;
- * - вставляет процедурный узел сочленения (11 гофрированных колец TorusGeometry + тоннель);
- * - добавляет поддерживающую 3-ю ось колёс в прицепной секции.
- */
-function convertToArticulatedModel(
-  rootGroup: THREE.Group,
-  orientGroup: THREE.Group,
-  wheels: readonly ModelWheelNode[],
-  doors: ModelDoorNode[],
-  dynamicRoots: ReadonlySet<THREE.Object3D>,
-  vehicleCfg: TrolleybusConfig,
-  disposer: RenderDisposer
-): THREE.Group[] {
-  rootGroup.updateMatrixWorld(true);
-  const invRoot = rootGroup.matrixWorld.clone().invert();
-  const scaleZ = Math.max(0.01, orientGroup.scale.z);
-  const orientShiftZ = ARTICULATED_GAP_M / scaleZ;
-
-  // 1. Сдвигаем заднюю дверь (doorIndex === 2) и её закрытую позицию назад на +3.4 м
-  for (let i = 0; i < doors.length; i++) {
-    const d = doors[i]!;
-    if (d.index >= 2) {
-      d.group.position.z += orientShiftZ;
-      doors[i] = {
-        ...d,
-        closedZ: d.closedZ + orientShiftZ
-      };
-    }
-  }
-
-  // 2. Сдвигаем задние поворотники целиком назад на +3.4 м
-  orientGroup.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.name.includes('turn_rear')) {
-      obj.position.z += orientShiftZ;
-    }
-  });
-
-  // 3. Разрезаем статические меши кузова по ARTICULATED_SPLIT_Z в координатах rootGroup
-  const staticMeshes: THREE.Mesh[] = [];
-  const collectStatic = (obj: THREE.Object3D): void => {
-    if (dynamicRoots.has(obj)) return;
-    if (obj instanceof THREE.Mesh && obj.geometry) {
-      staticMeshes.push(obj);
-    }
-    for (let i = 0; i < obj.children.length; i++) {
-      collectStatic(obj.children[i]!);
-    }
-  };
-  collectStatic(orientGroup);
-
-  const v0 = new THREE.Vector3();
-  const v1 = new THREE.Vector3();
-  const v2 = new THREE.Vector3();
-  const rearGroup = new THREE.Group();
-  rearGroup.name = 'articulated-rear-section';
-  rootGroup.add(rearGroup);
-
-  for (const mesh of staticMeshes) {
-    const toRoot = invRoot.clone().multiply(mesh.matrixWorld);
-    const rootGeo = mesh.geometry.clone();
-    rootGeo.applyMatrix4(toRoot);
-    rootGeo.computeBoundingBox();
-
-    const posAttr = rootGeo.attributes['position'] as THREE.BufferAttribute | undefined;
-    if (!posAttr || !rootGeo.boundingBox) {
-      rootGeo.dispose();
-      continue;
-    }
-
-    if (rootGeo.boundingBox.max.z < ARTICULATED_SPLIT_Z) {
-      // Целиком в передней секции — оставляем без изменений
-      rootGeo.dispose();
-      continue;
-    }
-
-    if (rootGeo.boundingBox.min.z >= ARTICULATED_SPLIT_Z) {
-      // Целиком в задней секции — переводим в rearGroup со сдвигом +3.4 м
-      rootGeo.translate(0, 0, ARTICULATED_GAP_M);
-      disposer.track(rootGeo);
-      const moved = new THREE.Mesh(rootGeo, mesh.material);
-      moved.name = `${mesh.name}_rear`;
-      moved.castShadow = mesh.castShadow;
-      moved.receiveShadow = mesh.receiveShadow;
-      rearGroup.add(moved);
-      mesh.parent?.remove(mesh);
-      continue;
-    }
-
-    // Меш пересекает линию разреза -> делим треугольники на переднюю и заднюю секции
-    const frontIndices: number[] = [];
-    const rearIndices: number[] = [];
-    const indexAttr = rootGeo.index;
-    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
-
-    for (let t = 0; t < triCount; t++) {
-      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
-      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
-      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
-      v0.fromBufferAttribute(posAttr, i0);
-      v1.fromBufferAttribute(posAttr, i1);
-      v2.fromBufferAttribute(posAttr, i2);
-      const cz = (v0.z + v1.z + v2.z) / 3;
-      if (cz < ARTICULATED_SPLIT_Z) {
-        frontIndices.push(i0, i1, i2);
-      } else {
-        rearIndices.push(i0, i1, i2);
-      }
-    }
-
-    if (frontIndices.length > 0) {
-      const frontGeo = buildGeometryFromIndices(rootGeo, frontIndices);
-      disposer.track(frontGeo);
-      const frontMesh = new THREE.Mesh(frontGeo, mesh.material);
-      frontMesh.name = `${mesh.name}_front`;
-      frontMesh.castShadow = mesh.castShadow;
-      frontMesh.receiveShadow = mesh.receiveShadow;
-      rootGroup.add(frontMesh);
-    }
-
-    if (rearIndices.length > 0) {
-      const rearGeo = buildGeometryFromIndices(rootGeo, rearIndices);
-      rearGeo.translate(0, 0, ARTICULATED_GAP_M);
-      disposer.track(rearGeo);
-      const rearMesh = new THREE.Mesh(rearGeo, mesh.material);
-      rearMesh.name = `${mesh.name}_rear`;
-      rearMesh.castShadow = mesh.castShadow;
-      rearMesh.receiveShadow = mesh.receiveShadow;
-      rearGroup.add(rearMesh);
-    }
-
-    rootGeo.dispose();
-    mesh.parent?.remove(mesh);
-  }
-
-  // 4. Процедурная секция «гармошки» в зазоре Z ∈ [3.55, 6.95]
-  const bellowsGroup = new THREE.Group();
-  bellowsGroup.name = 'articulated-bellows-section';
-
-  const rubberMat = disposer.track(
-    new THREE.MeshStandardMaterial({
-      color: 0x1b1f26,
-      roughness: 0.88,
-      metalness: 0.08
-    })
-  );
-  const bellowsTrimMat = disposer.track(
-    new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.72,
-      metalness: 0.2
-    })
-  );
-
-  const dim = vehicleCfg.dimensions;
-  const centerX = (dim.leftSideX + dim.rightSideX) * 0.5;
-  const bodyLowY = Math.max(0.48, dim.floorHeight - 0.26);
-  const bodyHighY = dim.roofHeight - 0.14;
-  const bellowsCenterY = (bodyLowY + bodyHighY) * 0.5;
-  const halfW = (dim.width - 0.16) * 0.5;
-  const halfH = (bodyHighY - bodyLowY) * 0.5;
-
-  // 11 объёмных гофрированных колец из TorusGeometry (сплющенных под прямоугольно-овальное сечение)
-  const ringCount = 11;
-  const ringGeo = disposer.track(new THREE.TorusGeometry(1.0, 0.095, 10, 28));
-  for (let i = 0; i < ringCount; i++) {
-    const t = i / (ringCount - 1);
-    const z = ARTICULATED_SPLIT_Z + 0.12 + t * (ARTICULATED_GAP_M - 0.24);
-    const ringMesh = new THREE.Mesh(ringGeo, i % 2 === 0 ? rubberMat : bellowsTrimMat);
-    ringMesh.name = `articulated-bellows-ring-${i}`;
-    ringMesh.position.set(centerX, bellowsCenterY, z);
-    ringMesh.scale.set(halfW, halfH, 1.35);
-    ringMesh.castShadow = true;
-    ringMesh.receiveShadow = true;
-    bellowsGroup.add(ringMesh);
-  }
-
-  // Внутренний тёмный тоннель, пол-площадка и верхняя перемычка сочленения
-  const tunnelGeo = disposer.track(
-    new THREE.BoxGeometry(dim.width - 0.32, bodyHighY - bodyLowY - 0.12, ARTICULATED_GAP_M + 0.12)
-  );
-  const tunnelMesh = new THREE.Mesh(tunnelGeo, rubberMat);
-  tunnelMesh.name = 'articulated-bellows-tunnel';
-  tunnelMesh.position.set(centerX, bellowsCenterY, ARTICULATED_SPLIT_Z + ARTICULATED_GAP_M * 0.5);
-  tunnelMesh.castShadow = true;
-  tunnelMesh.receiveShadow = true;
-  bellowsGroup.add(tunnelMesh);
-
-  const turntableGeo = disposer.track(new THREE.CylinderGeometry(0.95, 0.95, 0.12, 20));
-  const turntableMesh = new THREE.Mesh(turntableGeo, bellowsTrimMat);
-  turntableMesh.name = 'articulated-turntable-plate';
-  turntableMesh.position.set(
-    centerX,
-    dim.roofHeight - 0.12,
-    ARTICULATED_SPLIT_Z + ARTICULATED_GAP_M * 0.5
-  );
-  bellowsGroup.add(turntableMesh);
-
-  rootGroup.add(bellowsGroup);
-
-  // 5. Поддерживающая 3-я ось на прицепной секции (клоны задних колёс на z ≈ 6.35)
-  const extraSpinGroups: THREE.Group[] = [];
-  const rearWheels = wheels.filter((w) => w.axle === 'rear');
-  for (const rw of rearWheels) {
-    rw.steerGroup.updateMatrixWorld(true);
-    const cloneGroup = new THREE.Group();
-    cloneGroup.name = `articulated-trailer-wheel-${rw.side}`;
-    const worldPos = new THREE.Vector3();
-    rw.steerGroup.getWorldPosition(worldPos);
-    const localPos = rootGroup.worldToLocal(worldPos.clone());
-    cloneGroup.position.set(localPos.x, localPos.y, localPos.z + ARTICULATED_GAP_M + 0.45);
-
-    const spinClone = new THREE.Group();
-    rw.spinGroup.traverse((child) => {
-      if (child instanceof THREE.Mesh && child.geometry) {
-        const clonedGeo = child.geometry.clone();
-        const relMat = rw.spinGroup.matrixWorld.clone().invert().multiply(child.matrixWorld);
-        clonedGeo.applyMatrix4(relMat);
-        disposer.track(clonedGeo);
-        const m = new THREE.Mesh(clonedGeo, child.material);
-        m.castShadow = child.castShadow;
-        m.receiveShadow = child.receiveShadow;
-        spinClone.add(m);
-      }
-    });
-    cloneGroup.add(spinClone);
-    rootGroup.add(cloneGroup);
-    extraSpinGroups.push(spinClone);
-  }
-
-  return extraSpinGroups;
-}
-
 /**
  * Выравнивает загруженную сцену glTF под координаты симулятора (-Z вперёд, +X право,
- * Y=0 контакт с дорогой), масштабирует под TrolleybusConfig и привязывает узлы колёс.
+ * Y=0 контакт с дорогой), масштабирует под TrolleybusConfig и привязывает узлы колёс и дверей.
  */
 export function prepareLoadedVehicleScene(
   rawScene: THREE.Object3D,
   vehicleCfg: TrolleybusConfig,
-  disposer: RenderDisposer,
-  options: PrepareVehicleOptions = {}
+  disposer: RenderDisposer
 ): LoadedVehicleModel {
   trackSceneResources(rawScene, disposer);
   removeStaticPolesAndArtifacts(rawScene);
+
+  // Сохраняем список всех имён мешей исходной модели (для ?debug=1 инспектора внешних GLB)
+  const meshNames: string[] = [];
+  rawScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const matNames = getMaterialNames(obj);
+      const label = obj.name || '(unnamed)';
+      meshNames.push(matNames.length > 0 ? `${label} [${matNames.join(',')}]` : label);
+    }
+  });
 
   // Определяем ориентацию исходной модели по её Box3
   rawScene.updateMatrixWorld(true);
@@ -1521,7 +1446,7 @@ export function prepareLoadedVehicleScene(
   const targetCenterX = (dim.leftSideX + dim.rightSideX) * 0.5;
 
   const rootGroup = new THREE.Group();
-  rootGroup.name = options.articulated ? 'loaded-articulated-trolleybus-model' : 'loaded-trolleybus-model';
+  rootGroup.name = 'loaded-trolleybus-model';
   orientGroup.scale.set(scaleX, scaleY, scaleZ);
   orientGroup.position.set(
     targetCenterX - orientedCenter.x * scaleX,
@@ -1533,7 +1458,7 @@ export function prepareLoadedVehicleScene(
   const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
   const steeringWheel = bindModelSteeringWheel(orientGroup, disposer);
-  const lights = bindModelLights(orientGroup, disposer);
+  const lights = bindModelLights(orientGroup, orientedCenter.x, disposer);
 
   const dynamicRoots = new Set<THREE.Object3D>();
   for (const w of bound.wheels) dynamicRoots.add(w.steerGroup);
@@ -1545,24 +1470,22 @@ export function prepareLoadedVehicleScene(
 
   mergeStaticBodyMeshes(orientGroup, dynamicRoots, disposer);
 
+  let hasChassisMaterial = false;
   rootGroup.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = isStaticShadowCaster(obj, dynamicRoots);
-      obj.receiveShadow = true;
+      const matNames = getMaterialNames(obj);
+      if (obj.name === 'merged-body-chassis' || matNames.some((n) => n.includes('chassis'))) {
+        hasChassisMaterial = true;
+      }
     }
   });
 
-  const extraSpinGroups = options.articulated
-    ? convertToArticulatedModel(
-        rootGroup,
-        orientGroup,
-        bound.wheels,
-        boundDoors,
-        dynamicRoots,
-        vehicleCfg,
-        disposer
-      )
-    : [];
+  rootGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = isStaticShadowCaster(obj, dynamicRoots, hasChassisMaterial);
+      obj.receiveShadow = true;
+    }
+  });
 
   const liveryMaterials = collectLiveryMaterials(rootGroup, disposer);
 
@@ -1576,15 +1499,14 @@ export function prepareLoadedVehicleScene(
     turnLeftMeshes: lights.turnLeftMeshes,
     turnRightMeshes: lights.turnRightMeshes,
     liveryMaterials,
-    extraSpinGroups,
+    meshNames,
     spinAxis: bound.spinAxis,
     spinSign: bound.spinSign
   };
 }
 
 /**
- * Загружает исходную glTF-сцену один раз, чтобы строить из неё обычную ЗиУ-682
- * и сочленённую версию «Гармошка» без повторных сетевых запросов.
+ * Загружает исходную glTF-сцену по URL (локальный путь или внешняя ссылка).
  */
 export async function loadVehicleRawScene(url: string): Promise<THREE.Object3D | null> {
   if (
@@ -1600,7 +1522,7 @@ export async function loadVehicleRawScene(url: string): Promise<THREE.Object3D |
     const gltf = await loader.loadAsync(url);
     return gltf.scene ?? null;
   } catch (err) {
-    console.warn(`[TrolleybusVisual] Не удалось загрузить 3D-модель (${url}), используется запасной кузов:`, err);
+    console.warn(`[TrolleybusVisual] Не удалось загрузить 3D-модель (${url}):`, err);
     return null;
   }
 }
@@ -1612,10 +1534,9 @@ export async function loadVehicleRawScene(url: string): Promise<THREE.Object3D |
 export async function loadVehicleModel(
   url: string,
   vehicleCfg: TrolleybusConfig,
-  disposer: RenderDisposer,
-  options: PrepareVehicleOptions = {}
+  disposer: RenderDisposer
 ): Promise<LoadedVehicleModel | null> {
   const scene = await loadVehicleRawScene(url);
   if (!scene) return null;
-  return prepareLoadedVehicleScene(scene, vehicleCfg, disposer, options);
+  return prepareLoadedVehicleScene(scene, vehicleCfg, disposer);
 }

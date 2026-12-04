@@ -79,7 +79,8 @@ export class TrolleybusRenderer {
     stopsCfg?: StopsConfig,
     wireGraphCfg?: WireGraph,
     roadsideCfg?: RoadsideConfig,
-    cityMapCfg?: CityMapConfig
+    cityMapCfg?: CityMapConfig,
+    customModelUrlOverride?: string
   ) {
     this.scene.background = new THREE.Color(0xc5dcf0);
     this.scene.fog = new THREE.Fog(0xd8e6f2, 130, 440);
@@ -204,7 +205,8 @@ export class TrolleybusRenderer {
       vehicleCfg,
       this.disposer,
       simSettings.vehicle?.model ?? 'ziu9',
-      simSettings.vehicle?.livery ?? 'classic'
+      simSettings.vehicle?.livery ?? 'classic',
+      customModelUrlOverride ?? simSettings.vehicle?.customModelUrl
     );
     this.scene.add(this.vehicleVisual.root);
 
@@ -217,7 +219,7 @@ export class TrolleybusRenderer {
       disposer: this.disposer,
       groundGroup: this.groundGroup,
       cityRoadGroup: this.cityRoadGroup,
-      timeScale: simSettings.environment?.timeScale ?? 1.0,
+      timeScale: simSettings.environment?.timeScale ?? 0.005,
       dynamicWeather: simSettings.environment?.dynamicWeather ?? true
     });
 
@@ -283,9 +285,11 @@ export class TrolleybusRenderer {
   }
 
   public toggleVehicleModel(): VehicleModelType {
-    const next: VehicleModelType =
-      this.vehicleVisual.getVehicleModelType() === 'ziu9' ? 'articulated' : 'ziu9';
-    return this.vehicleVisual.setVehicleModel(next);
+    return this.vehicleVisual.cycleVehicleModel();
+  }
+
+  public getModelMeshNames(): readonly string[] {
+    return this.vehicleVisual.getModelMeshNames();
   }
 
   public getVehicleLivery(): VehicleLiveryType {

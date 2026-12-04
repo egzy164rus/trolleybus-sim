@@ -74,6 +74,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   );
   const useDebugCity = searchParams?.get('debugCity') === '1';
   const useDebugRoadside = searchParams?.get('debugRoadside') === '1';
+  const queryModelUrl = searchParams?.get('model')?.trim() || undefined;
   const vehicleCfg = validateTrolleybusConfig(ziu9Raw);
   const simSettings = validateSimSettingsConfig(
     useDebugCity
@@ -129,7 +130,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     stopsCfg,
     wireGraphCfg,
     roadsideCfg,
-    cityMapCfg
+    cityMapCfg,
+    queryModelUrl
   );
   const poleSound = new PoleSoundPlayer();
   const derailSound = new DerailSoundPlayer(
@@ -330,6 +332,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         poleSound.unlock();
         return renderer.toggleWeather();
       },
+      onInspectMeshes: () => renderer.getModelMeshNames(),
       onTestSound: () => {
         poleSound.unlock();
         derailSound.unlock();

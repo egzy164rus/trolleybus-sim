@@ -111,8 +111,9 @@
       "additionalProperties": false,
       "required": ["model"],
       "properties": {
-        "model": { "type": "string", "enum": ["ziu9", "articulated", "sinara"] },
-        "livery": { "type": "string", "enum": ["classic", "modern", "eco"] }
+        "model": { "type": "string", "enum": ["ziu9", "ziu682_blue", "btz5276", "sinara"] },
+        "livery": { "type": "string", "enum": ["classic", "modern", "eco"] },
+        "customModelUrl": { "type": "string", "minLength": 1 }
       }
     },
     "environment": {

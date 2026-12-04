@@ -258,10 +258,11 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     } else {
       if (
         vehicleRaw['model'] !== 'ziu9' &&
-        vehicleRaw['model'] !== 'articulated' &&
+        vehicleRaw['model'] !== 'ziu682_blue' &&
+        vehicleRaw['model'] !== 'btz5276' &&
         vehicleRaw['model'] !== 'sinara'
       ) {
-        issues.push("vehicle.model должен быть 'ziu9', 'articulated' или 'sinara'");
+        issues.push("vehicle.model должен быть 'ziu9', 'ziu682_blue', 'btz5276' или 'sinara'");
       }
       if (
         vehicleRaw['livery'] !== undefined &&
@@ -270,6 +271,13 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
         vehicleRaw['livery'] !== 'eco'
       ) {
         issues.push("vehicle.livery должен быть 'classic', 'modern' или 'eco'");
+      }
+      if (
+        vehicleRaw['customModelUrl'] !== undefined &&
+        (typeof vehicleRaw['customModelUrl'] !== 'string' ||
+          vehicleRaw['customModelUrl'].trim().length === 0)
+      ) {
+        issues.push('vehicle.customModelUrl должен быть непустой строкой');
       }
     }
   }
@@ -325,10 +333,13 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     sound: parsed.sound ?? { enabled: true },
     vehicle: {
       model: parsed.vehicle?.model ?? 'ziu9',
-      livery: parsed.vehicle?.livery ?? 'classic'
+      livery: parsed.vehicle?.livery ?? 'classic',
+      ...(parsed.vehicle?.customModelUrl !== undefined
+        ? { customModelUrl: parsed.vehicle.customModelUrl.trim() }
+        : {})
     },
     environment: {
-      timeScale: parsed.environment?.timeScale ?? 1.0,
+      timeScale: parsed.environment?.timeScale ?? 0.005,
       dynamicWeather: parsed.environment?.dynamicWeather ?? true
     }
   };

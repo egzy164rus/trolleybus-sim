@@ -137,11 +137,22 @@ function makeMinimalDom() {
   };
 }
 
-describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Environment, Input Smoothing & Passengers HUD', () => {
-  it('defaults to ziu9 + classic livery and builds articulated ZIU-683 with Torus bellows + liveries', async () => {
+describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & Weather, Smooth Controls & Passengers HUD', () => {
+  it('defaults to ziu9 + classic livery + timeScale 0.005, preserves ZIU-682 GLB nodes, and loads external GLB with wheel/door binding', async () => {
     expect(simSettings.vehicle?.model).toBe('ziu9');
     expect(simSettings.vehicle?.livery).toBe('classic');
     expect(simSettings.environment?.dynamicWeather).toBe(true);
+    expect(simSettings.environment?.timeScale).toBe(0.005);
+
+    const validatedCustom = validateSimSettingsConfig({
+      ...simSettings,
+      vehicle: {
+        model: 'ziu9',
+        livery: 'classic',
+        customModelUrl: './models/custom-bus.glb'
+      }
+    });
+    expect(validatedCustom.vehicle?.customModelUrl).toBe('./models/custom-bus.glb');
 
     const g = globalThis as unknown as {
       self?: unknown;
@@ -162,55 +173,134 @@ describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Envi
 
     const disposer = new RenderDisposer();
     try {
-      const articulated = prepareLoadedVehicleScene(gltf.scene, ziu9, disposer, {
-        articulated: true
-      });
-      articulated.group.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(articulated.group);
+      const ziuLoaded = prepareLoadedVehicleScene(gltf.scene, ziu9, disposer);
+      ziuLoaded.group.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(ziuLoaded.group);
       const size = new THREE.Vector3();
       box.getSize(size);
 
-      // Длина гармошки больше стандартного ЗиУ-682 на ~3.4 м
-      expect(size.z).toBeGreaterThan(ziu9.dimensions.length + 2.8);
-
-      // Есть процедурная секция гармошки из TorusGeometry колец
-      const bellows = articulated.group.getObjectByName('articulated-bellows-section');
-      expect(bellows).toBeDefined();
-      const ring0 = articulated.group.getObjectByName('articulated-bellows-ring-0') as
-        | THREE.Mesh
-        | undefined;
-      expect(ring0).toBeDefined();
-      expect(ring0!.geometry).toBeInstanceOf(THREE.TorusGeometry);
-
-      // Сохранены все рабочие узлы: 5 створок дверей, руль, фары, 4 основные + 2 прицепные оси
-      expect(articulated.doors).toHaveLength(5);
-      expect(articulated.steeringWheel).not.toBeNull();
-      expect(articulated.headlightPositions).not.toBeNull();
-      expect(articulated.wheels).toHaveLength(4);
-      expect(articulated.extraSpinGroups).toHaveLength(2);
+      // Стандартный ЗиУ-682 (никакой процедурной «Гармошки»!)
+      expect(size.z).toBeCloseTo(ziu9.dimensions.length, 0);
+      expect(ziuLoaded.group.getObjectByName('articulated-bellows-section')).toBeUndefined();
+      expect(ziuLoaded.doors).toHaveLength(5);
+      expect(ziuLoaded.steeringWheel).not.toBeNull();
+      expect(ziuLoaded.headlightPositions).not.toBeNull();
+      expect(ziuLoaded.wheels).toHaveLength(4);
+      expect(ziuLoaded.meshNames.length).toBeGreaterThan(5);
 
       // Материалы ливреи найдены по #a8091e / #36796f / .011 и перекрашиваются
-      expect(articulated.liveryMaterials).toBeDefined();
-      expect(articulated.liveryMaterials!.bodyMain.length).toBeGreaterThan(0);
-      expect(articulated.liveryMaterials!.skirtAccent.length).toBeGreaterThan(0);
+      expect(ziuLoaded.liveryMaterials).toBeDefined();
+      expect(ziuLoaded.liveryMaterials!.bodyMain.length).toBeGreaterThan(0);
+      expect(ziuLoaded.liveryMaterials!.skirtAccent.length).toBeGreaterThan(0);
+
+      // Синтетическая внешняя GLB-сцена (вытянутая вдоль +X, на произвольной высоте): автоориентация, масштаб, Y=0, колёса и дверь
+      const extScene = new THREE.Group();
+      const bodyGeo = new THREE.BoxGeometry(10, 2.5, 2.2);
+      const bodyMesh = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ color: 0x3b82f6 }));
+      bodyMesh.name = 'bus_body_shell';
+      bodyMesh.position.set(0, 2.0, 0);
+      extScene.add(bodyMesh);
+
+      const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.3, 12);
+      const wheelSpecs: Array<[string, number, number]> = [
+        ['wheel_front_left', -3.0, -1.0],
+        ['wheel_front_right', -3.0, 1.0],
+        ['wheel_rear_left', 2.8, -1.0],
+        ['wheel_rear_right', 2.8, 1.0]
+      ];
+      for (const [wName, wx, wz] of wheelSpecs) {
+        const wm = new THREE.Mesh(wheelGeo, new THREE.MeshStandardMaterial({ color: 0x111827 }));
+        wm.name = wName;
+        wm.position.set(wx, 0.9, wz);
+        extScene.add(wm);
+      }
+      const doorMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 1.8, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
+      );
+      doorMesh.name = 'door_front_leaf';
+      doorMesh.position.set(-4.0, 1.7, 1.08);
+      extScene.add(doorMesh);
+
+      const extLoaded = prepareLoadedVehicleScene(extScene, ziu9, disposer);
+      extLoaded.group.updateMatrixWorld(true);
+      const extBox = new THREE.Box3().setFromObject(extLoaded.group);
+      expect(extBox.min.y).toBeCloseTo(0, 2);
+      expect(extLoaded.wheels).toHaveLength(4);
+      expect(extLoaded.doors.length).toBeGreaterThanOrEqual(1);
+      expect(extLoaded.meshNames).toContain('bus_body_shell');
+      expect(extLoaded.meshNames).toContain('wheel_front_left');
+      expect(extLoaded.meshNames).toContain('door_front_leaf');
+
+      // Реальная модель БТЗ-5276-04 (btz-5276-04.glb): 4 колеса, Y=0, удалены статические штанги RR.0
+      const btzBuf = readFileSync(join(root, 'public/models/btz-5276-04.glb'));
+      const btzGltf = await new Promise<{ scene: THREE.Group }>((resolveParse, rejectParse) => {
+        loader.parse(
+          btzBuf.buffer.slice(btzBuf.byteOffset, btzBuf.byteOffset + btzBuf.byteLength),
+          '',
+          resolveParse,
+          rejectParse
+        );
+      });
+      const btzLoaded = prepareLoadedVehicleScene(btzGltf.scene, ziu9, disposer);
+      btzLoaded.group.updateMatrixWorld(true);
+      const btzBox = new THREE.Box3().setFromObject(btzLoaded.group);
+      expect(btzBox.min.y).toBeCloseTo(0, 2);
+      expect(btzLoaded.wheels).toHaveLength(4);
+      expect(btzLoaded.steeringWheel).toBeNull();
+
+      // Реальная модель ЗиУ-682Г (ziu682-blue.glb): 4 колеса, 3 проёма дверей, руль Rul_Black_0, фары и поворотники
+      const blueBuf = readFileSync(join(root, 'public/models/ziu682-blue.glb'));
+      const blueGltf = await new Promise<{ scene: THREE.Group }>((resolveParse, rejectParse) => {
+        loader.parse(
+          blueBuf.buffer.slice(blueBuf.byteOffset, blueBuf.byteOffset + blueBuf.byteLength),
+          '',
+          resolveParse,
+          rejectParse
+        );
+      });
+      const blueLoaded = prepareLoadedVehicleScene(blueGltf.scene, ziu9, disposer);
+      blueLoaded.group.updateMatrixWorld(true);
+      const blueBox = new THREE.Box3().setFromObject(blueLoaded.group);
+      expect(blueBox.min.y).toBeCloseTo(0, 2);
+      expect(blueLoaded.wheels).toHaveLength(4);
+      expect(blueLoaded.doors.length).toBeGreaterThanOrEqual(6);
+      expect(new Set(blueLoaded.doors.map((d) => d.index)).size).toBe(3);
+      expect(blueLoaded.steeringWheel).not.toBeNull();
+      expect(blueLoaded.headlightMeshes).toHaveLength(2);
+      expect(blueLoaded.turnLeftMeshes.length).toBeGreaterThan(0);
+      expect(blueLoaded.turnRightMeshes.length).toBeGreaterThan(0);
     } finally {
       disposer.disposeAll();
     }
   });
 
-  it('switches model ziu9 <-> articulated and cycles liveries without exposing Sinara in toggle', () => {
+  it('cycles park models ziu9 -> ziu682_blue -> btz5276, cycles liveries, and runs slow day-night + rare weather', () => {
     const renderer = new TrolleybusRenderer(null, ziu9, simSettings);
     try {
       expect(renderer.getVehicleModelType()).toBe('ziu9');
-      expect(renderer.toggleVehicleModel()).toBe('articulated');
+      expect(renderer.toggleVehicleModel()).toBe('ziu682_blue');
+      expect(renderer.toggleVehicleModel()).toBe('btz5276');
       expect(renderer.toggleVehicleModel()).toBe('ziu9');
-
       expect(renderer.getVehicleLivery()).toBe('classic');
       expect(renderer.cycleVehicleLivery()).toBe('modern');
       expect(renderer.cycleVehicleLivery()).toBe('eco');
       expect(renderer.cycleVehicleLivery()).toBe('classic');
       expect(LIVERY_PALETTE.modern.bodyMainHex).toBe(0x1d4ed8);
       expect(LIVERY_PALETTE.eco.bodyMainHex).toBe(0x15803d);
+
+      // Проверяем медленный цикл времени суток (при timeScale 0.005 за 60 с меняется лишь ~8% цикла -> полный цикл 12.5 мин)
+      const env = renderer.getEnvironmentSystem();
+      const t0 = env.getTimeOfDay01();
+      const focus = new THREE.Vector3(0, 0, 0);
+      for (let i = 0; i < 600; i++) {
+        env.update(0.1, focus);
+      }
+      const deltaT = (env.getTimeOfDay01() - t0 + 1) % 1;
+      expect(deltaT).toBeGreaterThan(0.05);
+      expect(deltaT).toBeLessThan(0.12);
+      // Погода в первые 60 с всё ещё ясная (смена раз в 7 минут)
+      expect(env.getRainIntensity()).toBe(0);
     } finally {
       renderer.dispose();
     }
@@ -296,14 +386,14 @@ describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Envi
     expect(smoother.getState().throttle).toBe(0);
   });
 
-  it('displays Пассажиры: X/50 and Рейт: % in HUD and includes livery/day-night/weather toggles in ?debug=1', () => {
+  it('displays Пассажиры: X/50 and Рейт: % in HUD and includes livery/day-night/weather/inspect-meshes in ?debug=1', () => {
     const core = new SimulationCore(ziu9, simSettings);
     core.step(IDLE_CMD);
     const { curr } = core.getSnapshots();
     core.dispose();
 
     const dom = makeMinimalDom();
-    let model: 'ziu9' | 'articulated' = 'ziu9';
+    let model: 'ziu9' | 'ziu682_blue' | 'btz5276' = 'ziu9';
     let livery: 'classic' | 'modern' | 'eco' = 'classic';
     let dayNight: 'day' | 'night' = 'day';
     let weather: 'clear' | 'rain' = 'clear';
@@ -315,7 +405,7 @@ describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Envi
         onReattachPoles: () => {},
         onResetVehicle: () => {},
         onToggleModel: () => {
-          model = model === 'ziu9' ? 'articulated' : 'ziu9';
+          model = model === 'ziu9' ? 'ziu682_blue' : model === 'ziu682_blue' ? 'btz5276' : 'ziu9';
           return model;
         },
         onToggleLivery: () => {
@@ -329,7 +419,8 @@ describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Envi
         onToggleWeather: () => {
           weather = weather === 'clear' ? 'rain' : 'clear';
           return weather;
-        }
+        },
+        onInspectMeshes: () => ['Object_4 [.007]', 'Object_5 [.009]', 'Object_6']
       },
       { debugHudEnabled: isDebugHudQueryEnabled('?debug=1') }
     );
@@ -341,15 +432,18 @@ describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Envi
       expect(passEl?.textContent).toBe('Пассажиры: 0/50');
       expect(rateEl?.textContent).toBe('Рейт: 100%');
 
-      const modelBtn = dom.created.find((e) => e.dataset.hudControl === 'toggle-model');
+      const cycleModelBtn = dom.created.find((e) => e.dataset.hudControl === 'cycle-model');
       const liveryBtn = dom.created.find((e) => e.dataset.hudControl === 'toggle-livery');
       const dayBtn = dom.created.find((e) => e.dataset.hudControl === 'toggle-day-night');
       const weatherBtn = dom.created.find((e) => e.dataset.hudControl === 'toggle-weather');
+      const inspectBtn = dom.created.find((e) => e.dataset.hudControl === 'inspect-meshes');
       const soundBtn = dom.created.find((e) => e.dataset.hudControl === 'test-sound');
 
-      expect(modelBtn?.textContent).toBe('Модель: ЗиУ-682');
-      modelBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(modelBtn!.textContent).toBe('Модель: Гармошка');
+      expect(cycleModelBtn).toBeDefined();
+      cycleModelBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
+      expect(cycleModelBtn!.querySelector('span')?.textContent).toBe('ЗиУ-682Г');
+      cycleModelBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
+      expect(cycleModelBtn!.querySelector('span')?.textContent).toBe('БТЗ-5276');
 
       liveryBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
       expect(liveryBtn!.textContent).toBe('Скин: Модерн');
@@ -359,6 +453,10 @@ describe('Phase 16: ЗиУ-682 default, Гармошка, Liveries, Dynamic Envi
 
       weatherBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
       expect(weatherBtn!.textContent).toBe('Погода: Дождь');
+
+      inspectBtn!.dispatchEvent({ type: 'click', stopPropagation: () => {} });
+      const inspectorPanel = dom.created.find((e) => e.dataset.roadsideBudgetPanel === 'true');
+      expect(inspectorPanel?.textContent).toContain('Object_4 [.007]');
 
       expect(soundBtn).toBeDefined();
     } finally {

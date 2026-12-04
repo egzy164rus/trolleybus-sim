@@ -18,9 +18,11 @@ export interface EnvironmentSystemDeps {
   readonly dynamicWeather?: boolean;
 }
 
-const DAY_CYCLE_SEC = 180;
-const CLEAR_DURATION_SEC = 75;
-const RAIN_DURATION_SEC = 45;
+const DAY_CYCLE_SEC = 3.75; // При timeScale = 0.005 полный цикл день–ночь занимает 750 с (12.5 мин)
+const CLEAR_DURATION_SEC = 420; // 7 минут ясной погоды
+const RAIN_DURATION_SEC = 180; // 3 минуты дождя
+const AUTO_WEATHER_TRANSITION_SEC = 45; // 45 с плавный переход (в диапазоне 30–60 с)
+const MANUAL_WEATHER_TRANSITION_SEC = 2.0; // быстрый отклик при нажатии кнопки в ?debug=1
 const RAIN_COUNT = 900;
 const RAIN_BOX_XZ = 44;
 const RAIN_BOX_Y = 22;
@@ -104,7 +106,7 @@ export class EnvironmentSystem {
     this.sun = deps.sun;
     this.hemi = deps.hemi;
     this.sunOffset = deps.sunOffset;
-    this.timeScale = Math.max(0, deps.timeScale ?? 1.0);
+    this.timeScale = Math.max(0, deps.timeScale ?? 0.005);
     this.dynamicWeather = deps.dynamicWeather ?? true;
 
     deps.groundGroup.traverse((obj) => {
@@ -235,14 +237,25 @@ export class EnvironmentSystem {
 
     // 2. Цикл погоды (если не переопределён кнопкой в ?debug=1)
     if (this.dynamicWeather && this.manualWeatherOverride === null && safeDt > 0) {
-      this.weatherTimerSec += safeDt * Math.max(0.25, this.timeScale);
+      this.weatherTimerSec += safeDt;
       const totalCycle = CLEAR_DURATION_SEC + RAIN_DURATION_SEC;
       const phase = this.weatherTimerSec % totalCycle;
       this.targetRainIntensity = phase >= CLEAR_DURATION_SEC ? 1 : 0;
     }
 
-    const weatherLerp = safeDt > 0 ? Math.min(1, safeDt * 0.45) : 0;
-    this.rainIntensity = lerp(this.rainIntensity, this.targetRainIntensity, weatherLerp);
+    const transitionSec =
+      this.manualWeatherOverride !== null
+        ? MANUAL_WEATHER_TRANSITION_SEC
+        : AUTO_WEATHER_TRANSITION_SEC;
+    if (safeDt > 0) {
+      const maxStep = safeDt / transitionSec;
+      const diff = this.targetRainIntensity - this.rainIntensity;
+      if (Math.abs(diff) <= maxStep) {
+        this.rainIntensity = this.targetRainIntensity;
+      } else {
+        this.rainIntensity += Math.sign(diff) * maxStep;
+      }
+    }
 
     // 3. Солнце и параметры дня/заката/ночи
     const angle = this.timeOfDay01 * Math.PI * 2;

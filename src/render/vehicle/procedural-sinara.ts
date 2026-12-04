@@ -451,6 +451,13 @@ export function buildProceduralSinaraModel(
     });
   }
 
+  const meshNames: string[] = [];
+  rootGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      meshNames.push(obj.name || '(unnamed)');
+    }
+  });
+
   return {
     group: rootGroup,
     wheels: wheelNodes,
@@ -460,6 +467,7 @@ export function buildProceduralSinaraModel(
     headlightPositions: { left: hlLeftPos, right: hlRightPos },
     turnLeftMeshes,
     turnRightMeshes,
+    meshNames,
     spinAxis: 'x',
     spinSign: 1
   };

@@ -64,12 +64,13 @@ export interface SoundConfig {
   readonly enabled: boolean;
 }
 
-export type VehicleModelSetting = 'ziu9' | 'articulated' | 'sinara';
+export type VehicleModelSetting = 'ziu9' | 'ziu682_blue' | 'btz5276' | 'sinara';
 export type VehicleLiverySetting = 'classic' | 'modern' | 'eco';
 
 export interface VehicleVisualSettingsConfig {
   readonly model: VehicleModelSetting;
   readonly livery?: VehicleLiverySetting;
+  readonly customModelUrl?: string;
 }
 
 export interface EnvironmentSettingsConfig {
