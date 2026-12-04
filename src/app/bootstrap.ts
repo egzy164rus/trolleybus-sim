@@ -30,7 +30,7 @@ import { PoleSoundPlayer } from './audio/pole-sound';
 import { RouteAnnouncerSound } from './audio/route-announcer-sound';
 import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
-import { DebugHud } from './hud/debug-hud';
+import { DebugHud, isDebugHudQueryEnabled } from './hud/debug-hud';
 import { RouteLedHud } from './hud/route-hud';
 import { RouteSummaryOverlay } from './hud/route-summary';
 import { TouchControls } from './input/touch-controls';
@@ -41,10 +41,37 @@ import {
 } from './route-announcer';
 import { FixedSimClock, SwitchTraversalSystem } from './switch-traversal-system';
 
+function updateLoadingOverlay(percent: number, statusText: string): void {
+  if (typeof document === 'undefined') return;
+  const fill = document.getElementById('loading-progress-fill');
+  const status = document.getElementById('loading-status');
+  if (fill) {
+    fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  }
+  if (status) {
+    status.textContent = statusText;
+  }
+}
+
+function hideLoadingOverlay(): void {
+  if (typeof document === 'undefined') return;
+  const overlay = document.getElementById('loading-overlay');
+  if (!overlay) return;
+  overlay.classList.add('hidden');
+  window.setTimeout(() => {
+    overlay.style.display = 'none';
+  }, 460);
+}
+
 export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
+  updateLoadingOverlay(15, 'Загрузка конфигурации маршрута и города...');
+
   // 1. Валидация конфигов в runtime перед стартом физики и рендера.
   const searchParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isDebugMode = isDebugHudQueryEnabled(
+    typeof window !== 'undefined' ? window.location.search : ''
+  );
   const useDebugCity = searchParams?.get('debugCity') === '1';
   const useDebugRoadside = searchParams?.get('debugRoadside') === '1';
   const vehicleCfg = validateTrolleybusConfig(ziu9Raw);
@@ -68,8 +95,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     : validateCatenaryConfig(catenaryRaw);
   const initialPose = isCityMode ? { x: 0, z: 50 } : undefined;
 
+  updateLoadingOverlay(40, 'Инициализация физического движка...');
+
   // 2. Асинхронная инициализация Rapier WASM.
   await RAPIER.init();
+
+  updateLoadingOverlay(68, 'Построение города и контактной сети...');
 
   let core = new SimulationCore(
     vehicleCfg,
@@ -206,6 +237,23 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     }
   });
 
+  const toggleTurnSignal = (side: 'left' | 'right'): void => {
+    const curr = renderer.getTurnSignalState();
+    const next = curr === side ? 'off' : side;
+    renderer.setTurnSignalState(next);
+    hud?.setTurnSignalState(next);
+  };
+
+  const toggleHeadlights = (): void => {
+    const next = renderer.toggleHeadlights();
+    hud?.setHeadlightsState(next);
+  };
+
+  const toggleWipers = (): void => {
+    const next = renderer.toggleWipers();
+    hud?.setWipersState(next);
+  };
+
   hud = new DebugHud(
     {
       onCycleCamera: () => {
@@ -245,6 +293,22 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
         hud?.setSoundState(next);
       },
+      onToggleHeadlights: () => {
+        poleSound.unlock();
+        toggleHeadlights();
+      },
+      onToggleWipers: () => {
+        poleSound.unlock();
+        toggleWipers();
+      },
+      onToggleTurnSignalLeft: () => {
+        poleSound.unlock();
+        toggleTurnSignal('left');
+      },
+      onToggleTurnSignalRight: () => {
+        poleSound.unlock();
+        toggleTurnSignal('right');
+      },
       onReattachPoles: () => {
         poleSound.unlock();
         input.onKeyDown('KeyP', false);
@@ -257,11 +321,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       },
       onResetVehicle: resetVehicle
     },
-    { debugHudEnabled: simSettings.graphics?.debugHud === true }
+    { debugHudEnabled: isDebugMode }
   );
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
   hud.setSoundState(derailSound.isEnabled());
+  hud.setHeadlightsState(renderer.isHeadlightsEnabled());
+  hud.setWipersState(renderer.isWipersEnabled());
+  hud.setTurnSignalState(renderer.getTurnSignalState());
 
   const renderStats = {
     geometries: 0,
@@ -389,6 +456,22 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       renderer.setCameraMode(renderer.getCameraMode() === 'top-down' ? 'chase' : 'top-down');
       return;
     }
+    if (!e.repeat && e.code === 'KeyL') {
+      toggleHeadlights();
+      return;
+    }
+    if (!e.repeat && e.code === 'KeyV') {
+      toggleWipers();
+      return;
+    }
+    if (!e.repeat && e.code === 'BracketLeft') {
+      toggleTurnSignal('left');
+      return;
+    }
+    if (!e.repeat && e.code === 'BracketRight') {
+      toggleTurnSignal('right');
+      return;
+    }
     if (!e.repeat && e.code === 'Backspace') {
       resetVehicle();
       return;
@@ -471,8 +554,16 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   document.addEventListener('contextmenu', onContextMenu);
   document.addEventListener('selectstart', onSelectStart);
 
+  updateLoadingOverlay(88, 'Загрузка 3D-модели троллейбуса...');
+  await renderer.whenVehicleReady();
+
   tryLockLandscape();
   onResize();
+  const initialSnaps = core.getSnapshots();
+  renderer.update(initialSnaps.prev, initialSnaps.curr, 1.0);
+  renderer.render();
+  updateLoadingOverlay(100, 'Готово к выезду!');
+  hideLoadingOverlay();
   loop.start();
 
   return (): void => {

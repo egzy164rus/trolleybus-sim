@@ -10,6 +10,8 @@ import {
   loadVehicleModel
 } from './model-loader';
 
+export type TurnSignalState = 'off' | 'left' | 'right' | 'hazard';
+
 interface WheelVisual {
   readonly id: string;
   readonly side: 'left' | 'right';
@@ -44,7 +46,7 @@ const DEFAULT_MODEL_URL = './models/trolleybus.glb';
 /**
  * 3D-представление троллейбуса (построено строго по TrolleybusConfig, без хардкодов).
  * При успешной загрузке public/models/trolleybus.glb заменяет серые примитивы на 3D-модель
- * с привязкой колёс к физике (и остаётся на fallback-примитивах при ошибке загрузки).
+ * с привязкой колёс/дверей к физике, а также добавляет фары, свет кабины, поворотники и дворники.
  */
 export class TrolleybusVisual {
   public readonly root: THREE.Group;
@@ -60,6 +62,22 @@ export class TrolleybusVisual {
   private readonly poleLengthM: number;
   private readonly leftBaseLocal = new THREE.Vector3();
   private readonly rightBaseLocal = new THREE.Vector3();
+
+  // Световое оборудование и дворники
+  private readonly headlightSpots: THREE.SpotLight[] = [];
+  private readonly headlightMat: THREE.MeshStandardMaterial;
+  private readonly cabinLight: THREE.PointLight;
+  private readonly leftTurnMat: THREE.MeshStandardMaterial;
+  private readonly rightTurnMat: THREE.MeshStandardMaterial;
+  private readonly wiperPivots: THREE.Group[] = [];
+  private readonly readyPromise: Promise<void>;
+
+  private headlightsEnabled = true;
+  private turnSignalState: TurnSignalState = 'off';
+  private wipersEnabled = false;
+  private wiperAngleRad = 0.08;
+  private wiperLastUpdateMs = 0;
+  private wiperPhaseRad = 0;
 
   private loadedModel: LoadedVehicleModel | null = null;
   private readonly modelWheels: BoundModelWheel[] = [];
@@ -158,18 +176,11 @@ export class TrolleybusVisual {
     windshield.position.set(bodyCenterX, dim.roofHeight - 0.65, frontZ - 0.01);
     this.fallbackBodyGroup.add(windshield);
 
-    const headlightGeo = disposer.track(new THREE.BoxGeometry(0.28, 0.18, 0.06));
-    const headlightMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
-    const hlLeft = new THREE.Mesh(headlightGeo, headlightMat);
-    hlLeft.position.set(dim.leftSideX + 0.35, dim.floorHeight + 0.35, frontZ - 0.02);
-    const hlRight = new THREE.Mesh(headlightGeo, headlightMat);
-    hlRight.position.set(dim.rightSideX - 0.35, dim.floorHeight + 0.35, frontZ - 0.02);
-    this.fallbackBodyGroup.add(hlLeft, hlRight);
-
+    const taillightGeo = disposer.track(new THREE.BoxGeometry(0.28, 0.18, 0.06));
     const taillightMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-    const tlLeft = new THREE.Mesh(headlightGeo, taillightMat);
+    const tlLeft = new THREE.Mesh(taillightGeo, taillightMat);
     tlLeft.position.set(dim.leftSideX + 0.35, dim.floorHeight + 0.4, rearZ + 0.02);
-    const tlRight = new THREE.Mesh(headlightGeo, taillightMat);
+    const tlRight = new THREE.Mesh(taillightGeo, taillightMat);
     tlRight.position.set(dim.rightSideX - 0.35, dim.floorHeight + 0.4, rearZ + 0.02);
     this.fallbackBodyGroup.add(tlLeft, tlRight);
 
@@ -183,6 +194,105 @@ export class TrolleybusVisual {
       cfg.cabin.driverSeat.z
     );
     this.fallbackBodyGroup.add(driverMarker);
+
+    // ================= Световое оборудование (работает и с GLB, и с fallback) =================
+    // 1. Передние фары: emissive-плафоны + 2 SpotLight на асфальт
+    const hlGeo = disposer.track(new THREE.BoxGeometry(0.26, 0.16, 0.06));
+    this.headlightMat = disposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef9c3,
+        emissive: 0xfef08a,
+        emissiveIntensity: 1.6,
+        roughness: 0.25
+      })
+    );
+    const hlLeft = new THREE.Mesh(hlGeo, this.headlightMat);
+    hlLeft.name = 'headlight-lamp-left';
+    hlLeft.position.set(dim.leftSideX + 0.36, dim.floorHeight + 0.36, frontZ - 0.03);
+    const hlRight = new THREE.Mesh(hlGeo, this.headlightMat);
+    hlRight.name = 'headlight-lamp-right';
+    hlRight.position.set(dim.rightSideX - 0.36, dim.floorHeight + 0.36, frontZ - 0.03);
+    this.chassisGroup.add(hlLeft, hlRight);
+
+    const spotPositionsX = [dim.leftSideX + 0.38, dim.rightSideX - 0.38];
+    for (let i = 0; i < spotPositionsX.length; i++) {
+      const sx = spotPositionsX[i]!;
+      const spot = new THREE.SpotLight(0xfffbeb, 4.5, 55, Math.PI / 5.2, 0.45, 1.3);
+      spot.name = i === 0 ? 'headlight-spot-left' : 'headlight-spot-right';
+      spot.castShadow = false;
+      spot.position.set(sx, dim.floorHeight + 0.36, frontZ - 0.06);
+      spot.target.position.set(sx * 0.85, 0, frontZ - 26);
+      this.chassisGroup.add(spot, spot.target);
+      this.headlightSpots.push(spot);
+    }
+
+    // 2. Внутренний свет кабины водителя
+    this.cabinLight = new THREE.PointLight(0xffe4b5, 1.4, 6.5, 1.6);
+    this.cabinLight.name = 'cabin-interior-light';
+    this.cabinLight.castShadow = false;
+    this.cabinLight.position.set(
+      cfg.cabin.driverSeat.x + 0.38,
+      cfg.cabin.driverSeat.y + 0.82,
+      cfg.cabin.driverSeat.z + 0.45
+    );
+    this.chassisGroup.add(this.cabinLight);
+
+    // 3. Поворотники (перед/зад, левый/правый)
+    const turnGeo = disposer.track(new THREE.BoxGeometry(0.14, 0.12, 0.07));
+    this.leftTurnMat = disposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xb45309,
+        emissive: 0xf97316,
+        emissiveIntensity: 0,
+        roughness: 0.3
+      })
+    );
+    this.rightTurnMat = disposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xb45309,
+        emissive: 0xf97316,
+        emissiveIntensity: 0,
+        roughness: 0.3
+      })
+    );
+
+    const turnFrontLeft = new THREE.Mesh(turnGeo, this.leftTurnMat);
+    turnFrontLeft.name = 'turn-signal-front-left';
+    turnFrontLeft.position.set(dim.leftSideX + 0.14, dim.floorHeight + 0.36, frontZ - 0.03);
+    const turnRearLeft = new THREE.Mesh(turnGeo, this.leftTurnMat);
+    turnRearLeft.name = 'turn-signal-rear-left';
+    turnRearLeft.position.set(dim.leftSideX + 0.14, dim.floorHeight + 0.42, rearZ + 0.03);
+
+    const turnFrontRight = new THREE.Mesh(turnGeo, this.rightTurnMat);
+    turnFrontRight.name = 'turn-signal-front-right';
+    turnFrontRight.position.set(dim.rightSideX - 0.14, dim.floorHeight + 0.36, frontZ - 0.03);
+    const turnRearRight = new THREE.Mesh(turnGeo, this.rightTurnMat);
+    turnRearRight.name = 'turn-signal-rear-right';
+    turnRearRight.position.set(dim.rightSideX - 0.14, dim.floorHeight + 0.42, rearZ + 0.03);
+
+    this.chassisGroup.add(turnFrontLeft, turnRearLeft, turnFrontRight, turnRearRight);
+
+    // 4. Дворники лобового стекла (2 поворотные группы с рычагом и щёткой)
+    const wiperMat = disposer.track(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.35 })
+    );
+    const armGeo = disposer.track(new THREE.BoxGeometry(0.032, 0.56, 0.022));
+    armGeo.translate(0, 0.28, 0);
+    const bladeGeo = disposer.track(new THREE.BoxGeometry(0.024, 0.48, 0.03));
+    bladeGeo.translate(0.02, 0.52, -0.01);
+
+    const wiperXs = [bodyCenterX - 0.52, bodyCenterX + 0.46];
+    for (let i = 0; i < wiperXs.length; i++) {
+      const pivot = new THREE.Group();
+      pivot.name = i === 0 ? 'windshield-wiper-left' : 'windshield-wiper-right';
+      pivot.position.set(wiperXs[i]!, dim.floorHeight + 0.92, frontZ - 0.06);
+      pivot.rotation.z = this.wiperAngleRad;
+      const arm = new THREE.Mesh(armGeo, wiperMat);
+      const blade = new THREE.Mesh(bladeGeo, wiperMat);
+      pivot.add(arm, blade);
+      this.chassisGroup.add(pivot);
+      this.wiperPivots.push(pivot);
+    }
 
     // Двери пассажиров (строго правый борт X > 0) остаются видимыми и с 3D-моделью
     const doorMat = disposer.track(new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.4 }));
@@ -298,12 +408,18 @@ export class TrolleybusVisual {
     });
     leftBaseMesh.castShadow = false;
     rightBaseMesh.castShadow = false;
+    hlLeft.castShadow = false;
+    hlRight.castShadow = false;
+    turnFrontLeft.castShadow = false;
+    turnRearLeft.castShadow = false;
+    turnFrontRight.castShadow = false;
+    turnRearRight.castShadow = false;
     for (const p of this.poles) {
       p.shoeMesh.castShadow = false;
     }
 
     // Асинхронная загрузка реальной 3D-модели (.glb); до завершения или при ошибке работает fallback.
-    void loadVehicleModel(DEFAULT_MODEL_URL, cfg, disposer).then((loaded) => {
+    this.readyPromise = loadVehicleModel(DEFAULT_MODEL_URL, cfg, disposer).then((loaded) => {
       if (!loaded || this.disposed) return;
       this.loadedModel = loaded;
       this.fallbackBodyGroup.visible = false;
@@ -328,6 +444,67 @@ export class TrolleybusVisual {
       }
       this.chassisGroup.add(loaded.group);
     });
+  }
+
+  public whenReady(): Promise<void> {
+    return this.readyPromise;
+  }
+
+  public isHeadlightsEnabled(): boolean {
+    return this.headlightsEnabled;
+  }
+
+  public setHeadlightsEnabled(enabled: boolean): boolean {
+    this.headlightsEnabled = enabled;
+    for (let i = 0; i < this.headlightSpots.length; i++) {
+      this.headlightSpots[i]!.intensity = enabled ? 4.5 : 0;
+    }
+    this.headlightMat.emissiveIntensity = enabled ? 1.6 : 0;
+    this.cabinLight.intensity = enabled ? 1.4 : 0.45;
+    return this.headlightsEnabled;
+  }
+
+  public getTurnSignalState(): TurnSignalState {
+    return this.turnSignalState;
+  }
+
+  public setTurnSignalState(state: TurnSignalState): TurnSignalState {
+    this.turnSignalState = state;
+    if (state === 'off') {
+      this.applyTurnSignalEmissive(false, false);
+    }
+    return this.turnSignalState;
+  }
+
+  public isWipersEnabled(): boolean {
+    return this.wipersEnabled;
+  }
+
+  public setWipersEnabled(enabled: boolean): boolean {
+    this.wipersEnabled = enabled;
+    return this.wipersEnabled;
+  }
+
+  private applyTurnSignalEmissive(leftOn: boolean, rightOn: boolean): void {
+    this.leftTurnMat.emissiveIntensity = leftOn ? 2.5 : 0;
+    this.rightTurnMat.emissiveIntensity = rightOn ? 2.5 : 0;
+
+    if (this.loadedModel) {
+      for (let i = 0; i < this.loadedModel.turnLeftMeshes.length; i++) {
+        const mat = this.loadedModel.turnLeftMeshes[i]!.material as THREE.MeshStandardMaterial;
+        if (mat && 'emissive' in mat && mat.emissive) {
+          mat.emissive.setHex(leftOn ? 0xf97316 : 0x000000);
+          mat.emissiveIntensity = leftOn ? 2.2 : 0;
+        }
+      }
+      for (let i = 0; i < this.loadedModel.turnRightMeshes.length; i++) {
+        const mat = this.loadedModel.turnRightMeshes[i]!.material as THREE.MeshStandardMaterial;
+        if (mat && 'emissive' in mat && mat.emissive) {
+          mat.emissive.setHex(rightOn ? 0xf97316 : 0x000000);
+          mat.emissiveIntensity = rightOn ? 2.2 : 0;
+        }
+      }
+    }
   }
 
   public getWheelRadius(index: number): number {
@@ -367,6 +544,30 @@ export class TrolleybusVisual {
 
     this.chassisGroup.position.copy(this.interpPos);
     this.chassisGroup.quaternion.copy(this.interpQuat);
+
+    // Анимация поворотников (мигание 1.6 Гц) и дворников
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : curr.simTimeSec * 1000;
+    const blinkOn = (Math.floor(nowMs / 320) & 1) === 0;
+    if (this.turnSignalState === 'left') {
+      this.applyTurnSignalEmissive(blinkOn, false);
+    } else if (this.turnSignalState === 'right') {
+      this.applyTurnSignalEmissive(false, blinkOn);
+    } else if (this.turnSignalState === 'hazard') {
+      this.applyTurnSignalEmissive(blinkOn, blinkOn);
+    }
+
+    const dtMs = this.wiperLastUpdateMs > 0 ? Math.min(80, Math.max(0, nowMs - this.wiperLastUpdateMs)) : 16;
+    this.wiperLastUpdateMs = nowMs;
+    const dtSec = dtMs / 1000;
+    if (this.wipersEnabled) {
+      this.wiperPhaseRad += dtSec * 4.5;
+      this.wiperAngleRad = 0.08 + (Math.sin(this.wiperPhaseRad) * 0.5 + 0.5) * 0.88;
+    } else {
+      this.wiperAngleRad += (0.08 - this.wiperAngleRad) * Math.min(1, dtSec * 8);
+    }
+    for (let i = 0; i < this.wiperPivots.length; i++) {
+      this.wiperPivots[i]!.rotation.z = this.wiperAngleRad;
+    }
 
     for (let i = 0; i < this.wheels.length; i++) {
       const wVis = this.wheels[i]!;

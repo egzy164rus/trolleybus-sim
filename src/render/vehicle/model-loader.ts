@@ -25,6 +25,8 @@ export interface LoadedVehicleModel {
   readonly group: THREE.Group;
   readonly wheels: readonly ModelWheelNode[];
   readonly doors: readonly ModelDoorNode[];
+  readonly turnLeftMeshes: readonly THREE.Mesh[];
+  readonly turnRightMeshes: readonly THREE.Mesh[];
   readonly spinAxis: 'x' | 'z';
   readonly spinSign: 1 | -1;
 }
@@ -925,9 +927,23 @@ export function prepareLoadedVehicleScene(
   const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
 
+  const turnLeftMeshes: THREE.Mesh[] = [];
+  const turnRightMeshes: THREE.Mesh[] = [];
   const dynamicRoots = new Set<THREE.Object3D>();
   for (const w of bound.wheels) dynamicRoots.add(w.steerGroup);
   for (const d of boundDoors) dynamicRoots.add(d.group);
+  orientGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const lower = obj.name.toLowerCase();
+      if (lower.includes('turn_left')) {
+        turnLeftMeshes.push(obj);
+        dynamicRoots.add(obj);
+      } else if (lower.includes('turn_right')) {
+        turnRightMeshes.push(obj);
+        dynamicRoots.add(obj);
+      }
+    }
+  });
 
   mergeStaticBodyMeshes(orientGroup, dynamicRoots, disposer);
 
@@ -942,6 +958,8 @@ export function prepareLoadedVehicleScene(
     group: rootGroup,
     wheels: bound.wheels,
     doors: boundDoors,
+    turnLeftMeshes,
+    turnRightMeshes,
     spinAxis: bound.spinAxis,
     spinSign: bound.spinSign
   };
@@ -956,7 +974,11 @@ export async function loadVehicleModel(
   vehicleCfg: TrolleybusConfig,
   disposer: RenderDisposer
 ): Promise<LoadedVehicleModel | null> {
-  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+  if (
+    typeof window === 'undefined' ||
+    typeof fetch === 'undefined' ||
+    typeof window.location === 'undefined'
+  ) {
     return null;
   }
 

@@ -3,7 +3,22 @@ export {
   type DerailSoundOptions,
   DerailSoundPlayer
 } from './audio/derail-sound';
-export type { CameraMode } from './camera/camera-rig';
+export {
+  CameraController,
+  type CameraControllerOptions,
+  isUiControlEventTarget
+} from './camera/camera-controller';
+export {
+  CAMERA_AUTO_RETURN_DELAY_S,
+  CAMERA_AUTO_RETURN_MIN_SPEED_KMH,
+  CAMERA_MAX_DISTANCE_M,
+  CAMERA_MAX_PITCH_RAD,
+  CAMERA_MIN_DISTANCE_M,
+  CAMERA_MIN_PITCH_RAD,
+  type CameraMode,
+  CameraRig
+} from './camera/camera-rig';
+export type { TurnSignalState } from './vehicle/trolleybus-mesh';
 export {
   DERAIL_REASON_MESSAGES,
   DERAIL_TOAST_DURATION_S,

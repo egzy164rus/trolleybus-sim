@@ -145,13 +145,15 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
     }
   });
 
-  it('cycles through chase -> cockpit -> top-down camera modes', () => {
+  it('cycles through chase -> free-look -> cockpit camera modes and supports top-down', () => {
     const renderer = new TrolleybusRenderer(null, ziu9, simSettings);
     try {
       expect(renderer.getCameraMode()).toBe('chase');
+      expect(renderer.cycleCameraMode()).toBe('free-look');
       expect(renderer.cycleCameraMode()).toBe('cockpit');
-      expect(renderer.cycleCameraMode()).toBe('top-down');
       expect(renderer.cycleCameraMode()).toBe('chase');
+      renderer.setCameraMode('top-down');
+      expect(renderer.getCameraMode()).toBe('top-down');
     } finally {
       renderer.dispose();
     }

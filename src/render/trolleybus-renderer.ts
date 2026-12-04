@@ -16,10 +16,11 @@ import {
   type ResolvedShadowProfile,
   resolveShadowProfile
 } from './backend/renderer-factory';
+import { CameraController } from './camera/camera-controller';
 import { type CameraMode, CameraRig } from './camera/camera-rig';
 import { createDirectionalAxesGizmo } from './debug/axes-gizmo';
 import { RenderDisposer } from './memory/disposer';
-import { TrolleybusVisual } from './vehicle/trolleybus-mesh';
+import { type TurnSignalState, TrolleybusVisual } from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createCityRoadMesh } from './world/city-road-renderer';
 import { createCityZoneMesh } from './world/city-zone-renderer';
@@ -52,6 +53,7 @@ export class TrolleybusRenderer {
   private readonly cityZoneGroup: THREE.Group | null = null;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
+  private readonly cameraController: CameraController | null = null;
   private shadowsEnabled: boolean;
 
   public constructor(
@@ -186,7 +188,61 @@ export class TrolleybusRenderer {
     this.vehicleVisual = new TrolleybusVisual(vehicleCfg, this.disposer);
     this.scene.add(this.vehicleVisual.root);
 
-    this.cameraRig = new CameraRig(this.camera, vehicleCfg);
+    this.cameraRig = new CameraRig(this.camera, vehicleCfg, simSettings.groundY);
+    if (
+      canvas &&
+      typeof canvas.addEventListener === 'function' &&
+      typeof window !== 'undefined'
+    ) {
+      this.cameraController = new CameraController({
+        element: canvas,
+        rig: this.cameraRig
+      });
+    }
+  }
+
+  public whenVehicleReady(): Promise<void> {
+    return this.vehicleVisual.whenReady();
+  }
+
+  public getCameraRig(): CameraRig {
+    return this.cameraRig;
+  }
+
+  public isHeadlightsEnabled(): boolean {
+    return this.vehicleVisual.isHeadlightsEnabled();
+  }
+
+  public setHeadlightsEnabled(enabled: boolean): boolean {
+    return this.vehicleVisual.setHeadlightsEnabled(enabled);
+  }
+
+  public toggleHeadlights(): boolean {
+    return this.vehicleVisual.setHeadlightsEnabled(!this.vehicleVisual.isHeadlightsEnabled());
+  }
+
+  public getTurnSignalState(): TurnSignalState {
+    return this.vehicleVisual.getTurnSignalState();
+  }
+
+  public setTurnSignalState(state: TurnSignalState): TurnSignalState {
+    return this.vehicleVisual.setTurnSignalState(state);
+  }
+
+  public isWipersEnabled(): boolean {
+    return this.vehicleVisual.isWipersEnabled();
+  }
+
+  public setWipersEnabled(enabled: boolean): boolean {
+    return this.vehicleVisual.setWipersEnabled(enabled);
+  }
+
+  public toggleWipers(): boolean {
+    return this.vehicleVisual.setWipersEnabled(!this.vehicleVisual.isWipersEnabled());
+  }
+
+  public getScene(): THREE.Scene {
+    return this.scene;
   }
 
   public getBackendInfo(): RendererBackendInfo {
@@ -241,7 +297,8 @@ export class TrolleybusRenderer {
     this.catenaryVisual?.updateSwitches(curr.switches);
     this.cameraRig.update(
       this.vehicleVisual.chassisGroup.position,
-      this.vehicleVisual.chassisGroup.quaternion
+      this.vehicleVisual.chassisGroup.quaternion,
+      curr.vehicle.forwardSpeedMps
     );
     this.sun.target.position.copy(this.vehicleVisual.chassisGroup.position);
     this.sun.position.copy(this.vehicleVisual.chassisGroup.position).add(this.sunOffset);
@@ -374,6 +431,7 @@ export class TrolleybusRenderer {
   }
 
   public dispose(): void {
+    this.cameraController?.dispose();
     this.vehicleVisual.dispose();
     this.disposer.disposeAll();
     this.renderer?.dispose();

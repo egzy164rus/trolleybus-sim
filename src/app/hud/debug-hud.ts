@@ -1,16 +1,20 @@
-import type { CameraMode } from '@render/index';
-import type { PoleDewireReason, PoleSnapshot, Side, SimSnapshot } from '@shared/index';
+import type { CameraMode, TurnSignalState } from '@render/index';
+import type { PoleDewireReason, SimSnapshot } from '@shared/index';
 
 export interface DebugHudCallbacks {
   readonly onCycleCamera: () => void;
-  readonly onTopDownCamera: () => void;
+  readonly onTopDownCamera?: () => void;
   readonly onToggleDoors: () => void;
-  readonly onToggleFullscreen: () => void;
-  readonly onToggleTouchControls: () => void;
-  readonly onToggleShadows: () => void;
+  readonly onToggleFullscreen?: () => void;
+  readonly onToggleTouchControls?: () => void;
+  readonly onToggleShadows?: () => void;
   readonly onToggleSound?: () => void;
+  readonly onToggleHeadlights?: () => void;
+  readonly onToggleWipers?: () => void;
+  readonly onToggleTurnSignalLeft?: () => void;
+  readonly onToggleTurnSignalRight?: () => void;
   readonly onReattachPoles: () => void;
-  readonly onLowerPoles: () => void;
+  readonly onLowerPoles?: () => void;
   readonly onResetVehicle: () => void;
 }
 
@@ -110,7 +114,10 @@ export class RoadsideMeasurementTracker {
 
   public getRemainingSec(nowMs: number): number {
     if (this.state !== 'running') return 0;
-    return Math.max(0, Math.ceil((ROADSIDE_MEASURE_DURATION_MS - (nowMs - this.measureStartMs)) / 1000));
+    return Math.max(
+      0,
+      Math.ceil((ROADSIDE_MEASURE_DURATION_MS - (nowMs - this.measureStartMs)) / 1000)
+    );
   }
 
   public getSummary(): RoadsideMeasurementSummary | null {
@@ -139,7 +146,6 @@ export class RoadsideMeasurementTracker {
   }
 
   public recordFrame(nowMs: number, perfInfo?: HudPerfInfo): void {
-    // 1. Rolling window FPS за последние 60 с (обновление каждые 500 мс)
     this.rollingFrames += 1;
     if (this.rollingLastWindowMs === 0) {
       this.rollingLastWindowMs = nowMs;
@@ -162,7 +168,6 @@ export class RoadsideMeasurementTracker {
       }
     }
 
-    // 2. Запись 60-секундного замера с шагом 100 мс
     if (this.state !== 'running') return;
     this.measureFrames += 1;
 
@@ -211,565 +216,597 @@ export class RoadsideMeasurementTracker {
   }
 }
 
-const DEFAULT_BORDER = '1px solid rgba(148, 163, 184, 0.32)';
-const DEFAULT_BG = 'rgba(15, 23, 42, 0.65)';
-const ALERT_BORDER = '2px solid #ef4444';
-const ALERT_BG = 'rgba(127, 29, 29, 0.86)';
+export function isDebugHudQueryEnabled(search: string): boolean {
+  if (!search) return false;
+  return new URLSearchParams(search).get('debug') === '1';
+}
+
+const CAMERA_MODE_LABELS: Record<CameraMode, string> = {
+  chase: 'Chase',
+  'free-look': 'Free',
+  cockpit: 'Cab',
+  'top-down': 'Top'
+};
+
+const ICON_TURN_LEFT =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>';
+const ICON_TURN_RIGHT =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>';
+const ICON_HEADLIGHTS =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h5a6 6 0 0 1 0 12H9V6z"/><path d="M4 9h3"/><path d="M3 12h4"/><path d="M4 15h3"/></svg>';
+const ICON_WIPERS =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15a11 11 0 0 1 18 0"/><path d="M12 18 6 7"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/></svg>';
+const ICON_DOORS =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><circle cx="9.5" cy="12" r="0.8" fill="currentColor"/><circle cx="14.5" cy="12" r="0.8" fill="currentColor"/></svg>';
+const ICON_POLES =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+const ICON_CAMERA =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+const ICON_SOUND =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+const ICON_FULLSCREEN =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
+const ICON_RESET =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+
+function ensureHudStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById('trolley-hud-glass-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'trolley-hud-glass-styles';
+  style.textContent = `
+    .hud-glass-panel {
+      background: rgba(15, 23, 42, 0.46);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 8px 28px rgba(2, 6, 23, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      color: #f8fafc;
+    }
+    .hud-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 36px;
+      height: 36px;
+      padding: 0 9px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.48);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 4px 14px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      color: #e2e8f0;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 90ms ease, background 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .hud-icon-btn:active {
+      transform: scale(0.94);
+    }
+    .hud-icon-btn.active {
+      background: rgba(14, 165, 233, 0.34);
+      border-color: rgba(56, 189, 248, 0.72);
+      color: #e0f2fe;
+    }
+    .hud-icon-btn.active-amber {
+      background: rgba(249, 115, 22, 0.38);
+      border-color: rgba(251, 146, 60, 0.85);
+      color: #ffedd5;
+      animation: hudTurnPulse 0.64s steps(2, start) infinite;
+    }
+    .hud-icon-btn.active-warm {
+      background: rgba(234, 179, 8, 0.32);
+      border-color: rgba(250, 204, 21, 0.78);
+      color: #fef9c3;
+    }
+    @keyframes hudTurnPulse {
+      0% { opacity: 1; }
+      50% { opacity: 0.55; }
+    }
+  `;
+  document.head.appendChild(style);
+}
 
 /**
- * Компактный скрываемый HUD (H / F1 — скрыть/показать, F — полный экран).
- * На экране по умолчанию остаётся минимум: скорость, координаты, штанги, тяга, пассажиры и рейтинг;
- * подробности (маршрут, углы, подсказка клавиш, тех. кнопки) — в раскрываемом блоке.
+ * Современный игровой HUD в стиле glassmorphism.
+ * Без ?debug=1 не выводит координат (pos:) и не создаёт отладочных панелей/кнопок замера памяти в DOM.
  */
 export class DebugHud {
   private readonly root: HTMLDivElement;
-  private readonly showBtn: HTMLButtonElement;
-  private readonly coreTelemetryEl: HTMLPreElement;
-  private readonly comfortBannerEl: HTMLDivElement;
-  private readonly detailsTelemetryEl: HTMLPreElement;
-  private readonly detailsBox: HTMLDivElement;
-  private readonly detailsBtn: HTMLButtonElement;
+  private readonly telemetryBar: HTMLDivElement;
+  private readonly speedEl: HTMLSpanElement;
+  private readonly tractionEl: HTMLSpanElement;
+  private readonly gearEl: HTMLSpanElement;
+  private readonly polesEl: HTMLSpanElement;
+  private readonly routeEl: HTMLSpanElement;
+
+  private readonly turnLeftBtn: HTMLButtonElement;
+  private readonly turnRightBtn: HTMLButtonElement;
+  private readonly headlightsBtn: HTMLButtonElement;
+  private readonly wipersBtn: HTMLButtonElement;
+  private readonly doorsBtn: HTMLButtonElement;
+  private readonly polesBtn: HTMLButtonElement;
   private readonly cameraBtn: HTMLButtonElement;
-  private readonly fullscreenBtn: HTMLButtonElement;
-  private readonly touchBtn: HTMLButtonElement;
-  private readonly shadowsBtn: HTMLButtonElement;
   private readonly soundBtn: HTMLButtonElement;
-  private readonly roadsideOverlayEl: HTMLDivElement | null = null;
-  private readonly roadsideStatsEl: HTMLPreElement | null = null;
+  private readonly fullscreenBtn: HTMLButtonElement;
+  private readonly resetBtn: HTMLButtonElement;
+
+  // Отладочные элементы — создаются ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
+  private readonly debugPanelEl: HTMLDivElement | null = null;
+  private readonly toggleDetailsBtn: HTMLButtonElement | null = null;
+  private readonly detailsEl: HTMLDivElement | null = null;
+  private readonly topDownBtn: HTMLButtonElement | null = null;
+  private readonly lowerPolesBtn: HTMLButtonElement | null = null;
+  private readonly toggleTouchBtn: HTMLButtonElement | null = null;
+  private readonly toggleShadowsBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureBtn: HTMLButtonElement | null = null;
-  private readonly roadsideSummaryOverlayEl: HTMLDivElement | null = null;
-  private readonly roadsideSummaryTextEl: HTMLPreElement | null = null;
+  private readonly roadsideMeasureEl: HTMLDivElement | null = null;
+
+  private readonly bannerEl: HTMLDivElement;
   private readonly roadsideTracker = new RoadsideMeasurementTracker();
-  private dewireAlertUntilMs = 0;
-  private hudVisible = true;
+  private readonly debugHudEnabled: boolean;
   private detailsOpen = false;
-  private fpsFrames = 0;
-  private fpsLastMs = 0;
+  private visible = true;
+  private bannerUntilMs = 0;
+  private fpsSamples = 0;
+  private fpsLastCheckMs = 0;
   private currentFps = 0;
+  private lastHudUpdateMs = 0;
+  private readonly minHudUpdateIntervalMs = 100;
 
   public constructor(callbacks: DebugHudCallbacks, options?: DebugHudOptions) {
+    ensureHudStyles();
+    this.debugHudEnabled = options?.debugHudEnabled === true;
+
     this.root = document.createElement('div');
-    this.root.style.cssText = [
-      'position: fixed',
-      'top: max(8px, env(safe-area-inset-top))',
-      'left: max(8px, env(safe-area-inset-left))',
-      'z-index: 10',
-      `background: ${DEFAULT_BG}`,
-      `border: ${DEFAULT_BORDER}`,
-      'border-radius: 7px',
-      'padding: 6px 8px',
-      'font-size: 11px',
-      'line-height: 1.3',
-      'color: #e2e8f0',
-      'pointer-events: auto',
-      'max-width: 315px',
-      'opacity: 1',
-      'transition: opacity 180ms ease, background-color 120ms ease, border-color 120ms ease'
-    ].join(';');
+    this.root.dataset.uiControl = 'true';
+    this.root.style.position = 'fixed';
+    this.root.style.top = '10px';
+    this.root.style.left = '10px';
+    this.root.style.right = '10px';
+    this.root.style.zIndex = '1000';
+    this.root.style.display = 'flex';
+    this.root.style.flexDirection = 'column';
+    this.root.style.gap = '6px';
+    this.root.style.pointerEvents = 'none';
+    this.root.style.fontFamily =
+      '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif';
 
-    const topBar = document.createElement('div');
-    topBar.style.cssText =
-      'display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;';
+    const topRow = document.createElement('div');
+    topRow.style.display = 'flex';
+    topRow.style.justifyContent = 'space-between';
+    topRow.style.alignItems = 'flex-start';
+    topRow.style.flexWrap = 'wrap';
+    topRow.style.gap = '8px';
+    this.root.appendChild(topRow);
 
-    const header = document.createElement('span');
-    header.style.cssText = 'font-weight: 700; color: #38bdf8;';
-    header.textContent = 'ЗиУ-682';
+    // 1. Левая стеклянная панель телеметрии (только скорость, передача, тяга/заряд, штанги, маршрут — БЕЗ pos!)
+    this.telemetryBar = document.createElement('div');
+    this.telemetryBar.className = 'hud-glass-panel';
+    this.telemetryBar.dataset.uiControl = 'true';
+    this.telemetryBar.style.pointerEvents = 'auto';
+    this.telemetryBar.style.display = 'flex';
+    this.telemetryBar.style.alignItems = 'center';
+    this.telemetryBar.style.flexWrap = 'wrap';
+    this.telemetryBar.style.gap = '10px';
+    this.telemetryBar.style.padding = '7px 12px';
+    this.telemetryBar.style.borderRadius = '13px';
+    this.telemetryBar.style.fontSize = '12px';
 
-    const topActions = document.createElement('div');
-    topActions.style.cssText = 'display: flex; gap: 4px;';
+    this.speedEl = document.createElement('span');
+    this.speedEl.style.fontSize = '17px';
+    this.speedEl.style.fontWeight = '800';
+    this.speedEl.style.fontVariantNumeric = 'tabular-nums';
+    this.speedEl.style.letterSpacing = '-0.02em';
+    this.speedEl.textContent = '0 км/ч';
 
-    this.fullscreenBtn = document.createElement('button');
-    this.fullscreenBtn.textContent = 'На весь экран (F)';
-    this.styleButton(this.fullscreenBtn);
-    this.fullscreenBtn.addEventListener('click', callbacks.onToggleFullscreen);
+    this.gearEl = document.createElement('span');
+    this.gearEl.style.padding = '2px 7px';
+    this.gearEl.style.borderRadius = '6px';
+    this.gearEl.style.background = 'rgba(255,255,255,0.12)';
+    this.gearEl.style.fontWeight = '700';
+    this.gearEl.textContent = 'D';
 
-    const hideBtn = document.createElement('button');
-    hideBtn.textContent = 'Скрыть (H)';
-    this.styleButton(hideBtn);
-    hideBtn.addEventListener('click', () => this.toggleVisible());
+    this.tractionEl = document.createElement('span');
+    this.tractionEl.style.fontWeight = '700';
+    this.tractionEl.textContent = '⚡ 600V';
 
-    topActions.append(this.fullscreenBtn, hideBtn);
-    topBar.append(header, topActions);
+    this.polesEl = document.createElement('span');
+    this.polesEl.style.color = '#cbd5e1';
+    this.polesEl.textContent = 'Л✓ П✓';
 
-    this.coreTelemetryEl = document.createElement('pre');
-    this.coreTelemetryEl.style.cssText =
-      'margin: 0 0 5px 0; font-family: inherit; white-space: pre;';
+    this.routeEl = document.createElement('span');
+    this.routeEl.style.color = '#bae6fd';
+    this.routeEl.style.fontSize = '11px';
+    this.routeEl.textContent = '';
 
-    this.comfortBannerEl = document.createElement('div');
-    this.comfortBannerEl.style.cssText = [
-      'display: none',
-      'background: rgba(234, 88, 12, 0.9)',
-      'color: #ffffff',
-      'font-weight: 700',
-      'border-radius: 4px',
-      'padding: 2px 6px',
-      'margin-bottom: 5px'
-    ].join(';');
-
-    const quickRow = document.createElement('div');
-    quickRow.style.cssText = 'display: flex; gap: 4px; flex-wrap: wrap;';
-
-    this.cameraBtn = document.createElement('button');
-    this.cameraBtn.textContent = 'Камера (C)';
-    this.styleButton(this.cameraBtn);
-    this.cameraBtn.addEventListener('click', callbacks.onCycleCamera);
-
-    const doorBtn = document.createElement('button');
-    doorBtn.textContent = 'Двери (E)';
-    this.styleButton(doorBtn);
-    doorBtn.addEventListener('click', callbacks.onToggleDoors);
-
-    this.detailsBtn = document.createElement('button');
-    this.detailsBtn.textContent = 'Подробно ▾';
-    this.styleButton(this.detailsBtn);
-    this.detailsBtn.addEventListener('click', () => this.toggleDetails());
-
-    quickRow.append(this.cameraBtn, doorBtn, this.detailsBtn);
-
-    // Сворачиваемая часть (скрыта по умолчанию для экономии места)
-    this.detailsBox = document.createElement('div');
-    this.detailsBox.style.cssText =
-      'display: none; margin-top: 6px; padding-top: 5px; border-top: 1px solid rgba(148, 163, 184, 0.25);';
-
-    const orientBanner = document.createElement('div');
-    orientBanner.style.cssText = 'color: #facc15; font-weight: 600;';
-    orientBanner.textContent = 'LEFT (X<0) ← → RIGHT (X>0) | N(−Z)↑ E(+X)→';
-
-    this.detailsTelemetryEl = document.createElement('pre');
-    this.detailsTelemetryEl.style.cssText =
-      'margin: 4px 0; font-family: inherit; white-space: pre;';
-
-    const controlsHint = document.createElement('div');
-    controlsHint.style.cssText = 'color: #94a3b8; font-size: 10px; margin-bottom: 5px;';
-    controlsHint.textContent =
-      'W/S: газ/тормоз | A/D: руль | Space: ручник | R: реверс | P/O: штанги | T: вид сверху | H/F1: HUD | F: экран';
-
-    const extraRow = document.createElement('div');
-    extraRow.style.cssText = 'display: flex; gap: 4px; flex-wrap: wrap;';
-
-    const topDownBtn = document.createElement('button');
-    topDownBtn.textContent = 'Сверху (T)';
-    this.styleButton(topDownBtn);
-    topDownBtn.addEventListener('click', callbacks.onTopDownCamera);
-
-    const reattachBtn = document.createElement('button');
-    reattachBtn.textContent = 'Поставить (P)';
-    this.styleButton(reattachBtn);
-    reattachBtn.addEventListener('click', callbacks.onReattachPoles);
-
-    const lowerBtn = document.createElement('button');
-    lowerBtn.textContent = 'Сложить (O)';
-    this.styleButton(lowerBtn);
-    lowerBtn.addEventListener('click', callbacks.onLowerPoles);
-
-    const resetBtn = document.createElement('button');
-    resetBtn.textContent = 'Сброс';
-    this.styleButton(resetBtn);
-    resetBtn.addEventListener('click', callbacks.onResetVehicle);
-
-    this.touchBtn = document.createElement('button');
-    this.touchBtn.textContent = 'Тач-руль: выкл';
-    this.styleButton(this.touchBtn);
-    this.touchBtn.addEventListener('click', callbacks.onToggleTouchControls);
-
-    this.shadowsBtn = document.createElement('button');
-    this.shadowsBtn.textContent = 'Тени: вкл';
-    this.styleButton(this.shadowsBtn);
-    this.shadowsBtn.addEventListener('click', callbacks.onToggleShadows);
-
-    this.soundBtn = document.createElement('button');
-    this.soundBtn.textContent = 'Звук: вкл';
-    this.styleButton(this.soundBtn);
-    if (callbacks.onToggleSound) {
-      this.soundBtn.addEventListener('click', callbacks.onToggleSound);
-    }
-
-    extraRow.append(
-      topDownBtn,
-      reattachBtn,
-      lowerBtn,
-      this.touchBtn,
-      this.shadowsBtn,
-      this.soundBtn,
-      resetBtn
+    this.telemetryBar.append(
+      this.speedEl,
+      this.gearEl,
+      this.tractionEl,
+      this.polesEl,
+      this.routeEl
     );
-    this.detailsBox.append(orientBanner, this.detailsTelemetryEl, controlsHint, extraRow);
+    topRow.appendChild(this.telemetryBar);
 
-    this.root.append(topBar, this.coreTelemetryEl, this.comfortBannerEl, quickRow, this.detailsBox);
-    document.body.appendChild(this.root);
+    // 2. Правая стеклянная панель кнопок оборудования и камеры
+    const controlsWrap = document.createElement('div');
+    controlsWrap.dataset.uiControl = 'true';
+    controlsWrap.style.pointerEvents = 'auto';
+    controlsWrap.style.display = 'flex';
+    controlsWrap.style.flexWrap = 'wrap';
+    controlsWrap.style.justifyContent = 'flex-end';
+    controlsWrap.style.gap = '6px';
 
-    // Маленькая кнопка для возврата HUD мышкой/тачем, когда HUD скрыт.
-    this.showBtn = document.createElement('button');
-    this.showBtn.textContent = 'HUD (H)';
-    this.showBtn.style.cssText = [
-      'position: fixed',
-      'top: max(8px, env(safe-area-inset-top))',
-      'left: max(8px, env(safe-area-inset-left))',
-      'z-index: 10',
-      'display: none',
-      'background: rgba(15, 23, 42, 0.5)',
-      'color: #e2e8f0',
-      'border: 1px solid rgba(148, 163, 184, 0.35)',
-      'border-radius: 5px',
-      'padding: 3px 7px',
-      'font-size: 11px',
-      'font-family: inherit',
-      'cursor: pointer'
-    ].join(';');
-    this.showBtn.addEventListener('click', () => this.toggleVisible());
-    document.body.appendChild(this.showBtn);
+    this.turnLeftBtn = this.makeIconButton(ICON_TURN_LEFT, '', 'Левый поворотник ([)', () =>
+      callbacks.onToggleTurnSignalLeft?.()
+    );
+    this.turnLeftBtn.dataset.hudControl = 'turn-left';
 
-    if (options?.debugHudEnabled === true) {
-      this.roadsideOverlayEl = document.createElement('div');
-      this.roadsideOverlayEl.style.cssText = [
-        'position: fixed',
-        'top: max(8px, env(safe-area-inset-top))',
-        'right: max(8px, env(safe-area-inset-right))',
-        'z-index: 20',
-        'background: rgba(15, 23, 42, 0.82)',
-        'border: 1px solid rgba(56, 189, 248, 0.55)',
-        'border-radius: 7px',
-        'padding: 7px 10px',
-        'font-size: 11px',
-        'line-height: 1.35',
-        'color: #e2e8f0',
-        'pointer-events: auto',
-        'min-width: 195px'
-      ].join(';');
+    this.turnRightBtn = this.makeIconButton(ICON_TURN_RIGHT, '', 'Правый поворотник (])', () =>
+      callbacks.onToggleTurnSignalRight?.()
+    );
+    this.turnRightBtn.dataset.hudControl = 'turn-right';
 
-      const roadsideTitle = document.createElement('div');
-      roadsideTitle.style.cssText = 'font-weight: 700; color: #38bdf8; margin-bottom: 4px;';
-      roadsideTitle.textContent = 'Roadside Budget Check';
+    this.headlightsBtn = this.makeIconButton(ICON_HEADLIGHTS, '', 'Фары и свет кабины (L)', () =>
+      callbacks.onToggleHeadlights?.()
+    );
+    this.headlightsBtn.dataset.hudControl = 'headlights';
+    this.headlightsBtn.classList.add('active-warm');
 
-      this.roadsideStatsEl = document.createElement('pre');
-      this.roadsideStatsEl.style.cssText =
-        'margin: 0 0 6px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;';
+    this.wipersBtn = this.makeIconButton(ICON_WIPERS, '', 'Дворники (V)', () =>
+      callbacks.onToggleWipers?.()
+    );
+    this.wipersBtn.dataset.hudControl = 'wipers';
 
-      const roadsideActions = document.createElement('div');
-      roadsideActions.style.cssText = 'display: flex; gap: 6px;';
+    this.doorsBtn = this.makeIconButton(ICON_DOORS, '', 'Двери (E)', callbacks.onToggleDoors);
+    this.doorsBtn.dataset.hudControl = 'doors';
 
-      this.roadsideMeasureBtn = document.createElement('button');
-      this.roadsideMeasureBtn.textContent = 'Замер 60 сек';
-      this.roadsideMeasureBtn.style.cssText = [
-        'background: #0284c7',
-        'color: #ffffff',
-        'border: 1px solid #38bdf8',
-        'border-radius: 5px',
-        'padding: 5px 9px',
-        'font-size: 11px',
-        'font-weight: 700',
-        'font-family: inherit',
-        'cursor: pointer'
-      ].join(';');
-      this.roadsideMeasureBtn.addEventListener('click', () => {
-        if (this.roadsideTracker.getState() !== 'running') {
-          this.roadsideTracker.startMeasurement(performance.now());
-          this.updateRoadsideOverlay(performance.now(), undefined);
+    this.polesBtn = this.makeIconButton(
+      ICON_POLES,
+      '',
+      'Поставить штанги (P)',
+      callbacks.onReattachPoles
+    );
+    this.polesBtn.dataset.hudControl = 'poles';
+
+    this.cameraBtn = this.makeIconButton(
+      ICON_CAMERA,
+      'Chase',
+      'Режим камеры (C)',
+      callbacks.onCycleCamera
+    );
+    this.cameraBtn.dataset.hudControl = 'camera';
+
+    this.soundBtn = this.makeIconButton(ICON_SOUND, '', 'Звук', () => callbacks.onToggleSound?.());
+    this.soundBtn.dataset.hudControl = 'sound';
+
+    this.fullscreenBtn = this.makeIconButton(ICON_FULLSCREEN, '', 'Во весь экран (F)', () =>
+      callbacks.onToggleFullscreen?.()
+    );
+    this.fullscreenBtn.dataset.hudControl = 'fullscreen';
+
+    this.resetBtn = this.makeIconButton(
+      ICON_RESET,
+      '',
+      'Сброс (Backspace)',
+      callbacks.onResetVehicle
+    );
+    this.resetBtn.dataset.hudControl = 'reset';
+
+    controlsWrap.append(
+      this.turnLeftBtn,
+      this.turnRightBtn,
+      this.headlightsBtn,
+      this.wipersBtn,
+      this.doorsBtn,
+      this.polesBtn,
+      this.cameraBtn,
+      this.soundBtn,
+      this.fullscreenBtn,
+      this.resetBtn
+    );
+    topRow.appendChild(controlsWrap);
+
+    // 3. Отладочный блок создаётся ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
+    if (this.debugHudEnabled) {
+      this.debugPanelEl = document.createElement('div');
+      this.debugPanelEl.dataset.debugPanel = 'true';
+      this.debugPanelEl.dataset.uiControl = 'true';
+      this.debugPanelEl.className = 'hud-glass-panel';
+      this.debugPanelEl.style.pointerEvents = 'auto';
+      this.debugPanelEl.style.alignSelf = 'flex-start';
+      this.debugPanelEl.style.padding = '8px 10px';
+      this.debugPanelEl.style.borderRadius = '12px';
+      this.debugPanelEl.style.fontSize = '11px';
+      this.debugPanelEl.style.display = 'flex';
+      this.debugPanelEl.style.flexDirection = 'column';
+      this.debugPanelEl.style.gap = '6px';
+
+      const debugBtnRow = document.createElement('div');
+      debugBtnRow.style.display = 'flex';
+      debugBtnRow.style.flexWrap = 'wrap';
+      debugBtnRow.style.gap = '5px';
+
+      this.toggleDetailsBtn = this.makeDebugButton('Подробно', () => {
+        this.detailsOpen = !this.detailsOpen;
+        if (this.detailsEl) {
+          this.detailsEl.style.display = this.detailsOpen ? 'block' : 'none';
+        }
+        if (this.toggleDetailsBtn) {
+          this.toggleDetailsBtn.textContent = this.detailsOpen ? 'Скрыть детали' : 'Подробно';
         }
       });
 
-      const resetMeasureBtn = document.createElement('button');
-      resetMeasureBtn.textContent = 'Сброс';
-      this.styleButton(resetMeasureBtn);
-      resetMeasureBtn.addEventListener('click', () => this.resetRoadsideMeasurement());
+      this.topDownBtn = this.makeDebugButton('Сверху (T)', () => callbacks.onTopDownCamera?.());
+      this.lowerPolesBtn = this.makeDebugButton('Сложить (O)', () => callbacks.onLowerPoles?.());
+      this.toggleTouchBtn = this.makeDebugButton('Тач-руль', () =>
+        callbacks.onToggleTouchControls?.()
+      );
+      this.toggleShadowsBtn = this.makeDebugButton('Тени: ВКЛ', () =>
+        callbacks.onToggleShadows?.()
+      );
+      this.roadsideMeasureBtn = this.makeDebugButton('Замер 60 сек', () => {
+        if (this.roadsideTracker.getState() !== 'running') {
+          this.roadsideTracker.startMeasurement(performance.now());
+          if (this.roadsideMeasureEl) {
+            this.roadsideMeasureEl.style.display = 'block';
+            this.roadsideMeasureEl.textContent = 'Roadside Budget Check: старт замера 60 с...';
+          }
+        }
+      });
 
-      roadsideActions.append(this.roadsideMeasureBtn, resetMeasureBtn);
-      this.roadsideOverlayEl.append(roadsideTitle, this.roadsideStatsEl, roadsideActions);
-      document.body.appendChild(this.roadsideOverlayEl);
+      debugBtnRow.append(
+        this.toggleDetailsBtn,
+        this.topDownBtn,
+        this.lowerPolesBtn,
+        this.toggleTouchBtn,
+        this.toggleShadowsBtn,
+        this.roadsideMeasureBtn
+      );
 
-      // Крупный итоговый оверлей сводки (остаётся на экране до нажатия «Сброс»)
-      this.roadsideSummaryOverlayEl = document.createElement('div');
-      this.roadsideSummaryOverlayEl.style.cssText = [
-        'position: fixed',
-        'top: 50%',
-        'left: 50%',
-        'transform: translate(-50%, -50%)',
-        'z-index: 40',
-        'display: none',
-        'background: rgba(15, 23, 42, 0.96)',
-        'border: 2px solid #38bdf8',
-        'border-radius: 10px',
-        'padding: 14px 18px',
-        'color: #f8fafc',
-        'pointer-events: auto',
-        'max-width: calc(100vw - 24px)',
-        'box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65)'
-      ].join(';');
+      this.detailsEl = document.createElement('div');
+      this.detailsEl.style.display = 'none';
+      this.detailsEl.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      this.detailsEl.style.fontSize = '11px';
+      this.detailsEl.style.lineHeight = '1.45';
+      this.detailsEl.style.color = '#e2e8f0';
 
-      this.roadsideSummaryTextEl = document.createElement('pre');
-      this.roadsideSummaryTextEl.style.cssText = [
-        'margin: 0 0 10px 0',
-        'font-family: ui-monospace, SFMono-Regular, Menlo, monospace',
-        'font-size: 15px',
-        'line-height: 1.45',
-        'font-weight: 700',
-        'white-space: pre'
-      ].join(';');
+      this.roadsideMeasureEl = document.createElement('div');
+      this.roadsideMeasureEl.dataset.roadsideBudgetPanel = 'true';
+      this.roadsideMeasureEl.style.display = 'none';
+      this.roadsideMeasureEl.style.padding = '6px 8px';
+      this.roadsideMeasureEl.style.borderRadius = '8px';
+      this.roadsideMeasureEl.style.background = 'rgba(2, 6, 23, 0.65)';
+      this.roadsideMeasureEl.style.border = '1px solid #38bdf8';
+      this.roadsideMeasureEl.style.color = '#e0f2fe';
+      this.roadsideMeasureEl.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      this.roadsideMeasureEl.style.whiteSpace = 'pre-wrap';
 
-      const summaryResetBtn = document.createElement('button');
-      summaryResetBtn.textContent = 'Сброс';
-      summaryResetBtn.style.cssText = [
-        'background: #dc2626',
-        'color: #ffffff',
-        'border: 1px solid #f87171',
-        'border-radius: 6px',
-        'padding: 6px 14px',
-        'font-size: 13px',
-        'font-weight: 700',
-        'font-family: inherit',
-        'cursor: pointer'
-      ].join(';');
-      summaryResetBtn.addEventListener('click', () => this.resetRoadsideMeasurement());
-
-      this.roadsideSummaryOverlayEl.append(this.roadsideSummaryTextEl, summaryResetBtn);
-      document.body.appendChild(this.roadsideSummaryOverlayEl);
+      this.debugPanelEl.append(debugBtnRow, this.detailsEl, this.roadsideMeasureEl);
+      this.root.appendChild(this.debugPanelEl);
     }
+
+    // 4. Всплывающий баннер схода штанг
+    this.bannerEl = document.createElement('div');
+    this.bannerEl.className = 'hud-glass-panel';
+    this.bannerEl.style.alignSelf = 'center';
+    this.bannerEl.style.padding = '7px 14px';
+    this.bannerEl.style.borderRadius = '10px';
+    this.bannerEl.style.borderColor = 'rgba(248, 113, 113, 0.7)';
+    this.bannerEl.style.background = 'rgba(127, 29, 29, 0.72)';
+    this.bannerEl.style.color = '#fee2e2';
+    this.bannerEl.style.fontWeight = '700';
+    this.bannerEl.style.fontSize = '12px';
+    this.bannerEl.style.display = 'none';
+    this.root.appendChild(this.bannerEl);
+
+    document.body.appendChild(this.root);
   }
 
-  private styleButton(btn: HTMLButtonElement): void {
-    btn.style.cssText = [
-      'background: rgba(30, 41, 59, 0.85)',
-      'color: #f8fafc',
-      'border: 1px solid #475569',
-      'border-radius: 4px',
-      'padding: 2px 6px',
-      'font-size: 10px',
-      'font-family: inherit',
-      'cursor: pointer'
-    ].join(';');
+  private makeIconButton(
+    svgHtml: string,
+    label: string,
+    title: string,
+    onClick: () => void
+  ): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hud-icon-btn';
+    btn.dataset.uiControl = 'true';
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.innerHTML = label ? `${svgHtml}<span>${label}</span>` : svgHtml;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
   }
 
-  public toggleVisible(): void {
-    this.hudVisible = !this.hudVisible;
-    if (this.hudVisible) {
-      this.root.style.opacity = '1';
-      this.root.style.pointerEvents = 'auto';
-      this.showBtn.style.display = 'none';
-    } else {
-      this.root.style.opacity = '0';
-      this.root.style.pointerEvents = 'none';
-      this.showBtn.style.display = 'block';
-    }
+  private makeDebugButton(label: string, onClick: () => void): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hud-icon-btn';
+    btn.dataset.uiControl = 'true';
+    btn.style.height = '28px';
+    btn.style.padding = '0 8px';
+    btn.style.fontSize = '11px';
+    btn.textContent = label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
   }
 
-  public setFullscreenState(isFullscreen: boolean): void {
-    this.fullscreenBtn.textContent = isFullscreen ? 'Выйти (F)' : 'На весь экран (F)';
+  public isDebugPanelCreated(): boolean {
+    return this.debugPanelEl !== null;
+  }
+
+  public setHeadlightsState(enabled: boolean): void {
+    this.headlightsBtn.classList.toggle('active-warm', enabled);
+  }
+
+  public setWipersState(enabled: boolean): void {
+    this.wipersBtn.classList.toggle('active', enabled);
+  }
+
+  public setTurnSignalState(state: TurnSignalState): void {
+    this.turnLeftBtn.classList.toggle('active-amber', state === 'left' || state === 'hazard');
+    this.turnRightBtn.classList.toggle('active-amber', state === 'right' || state === 'hazard');
   }
 
   public setTouchControlsState(visible: boolean): void {
-    this.touchBtn.textContent = visible ? 'Тач-руль: вкл' : 'Тач-руль: выкл';
+    if (this.toggleTouchBtn) {
+      this.toggleTouchBtn.textContent = visible ? 'Тач-руль: ВКЛ' : 'Тач-руль: ВЫКЛ';
+    }
+  }
+
+  public setFullscreenState(active: boolean): void {
+    this.fullscreenBtn.classList.toggle('active', active);
   }
 
   public setShadowsState(enabled: boolean): void {
-    this.shadowsBtn.textContent = enabled ? 'Тени: вкл' : 'Тени: выкл';
+    if (this.toggleShadowsBtn) {
+      this.toggleShadowsBtn.textContent = enabled ? 'Тени: ВКЛ' : 'Тени: ВЫКЛ';
+    }
   }
 
   public setSoundState(enabled: boolean): void {
-    this.soundBtn.textContent = enabled ? 'Звук: вкл' : 'Звук: выкл';
+    this.soundBtn.style.opacity = enabled ? '1' : '0.45';
   }
 
-  private toggleDetails(): void {
-    this.detailsOpen = !this.detailsOpen;
-    this.detailsBox.style.display = this.detailsOpen ? 'block' : 'none';
-    this.detailsBtn.textContent = this.detailsOpen ? 'Скрыть дет. ▴' : 'Подробно ▾';
+  public toggleVisible(): boolean {
+    this.visible = !this.visible;
+    this.root.style.display = this.visible ? 'flex' : 'none';
+    return this.visible;
   }
 
-  public notifyDewired(side: Side, reason: PoleDewireReason): void {
-    this.dewireAlertUntilMs = performance.now() + 2000;
-    const label = side === 'left' ? 'левой' : 'правой';
-    console.warn(`[POLE DEWIRED] Причина схода ${label} штанги (${side}): ${reason}`);
+  public notifyDewired(side: 'left' | 'right', reason: PoleDewireReason): void {
+    const sideLabel = side === 'left' ? 'Левая' : 'Правая';
+    this.bannerEl.textContent = `${sideLabel} штанга сошла (${reason}) — нажмите P`;
+    this.bannerEl.style.display = 'block';
+    this.bannerUntilMs = performance.now() + 3000;
   }
 
   public reset(): void {
-    this.dewireAlertUntilMs = 0;
-    this.root.style.background = DEFAULT_BG;
-    this.root.style.border = DEFAULT_BORDER;
-    this.comfortBannerEl.style.display = 'none';
-    this.comfortBannerEl.textContent = '';
-    this.coreTelemetryEl.textContent = '';
-    this.detailsTelemetryEl.textContent = '';
-  }
-
-  private formatPoleStatus(pole: PoleSnapshot): string {
-    return pole.contactState === 'dewired'
-      ? `dewired:${pole.lastDewireReason}`
-      : pole.contactState;
-  }
-
-  public resetRoadsideMeasurement(): void {
+    this.bannerUntilMs = 0;
+    this.bannerEl.style.display = 'none';
     this.roadsideTracker.resetMeasurement();
-    if (this.roadsideMeasureBtn) {
-      this.roadsideMeasureBtn.textContent = 'Замер 60 сек';
-      this.roadsideMeasureBtn.disabled = false;
-    }
-    if (this.roadsideSummaryOverlayEl) {
-      this.roadsideSummaryOverlayEl.style.display = 'none';
-    }
-    if (this.roadsideSummaryTextEl) {
-      this.roadsideSummaryTextEl.textContent = '';
-    }
-  }
-
-  private updateRoadsideOverlay(nowMs: number, perfInfo?: HudPerfInfo): void {
-    if (!this.roadsideOverlayEl || !this.roadsideStatsEl) return;
-
-    this.roadsideTracker.recordFrame(nowMs, perfInfo);
-    const rolling = this.roadsideTracker.getRollingFps();
-
-    const calls = perfInfo?.calls ?? 0;
-    const triangles = perfInfo?.triangles ?? 0;
-    const geometries = perfInfo?.geometries ?? 0;
-    const textures = perfInfo?.textures ?? 0;
-    const programs = perfInfo?.programs ?? 0;
-    const roadsideInstances = perfInfo?.roadsideInstances ?? 0;
-
-    this.roadsideStatsEl.textContent =
-      `draw calls: ${calls}\n` +
-      `triangles: ${triangles}\n` +
-      `geometries: ${geometries}\n` +
-      `textures: ${textures}\n` +
-      `programs: ${programs}\n` +
-      `roadside instances: ${roadsideInstances}\n` +
-      `FPS: ${Math.round(rolling.avg)} / ${Math.round(rolling.min)} / ${Math.round(rolling.max)}`;
-
-    const state = this.roadsideTracker.getState();
-    if (this.roadsideMeasureBtn) {
-      if (state === 'running') {
-        const rem = this.roadsideTracker.getRemainingSec(nowMs);
-        this.roadsideMeasureBtn.textContent = `Замер... ${rem}s`;
-        this.roadsideMeasureBtn.disabled = true;
-      } else {
-        this.roadsideMeasureBtn.textContent = 'Замер 60 сек';
-        this.roadsideMeasureBtn.disabled = false;
-      }
-    }
-
-    if (
-      state === 'completed' &&
-      this.roadsideSummaryOverlayEl &&
-      this.roadsideSummaryTextEl &&
-      this.roadsideSummaryOverlayEl.style.display !== 'block'
-    ) {
-      const summary = this.roadsideTracker.getSummary();
-      if (summary) {
-        this.roadsideSummaryTextEl.textContent = formatRoadsideMeasurementSummary(summary);
-        this.roadsideSummaryOverlayEl.style.display = 'block';
-      }
-    }
   }
 
   public update(snapshot: SimSnapshot, cameraMode: CameraMode, perfInfo?: HudPerfInfo): void {
     const nowMs = performance.now();
-    this.updateRoadsideOverlay(nowMs, perfInfo);
-    this.fpsFrames += 1;
-    if (this.fpsLastMs === 0) {
-      this.fpsLastMs = nowMs;
-    } else if (nowMs - this.fpsLastMs >= 500) {
-      this.currentFps = (this.fpsFrames * 1000) / (nowMs - this.fpsLastMs);
-      this.fpsFrames = 0;
-      this.fpsLastMs = nowMs;
-    }
-
-    const v = snapshot.vehicle;
-    const poleL = snapshot.poles[0];
-    const poleR = snapshot.poles[1];
-    const speedKmh = v.forwardSpeedMps * 3.6;
-    const yawDeg = (v.yawRad * 180) / Math.PI;
-    const steerDeg = (v.steerAngleRad * 180) / Math.PI;
-    const gear = v.reverseGear ? 'R' : 'D';
-    const park = v.handbrakeActive ? ' [PARK]' : '';
-
-    const poleLStatus = this.formatPoleStatus(poleL);
-    const poleRStatus = this.formatPoleStatus(poleR);
-    const tractionLabel = v.hasTractionPower ? 'TRUE' : 'FALSE';
-
-    const alertActive = performance.now() < this.dewireAlertUntilMs;
-    this.root.style.background = alertActive ? ALERT_BG : DEFAULT_BG;
-    this.root.style.border = alertActive ? ALERT_BORDER : DEFAULT_BORDER;
-
-    this.cameraBtn.textContent = `Камера: ${cameraMode} (C)`;
-
-    let switchHint = '';
-    let switchLine = 'Switch: —';
-    for (let i = 0; i < snapshot.switches.length; i++) {
-      const sw = snapshot.switches[i]!;
-      if (sw.inApproachZone || sw.status !== 'approaching') {
-        const statusText =
-          sw.status === 'ok' ? 'OK' : sw.status === 'fail' ? 'FAIL' : 'APPROACH';
-        if (sw.inApproachZone) {
-          switchHint = '\nСтрелка: Газ = прямо, Без газа = направо';
+    if (this.debugHudEnabled) {
+      this.roadsideTracker.recordFrame(nowMs, perfInfo);
+      if (this.roadsideMeasureEl && this.roadsideTracker.getState() === 'running') {
+        const rem = this.roadsideTracker.getRemainingSec(nowMs);
+        this.roadsideMeasureEl.textContent =
+          `Roadside Budget Check: ${rem}с | Calls=${perfInfo?.calls ?? 0} | Geo=${perfInfo?.geometries ?? 0}`;
+      } else if (this.roadsideMeasureEl && this.roadsideTracker.getState() === 'completed') {
+        const summary = this.roadsideTracker.getSummary();
+        if (summary) {
+          this.roadsideMeasureEl.textContent = formatRoadsideMeasurementSummary(summary);
         }
-        switchLine = `Switch: [${sw.id}] -> [${sw.selectedBranch}] [${statusText}]`;
-        if (sw.inApproachZone) break;
       }
     }
 
-    const firstDoor = snapshot.doors[0];
-    const doorRatio = firstDoor ? firstDoor.openRatio : 0;
-    const doorLabel =
-      doorRatio >= 0.99 ? 'Open' : doorRatio <= 0.01 ? 'Closed' : `${(doorRatio * 100).toFixed(0)}%`;
-    const st = snapshot.stopState;
-    const cm = snapshot.comfort;
-    const rt = snapshot.route;
-    const interlockTag = st.doorInterlockActive ? ' [БЛОК ТЯГИ]' : '';
-    const blockNote = st.doorBlockReason ? `\n! ${st.doorBlockReason}` : '';
-    const stopZoneLabel = st.inStopZone ? ' [В ЗОНЕ]' : '';
-    const clampedRating = Math.min(100, Math.max(0, st.ratingScore));
-    const nextDist = rt.nextStopName
-      ? `${rt.nextStopName} (${rt.distanceToNextStopM.toFixed(0)}m)`
-      : 'Финиш';
-
-    if (cm.lastAlertMessage) {
-      this.comfortBannerEl.textContent = cm.lastAlertMessage;
-      this.comfortBannerEl.style.display = 'block';
-    } else {
-      this.comfortBannerEl.style.display = 'none';
+    this.fpsSamples += 1;
+    if (this.fpsLastCheckMs === 0) {
+      this.fpsLastCheckMs = nowMs;
+    } else if (nowMs - this.fpsLastCheckMs >= 500) {
+      this.currentFps = Math.round((this.fpsSamples * 1000) / (nowMs - this.fpsLastCheckMs));
+      this.fpsSamples = 0;
+      this.fpsLastCheckMs = nowMs;
     }
 
-    // Компактная основная сводка: только ключевое.
-    this.coreTelemetryEl.textContent =
-      `speed: ${speedKmh.toFixed(1)} km/h [${gear}]${park} | Тяга: ${tractionLabel}\n` +
-      `pos: (${v.position.x.toFixed(1)}, ${v.position.y.toFixed(1)}, ${v.position.z.toFixed(1)}) yaw=${yawDeg.toFixed(0)}°\n` +
-      `Pole L: [${poleLStatus}] | R: [${poleRStatus}]\n` +
-      `Двери: ${doorLabel}${interlockTag} | Пасс: ${st.passengersOnBoard} | Рейт: ${clampedRating} | Комф: ${cm.comfortIndex}%\n` +
-      `След: ${nextDist}${blockNote}${switchHint}`;
+    if (nowMs - this.lastHudUpdateMs < this.minHudUpdateIntervalMs) {
+      return;
+    }
+    this.lastHudUpdateMs = nowMs;
 
-    if (this.detailsOpen) {
-      const elapsedMin = Math.floor(rt.elapsedTimeSec / 60)
-        .toString()
-        .padStart(2, '0');
-      const elapsedSec = Math.floor(rt.elapsedTimeSec % 60)
-        .toString()
-        .padStart(2, '0');
-      const deltaSign = rt.scheduleDeltaSec >= 0 ? '+' : '';
+    if (this.bannerUntilMs > 0 && nowMs > this.bannerUntilMs) {
+      this.bannerUntilMs = 0;
+      this.bannerEl.style.display = 'none';
+    }
 
-      const perfMem = (
+    const v = snapshot.vehicle;
+    const speedKmh = Math.abs(v.forwardSpeedMps * 3.6);
+    const leftPole = snapshot.poles[0];
+    const rightPole = snapshot.poles[1];
+    const doorsOpen = snapshot.doors.some((d) => d.openRatio > 0.05);
+
+    this.speedEl.textContent = `${speedKmh.toFixed(0)} км/ч`;
+
+    if (v.handbrakeActive) {
+      this.gearEl.textContent = 'P';
+      this.gearEl.style.background = 'rgba(239, 68, 68, 0.45)';
+    } else if (v.reverseGear) {
+      this.gearEl.textContent = 'R';
+      this.gearEl.style.background = 'rgba(245, 158, 11, 0.45)';
+    } else {
+      this.gearEl.textContent = 'D';
+      this.gearEl.style.background = 'rgba(34, 197, 94, 0.35)';
+    }
+
+    if (v.hasTractionPower) {
+      this.tractionEl.textContent = '⚡ 600V';
+      this.tractionEl.style.color = '#86efac';
+    } else {
+      this.tractionEl.textContent = '⚡ НЕТ ТЯГИ';
+      this.tractionEl.style.color = '#fca5a5';
+    }
+
+    const lp = leftPole?.contactState === 'on_wire' ? 'Л✓' : 'Л✕';
+    const rp = rightPole?.contactState === 'on_wire' ? 'П✓' : 'П✕';
+    this.polesEl.textContent = `${lp} ${rp}`;
+    this.polesEl.style.color =
+      leftPole?.contactState === 'on_wire' && rightPole?.contactState === 'on_wire'
+        ? '#cbd5e1'
+        : '#fca5a5';
+
+    this.doorsBtn.classList.toggle('active', doorsOpen);
+
+    const camLabelSpan = this.cameraBtn.querySelector('span');
+    if (camLabelSpan) {
+      camLabelSpan.textContent = CAMERA_MODE_LABELS[cameraMode] ?? cameraMode;
+    }
+
+    const rt = snapshot.route;
+    if (rt) {
+      this.routeEl.textContent = rt.nextStopName
+        ? `→ ${rt.nextStopName} (${rt.distanceToNextStopM.toFixed(0)}м)`
+        : `Финиш | ★${snapshot.stopState.ratingScore}`;
+    } else {
+      this.routeEl.textContent = '';
+    }
+
+    // Отладочные метрики (только при ?debug=1)
+    if (this.debugHudEnabled && this.detailsEl && this.detailsOpen) {
+      const sw = snapshot.switches[0];
+      const swStr = sw ? `${sw.id}:${sw.selectedBranch}(${sw.status})` : 'none';
+      const memInfo = (
         performance as unknown as {
-          memory?: { usedJSHeapSize?: number; totalJSHeapSize?: number };
+          memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
         }
       ).memory;
-      const memText =
-        perfMem && typeof perfMem.usedJSHeapSize === 'number'
-          ? `${(perfMem.usedJSHeapSize / 1048576).toFixed(1)}/${((perfMem.totalJSHeapSize ?? 0) / 1048576).toFixed(0)} MB`
-          : 'N/A (Safari)';
-      const gpuText = perfInfo
-        ? `Shadows=${perfInfo.shadowsEnabled ? 'ON' : 'OFF'} | Calls=${perfInfo.calls} | Geo=${perfInfo.geometries} Tex=${perfInfo.textures}`
-        : '';
+      const heapMb = memInfo ? (memInfo.usedJSHeapSize / (1024 * 1024)).toFixed(1) : 'n/a';
+      const callsStr = perfInfo
+        ? `FPS:${this.currentFps} | Calls:${perfInfo.calls} | Tris:${perfInfo.triangles ?? 0} | Geo:${perfInfo.geometries} | Tex:${perfInfo.textures} | Heap:${heapMb}MB | Inst:${perfInfo.roadsideInstances ?? 0}`
+        : `FPS:${this.currentFps}`;
 
-      this.detailsTelemetryEl.textContent =
-        `Маршрут: ${rt.routeName} [${elapsedMin}:${elapsedSec}] (${deltaSign}${rt.scheduleDeltaSec.toFixed(0)}s)\n` +
-        `steer: ${steerDeg.toFixed(1)}° | brake: ${v.pneumaticBrakePressureBar.toFixed(1)} bar | мас: ${st.passengerMassKg.toFixed(0)} kg\n` +
-        `Ост: ${st.activeStopName ?? '—'}${stopZoneLabel} (ожидают ${st.waitingPassengers}) | Итог: ${st.lastStopResult} (${st.bumperErrorM.toFixed(2)}m)\n` +
-        `Толчков: ${cm.joltCount} (торм: ${cm.hardBrakeCount}, пов: ${cm.hardTurnCount}) | Оценка: ${rt.finalGrade}\n` +
-        `FPS: ${this.currentFps.toFixed(0)} | Mem: ${memText} | ${gpuText}\n` +
-        switchLine;
+      this.detailsEl.textContent =
+        `${callsStr}\n` +
+        `Steer:${(v.steerAngleRad * (180 / Math.PI)).toFixed(1)}° | Pass:${snapshot.stopState.passengersOnBoard} | Switch:${swStr}`;
     }
   }
 
   public dispose(): void {
     this.root.remove();
-    this.showBtn.remove();
-    this.roadsideOverlayEl?.remove();
-    this.roadsideSummaryOverlayEl?.remove();
   }
 }

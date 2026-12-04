@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>Симулятор водителя троллейбуса</title>
+    <title>Троллейбус-Симулятор — ЗиУ-682</title>
     <style>
       html,
       body {
@@ -15,9 +15,10 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #0e131b;
+        background: #0b1120;
         color: #eef3f8;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto,
+          sans-serif;
         -webkit-touch-callout: none;
         -webkit-user-select: none;
         user-select: none;
@@ -38,6 +39,85 @@
         width: 100%;
         height: 100%;
         display: block;
+      }
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 3000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 24px;
+        background: radial-gradient(circle at 50% 35%, #1e293b 0%, #0b1120 70%, #020617 100%);
+        color: #f8fafc;
+        opacity: 1;
+        transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #loading-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .loading-emblem {
+        width: 68px;
+        height: 68px;
+        border-radius: 18px;
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 12px 36px rgba(14, 165, 233, 0.22);
+      }
+      .loading-spinner {
+        width: 34px;
+        height: 34px;
+        border: 3px solid rgba(148, 163, 184, 0.25);
+        border-top-color: #38bdf8;
+        border-radius: 50%;
+        animation: loadingSpin 0.9s linear infinite;
+      }
+      @keyframes loadingSpin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .loading-title {
+        font-size: 24px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        text-align: center;
+        background: linear-gradient(135deg, #f8fafc 0%, #bae6fd 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .loading-subtitle {
+        font-size: 13px;
+        color: #94a3b8;
+        margin-top: -10px;
+        text-align: center;
+      }
+      .loading-bar-track {
+        width: min(280px, 76vw);
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.18);
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      #loading-progress-fill {
+        width: 12%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #0284c7, #38bdf8, #facc15);
+        transition: width 260ms ease;
+      }
+      #loading-status {
+        font-size: 12px;
+        color: #cbd5e1;
+        min-height: 16px;
+        text-align: center;
       }
       #rotate-overlay {
         position: fixed;
@@ -93,7 +173,18 @@
   </head>
   <body>
     <canvas id="viewport"></canvas>
-    <div id="rotate-overlay" role="dialog" aria-live="polite">
+    <div id="loading-overlay" role="status" aria-live="polite" data-ui-control="true">
+      <div class="loading-emblem">
+        <div class="loading-spinner"></div>
+      </div>
+      <div class="loading-title">Троллейбус-Симулятор</div>
+      <div class="loading-subtitle">ЗиУ-682 · Контактная сеть города</div>
+      <div class="loading-bar-track">
+        <div id="loading-progress-fill"></div>
+      </div>
+      <div id="loading-status">Подготовка симуляции...</div>
+    </div>
+    <div id="rotate-overlay" role="dialog" aria-live="polite" data-ui-control="true">
       <svg class="rotate-icon" viewBox="0 0 64 64" fill="none" stroke="#38bdf8" stroke-width="3">
         <rect x="20" y="8" width="24" height="48" rx="4" />
         <line x1="28" y1="50" x2="36" y2="50" stroke-linecap="round" />

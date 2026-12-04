@@ -70,8 +70,23 @@ const THROTTLE_FALL_SEC = 0.3;
 const BRAKE_RISE_SEC = 0.65;
 const BRAKE_FALL_SEC = 0.25;
 
-const PEDAL_BASE_SHADOW = '0 7px 0 #0f172a, 0 12px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.22)';
-const PEDAL_PRESSED_SHADOW = '0 2px 0 #0f172a, 0 4px 8px rgba(0, 0, 0, 0.45), inset 0 2px 4px rgba(0,0,0,0.45)';
+const PEDAL_BASE_SHADOW =
+  '0 10px 26px rgba(2, 6, 23, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22)';
+const PEDAL_PRESSED_SHADOW =
+  '0 3px 10px rgba(2, 6, 23, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.45)';
+
+const TOUCH_ICON_DOORS =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
+const TOUCH_ICON_POLES =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+const TOUCH_ICON_HANDBRAKE =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 15V9h2.5a2 2 0 0 1 0 4H10"/></svg>';
+const TOUCH_ICON_GEAR =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V7"/><path d="M17 17V7"/><path d="M7 12h10"/></svg>';
+const TOUCH_ICON_GAS =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
+const TOUCH_ICON_BRAKE =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><line x1="9" y1="12" x2="15" y2="12"/></svg>';
 
 /**
  * Мобильное тач-управление (ШАГ 12):
@@ -110,6 +125,7 @@ export class TouchControls {
       window.matchMedia('(pointer: coarse)').matches;
 
     this.root = document.createElement('div');
+    this.root.dataset.uiControl = 'true';
     this.root.style.cssText = [
       'position: fixed',
       'inset: 0',
@@ -123,6 +139,7 @@ export class TouchControls {
 
     // ================= 1. ВИРТУАЛЬНЫЙ РУЛЬ СИНАРА (СЛЕВА ВНИЗУ) =================
     this.wheelTouchZone = document.createElement('div');
+    this.wheelTouchZone.dataset.uiControl = 'true';
     this.wheelTouchZone.style.cssText = [
       'position: fixed',
       'left: max(14px, env(safe-area-inset-left))',
@@ -135,7 +152,11 @@ export class TouchControls {
       'display: flex',
       'align-items: center',
       'justify-content: center',
-      'filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.55))'
+      'background: rgba(15, 23, 42, 0.24)',
+      'backdrop-filter: blur(8px)',
+      '-webkit-backdrop-filter: blur(8px)',
+      'border: 1px solid rgba(255, 255, 255, 0.12)',
+      'filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.45))'
     ].join(';');
 
     this.wheelVisual = document.createElement('div');
@@ -179,6 +200,7 @@ export class TouchControls {
     // Кнопка сигнала на ступице руля
     const hornBtn = document.createElement('button');
     hornBtn.type = 'button';
+    hornBtn.dataset.uiControl = 'true';
     hornBtn.textContent = '📢';
     hornBtn.title = 'Сигнал';
     hornBtn.style.cssText = [
@@ -222,55 +244,63 @@ export class TouchControls {
     ].join(';');
 
     const auxRow = document.createElement('div');
+    auxRow.dataset.uiControl = 'true';
     auxRow.style.cssText = 'display: flex; gap: 6px; pointer-events: auto;';
 
-    const doorsBtn = this.makeAuxButton('Двери', '#0284c7');
+    const doorsBtn = this.makeAuxButton('Двери', TOUCH_ICON_DOORS, 'rgba(2, 132, 199, 0.36)');
     doorsBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       callbacks.onToggleDoors();
     });
 
-    this.handbrakeBtn = this.makeAuxButton('Ручник', '#334155');
+    this.handbrakeBtn = this.makeAuxButton('Ручник', TOUCH_ICON_HANDBRAKE, 'rgba(15, 23, 42, 0.44)');
     this.handbrakeBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       callbacks.onToggleHandbrake();
     });
 
-    this.reverseBtn = this.makeAuxButton('D / R', '#334155');
+    this.reverseBtn = this.makeAuxButton('D / R', TOUCH_ICON_GEAR, 'rgba(15, 23, 42, 0.44)');
     this.reverseBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       callbacks.onToggleReverse();
     });
 
-    const polesBtn = this.makeAuxButton('Штанги', '#334155');
+    const polesBtn = this.makeAuxButton('Штанги', TOUCH_ICON_POLES, 'rgba(15, 23, 42, 0.44)');
     polesBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       callbacks.onReattachPoles();
     });
 
     auxRow.append(polesBtn, this.reverseBtn, this.handbrakeBtn, doorsBtn);
 
     const pedalsRow = document.createElement('div');
+    pedalsRow.dataset.uiControl = 'true';
     pedalsRow.style.cssText = 'display: flex; align-items: flex-end; gap: 12px; pointer-events: none;';
 
-    // Левая педаль — ТОРМОЗ (красно-серая)
+    // Левая педаль — ТОРМОЗ (полупрозрачное стекло + красный акцент + иконка)
     const brakeCreated = this.makePedal(
       'ТОРМОЗ',
+      TOUCH_ICON_BRAKE,
       68,
       96,
-      'linear-gradient(180deg, #475569 0%, #334155 45%, #7f1d1d 100%)',
-      '#ef4444'
+      'linear-gradient(180deg, rgba(30, 41, 59, 0.48) 0%, rgba(127, 29, 29, 0.46) 100%)',
+      '#f87171'
     );
     this.brakePedal = brakeCreated.pedal;
     this.brakeFill = brakeCreated.fill;
 
-    // Правая педаль — ГАЗ (зелёно-серая)
+    // Правая педаль — ГАЗ (полупрозрачное стекло + зелёный акцент + иконка)
     const throttleCreated = this.makePedal(
       'ГАЗ',
+      TOUCH_ICON_GAS,
       68,
       118,
-      'linear-gradient(180deg, #475569 0%, #334155 45%, #14532d 100%)',
-      '#22c55e'
+      'linear-gradient(180deg, rgba(30, 41, 59, 0.48) 0%, rgba(20, 83, 45, 0.46) 100%)',
+      '#4ade80'
     );
     this.throttlePedal = throttleCreated.pedal;
     this.throttleFill = throttleCreated.fill;
@@ -283,41 +313,51 @@ export class TouchControls {
     document.body.appendChild(this.root);
   }
 
-  private makeAuxButton(label: string, bg: string): HTMLButtonElement {
+  private makeAuxButton(label: string, iconSvg: string, bg: string): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = label;
+    btn.dataset.uiControl = 'true';
+    btn.innerHTML = `${iconSvg}<span>${label}</span>`;
     btn.style.cssText = [
       `background: ${bg}`,
+      'backdrop-filter: blur(12px)',
+      '-webkit-backdrop-filter: blur(12px)',
       'color: #f8fafc',
-      'border: 1px solid rgba(148, 163, 184, 0.45)',
-      'border-radius: 7px',
+      'border: 1px solid rgba(255, 255, 255, 0.18)',
+      'box-shadow: 0 6px 16px rgba(2, 6, 23, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+      'border-radius: 10px',
       'padding: 7px 10px',
+      'display: inline-flex',
+      'align-items: center',
+      'gap: 5px',
       'font-size: 11px',
       'font-weight: 700',
       'font-family: inherit',
-      'touch-action: none',
-      'opacity: 0.9'
+      'touch-action: none'
     ].join(';');
     return btn;
   }
 
   private makePedal(
     label: string,
+    iconSvg: string,
     width: number,
     height: number,
     gradient: string,
     accent: string
   ): { pedal: HTMLDivElement; fill: HTMLDivElement } {
     const pedal = document.createElement('div');
+    pedal.dataset.uiControl = 'true';
     pedal.style.cssText = [
       'position: relative',
       'overflow: hidden',
       `width: ${width}px`,
       `height: ${height}px`,
       `background: ${gradient}`,
-      `border: 2px solid ${accent}`,
-      'border-radius: 10px 10px 6px 6px',
+      'backdrop-filter: blur(12px)',
+      '-webkit-backdrop-filter: blur(12px)',
+      `border: 1.5px solid ${accent}`,
+      'border-radius: 14px 14px 10px 10px',
       `box-shadow: ${PEDAL_BASE_SHADOW}`,
       'pointer-events: auto',
       'touch-action: none',
@@ -327,9 +367,7 @@ export class TouchControls {
       'justify-content: space-between',
       'padding: 10px 4px',
       'box-sizing: border-box',
-      'transition: transform 60ms ease, box-shadow 60ms ease',
-      'background-image: repeating-linear-gradient(0deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 3px, transparent 3px, transparent 9px), ' +
-        gradient
+      'transition: transform 60ms ease, box-shadow 60ms ease'
     ].join(';');
 
     const fill = document.createElement('div');
@@ -340,19 +378,20 @@ export class TouchControls {
       'bottom: 0',
       'height: 0%',
       `background: ${accent}`,
-      'opacity: 0.32',
+      'opacity: 0.34',
       'pointer-events: none'
     ].join(';');
 
-    const bar = document.createElement('div');
-    bar.style.cssText = `position: relative; z-index: 1; width: 72%; height: 4px; border-radius: 2px; background: ${accent};`;
+    const iconWrap = document.createElement('div');
+    iconWrap.style.cssText = `position: relative; z-index: 1; color: ${accent}; pointer-events: none;`;
+    iconWrap.innerHTML = iconSvg;
 
     const text = document.createElement('div');
     text.textContent = label;
     text.style.cssText =
       'position: relative; z-index: 1; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; pointer-events: none;';
 
-    pedal.append(fill, bar, text);
+    pedal.append(fill, iconWrap, text);
     return { pedal, fill };
   }
 
@@ -369,6 +408,7 @@ export class TouchControls {
     zone.addEventListener('pointerdown', (e) => {
       if (this.steerPointerId !== null) return;
       e.preventDefault();
+      e.stopPropagation();
       this.steerPointerId = e.pointerId;
       if (typeof zone.setPointerCapture === 'function') {
         zone.setPointerCapture(e.pointerId);
@@ -413,6 +453,7 @@ export class TouchControls {
     this.brakePedal.addEventListener('pointerdown', (e) => {
       if (this.brakePointerId !== null) return;
       e.preventDefault();
+      e.stopPropagation();
       this.brakePointerId = e.pointerId;
       if (typeof this.brakePedal.setPointerCapture === 'function') {
         this.brakePedal.setPointerCapture(e.pointerId);
@@ -434,6 +475,7 @@ export class TouchControls {
     this.throttlePedal.addEventListener('pointerdown', (e) => {
       if (this.throttlePointerId !== null) return;
       e.preventDefault();
+      e.stopPropagation();
       this.throttlePointerId = e.pointerId;
       if (typeof this.throttlePedal.setPointerCapture === 'function') {
         this.throttlePedal.setPointerCapture(e.pointerId);
@@ -453,9 +495,16 @@ export class TouchControls {
   }
 
   public syncStates(handbrakeActive: boolean, reverseGear: boolean): void {
-    this.handbrakeBtn.style.background = handbrakeActive ? '#b91c1c' : '#334155';
-    this.reverseBtn.style.background = reverseGear ? '#d97706' : '#334155';
-    this.reverseBtn.textContent = reverseGear ? 'Задний (R)' : 'Вперёд (D)';
+    this.handbrakeBtn.style.background = handbrakeActive
+      ? 'rgba(185, 28, 28, 0.56)'
+      : 'rgba(15, 23, 42, 0.44)';
+    this.reverseBtn.style.background = reverseGear
+      ? 'rgba(217, 119, 6, 0.56)'
+      : 'rgba(15, 23, 42, 0.44)';
+    const revSpan = this.reverseBtn.querySelector('span');
+    if (revSpan) {
+      revSpan.textContent = reverseGear ? 'Задний (R)' : 'Вперёд (D)';
+    }
     this.brakeFill.style.height = `${Math.round(this.brakeValue * 100)}%`;
     this.throttleFill.style.height = `${Math.round(this.throttleValue * 100)}%`;
   }
