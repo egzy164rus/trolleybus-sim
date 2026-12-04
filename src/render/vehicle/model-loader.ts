@@ -18,6 +18,76 @@ export interface LoadedVehicleModel {
   readonly spinSign: 1 | -1;
 }
 
+type WheelCornerKey = 'front_left' | 'front_right' | 'rear_left' | 'rear_right';
+
+function getCornerKey(side: Side, axle: AxleType): WheelCornerKey {
+  return `${axle}_${side}` as WheelCornerKey;
+}
+
+function getMaterialNames(obj: THREE.Object3D): string[] {
+  if (!(obj instanceof THREE.Mesh)) return [];
+  const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+  return mats.map((m) => (m?.name ?? '').toLowerCase()).filter(Boolean);
+}
+
+function isStaticPoleOrArtifact(obj: THREE.Object3D): boolean {
+  if (obj instanceof THREE.LineSegments || obj instanceof THREE.Line) {
+    return true;
+  }
+  const lowerName = obj.name.toLowerCase();
+  if (
+    lowerName.includes('shtanga') ||
+    lowerName.includes('trolley_pole') ||
+    lowerName.includes('pantograph')
+  ) {
+    return true;
+  }
+  const matNames = getMaterialNames(obj);
+  return matNames.some(
+    (m) =>
+      m.includes('shtanga') ||
+      m.includes('trolley_pole') ||
+      m.includes('pantograph')
+  );
+}
+
+function isWheelRelatedMesh(obj: THREE.Object3D): obj is THREE.Mesh {
+  if (!(obj instanceof THREE.Mesh) || !obj.geometry) return false;
+  const lowerName = obj.name.toLowerCase();
+  if (
+    lowerName.includes('wheel') ||
+    lowerName.includes('tyre') ||
+    lowerName.includes('tire') ||
+    lowerName === 'rim' ||
+    lowerName.startsWith('rim_') ||
+    /^rim\d+$/.test(lowerName)
+  ) {
+    return true;
+  }
+  const matNames = getMaterialNames(obj);
+  return matNames.some(
+    (m) =>
+      m.includes('wheel') ||
+      m.includes('tyre') ||
+      m.includes('tire') ||
+      m === 'rim' ||
+      m.startsWith('rim_') ||
+      m.startsWith('disk_evro')
+  );
+}
+
+function removeStaticPolesAndArtifacts(root: THREE.Object3D): void {
+  const toRemove: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj !== root && isStaticPoleOrArtifact(obj)) {
+      toRemove.push(obj);
+    }
+  });
+  for (const obj of toRemove) {
+    obj.parent?.remove(obj);
+  }
+}
+
 function trackSceneResources(root: THREE.Object3D, disposer: RenderDisposer): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
@@ -63,10 +133,211 @@ function classifyWheelByNameOrPos(
   return { side, axle };
 }
 
+function buildGeometryFromIndices(
+  src: THREE.BufferGeometry,
+  triIndices: readonly number[]
+): THREE.BufferGeometry {
+  const dst = new THREE.BufferGeometry();
+  const count = triIndices.length;
+  for (const attrName of Object.keys(src.attributes)) {
+    const srcAttr = src.attributes[attrName] as THREE.BufferAttribute;
+    const itemSize = srcAttr.itemSize;
+    const outArray = new Float32Array(count * itemSize);
+    for (let i = 0; i < count; i++) {
+      const vi = triIndices[i]!;
+      for (let k = 0; k < itemSize; k++) {
+        outArray[i * itemSize + k] = srcAttr.array[vi * itemSize + k] ?? 0;
+      }
+    }
+    dst.setAttribute(attrName, new THREE.BufferAttribute(outArray, itemSize));
+  }
+  dst.computeBoundingBox();
+  dst.computeBoundingSphere();
+  return dst;
+}
+
+function splitAndBindWheelMeshesInOrient(
+  orientGroup: THREE.Group,
+  chassisCenter: THREE.Vector3,
+  disposer: RenderDisposer
+): ModelWheelNode[] | null {
+  orientGroup.updateMatrixWorld(true);
+  const invOrientWorld = orientGroup.matrixWorld.clone().invert();
+
+  const wheelMeshes: THREE.Mesh[] = [];
+  orientGroup.traverse((obj) => {
+    if (isWheelRelatedMesh(obj)) {
+      wheelMeshes.push(obj);
+    }
+  });
+  if (wheelMeshes.length === 0) return null;
+
+  // Проверяем, есть ли объединённые меши (оси или все 4 колеса в одном меше)
+  let hasCombinedMesh = false;
+  const tmpBox = new THREE.Box3();
+  const tmpSize = new THREE.Vector3();
+  for (const mesh of wheelMeshes) {
+    tmpBox.setFromObject(mesh);
+    tmpBox.getSize(tmpSize);
+    if (tmpSize.x > 1.2 || tmpSize.z > 1.5) {
+      hasCombinedMesh = true;
+      break;
+    }
+  }
+  if (!hasCombinedMesh) return null;
+
+  const cornerMeshes = new Map<
+    WheelCornerKey,
+    { side: Side; axle: AxleType; meshes: THREE.Mesh[] }
+  >([
+    ['front_left', { side: 'left', axle: 'front', meshes: [] }],
+    ['front_right', { side: 'right', axle: 'front', meshes: [] }],
+    ['rear_left', { side: 'left', axle: 'rear', meshes: [] }],
+    ['rear_right', { side: 'right', axle: 'rear', meshes: [] }]
+  ]);
+
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+
+  for (const mesh of wheelMeshes) {
+    const toOrient = invOrientWorld.clone().multiply(mesh.matrixWorld);
+    const orientedGeo = mesh.geometry.clone();
+    orientedGeo.applyMatrix4(toOrient);
+    orientedGeo.computeBoundingBox();
+
+    const posAttr = orientedGeo.attributes['position'] as THREE.BufferAttribute | undefined;
+    if (!posAttr || !orientedGeo.boundingBox) {
+      orientedGeo.dispose();
+      continue;
+    }
+
+    const size = new THREE.Vector3();
+    orientedGeo.boundingBox.getSize(size);
+    const center = new THREE.Vector3();
+    orientedGeo.boundingBox.getCenter(center);
+
+    const splitX = size.x > 1.2;
+    const splitZ = size.z > 1.5;
+
+    if (!splitX && !splitZ) {
+      const side: Side = center.x < chassisCenter.x ? 'left' : 'right';
+      const axle: AxleType = center.z < chassisCenter.z ? 'front' : 'rear';
+      const partMesh = new THREE.Mesh(orientedGeo, mesh.material);
+      disposer.track(orientedGeo);
+      cornerMeshes.get(getCornerKey(side, axle))!.meshes.push(partMesh);
+      mesh.parent?.remove(mesh);
+      continue;
+    }
+
+    const buckets: Record<WheelCornerKey, number[]> = {
+      front_left: [],
+      front_right: [],
+      rear_left: [],
+      rear_right: []
+    };
+
+    const indexAttr = orientedGeo.index;
+    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+      v0.fromBufferAttribute(posAttr, i0);
+      v1.fromBufferAttribute(posAttr, i1);
+      v2.fromBufferAttribute(posAttr, i2);
+
+      const cx = (v0.x + v1.x + v2.x) / 3;
+      const cz = (v0.z + v1.z + v2.z) / 3;
+
+      const side: Side = splitX
+        ? cx < chassisCenter.x
+          ? 'left'
+          : 'right'
+        : center.x < chassisCenter.x
+          ? 'left'
+          : 'right';
+      const axle: AxleType = splitZ
+        ? cz < chassisCenter.z
+          ? 'front'
+          : 'rear'
+        : center.z < chassisCenter.z
+          ? 'front'
+          : 'rear';
+
+      buckets[getCornerKey(side, axle)].push(i0, i1, i2);
+    }
+
+    for (const key of Object.keys(buckets) as WheelCornerKey[]) {
+      const indices = buckets[key];
+      if (indices.length === 0) continue;
+      const partGeo = buildGeometryFromIndices(orientedGeo, indices);
+      disposer.track(partGeo);
+      const partMesh = new THREE.Mesh(partGeo, mesh.material);
+      cornerMeshes.get(key)!.meshes.push(partMesh);
+    }
+
+    orientedGeo.dispose();
+    mesh.parent?.remove(mesh);
+  }
+
+  const result: ModelWheelNode[] = [];
+  for (const entry of cornerMeshes.values()) {
+    if (entry.meshes.length === 0) continue;
+
+    const cornerBox = new THREE.Box3();
+    for (const m of entry.meshes) {
+      m.geometry.computeBoundingBox();
+      if (m.geometry.boundingBox) {
+        cornerBox.union(m.geometry.boundingBox);
+      }
+    }
+    const pivot = new THREE.Vector3();
+    cornerBox.getCenter(pivot);
+
+    const steerGroup = new THREE.Group();
+    steerGroup.name = `wheel_steer_${entry.axle}_${entry.side}`;
+    steerGroup.position.copy(pivot);
+
+    const spinGroup = new THREE.Group();
+    spinGroup.name = `wheel_spin_${entry.axle}_${entry.side}`;
+    steerGroup.add(spinGroup);
+
+    for (const m of entry.meshes) {
+      m.geometry.translate(-pivot.x, -pivot.y, -pivot.z);
+      spinGroup.add(m);
+    }
+
+    orientGroup.add(steerGroup);
+    result.push({
+      side: entry.side,
+      axle: entry.axle,
+      steerGroup,
+      spinGroup
+    });
+  }
+
+  return result.length > 0 ? result : null;
+}
+
 function bindModelWheels(
   orientGroup: THREE.Group,
-  modelRotatedPlus90: boolean
+  modelRotatedPlus90: boolean,
+  chassisCenter: THREE.Vector3,
+  disposer: RenderDisposer
 ): { wheels: ModelWheelNode[]; spinAxis: 'x' | 'z'; spinSign: 1 | -1 } {
+  // 0. Проверяем сплит объединённых колёсных мешей (например, ЗиУ-682Г-016.02)
+  const splitWheels = splitAndBindWheelMeshesInOrient(orientGroup, chassisCenter, disposer);
+  if (splitWheels) {
+    return {
+      wheels: splitWheels,
+      spinAxis: 'x',
+      spinSign: -1
+    };
+  }
+
   orientGroup.updateMatrixWorld(true);
   const wheelNodes: ModelWheelNode[] = [];
 
@@ -77,15 +348,23 @@ function bindModelWheels(
   orientGroup.traverse((obj) => {
     if (obj === orientGroup) return;
     const lower = obj.name.toLowerCase();
-    if (lower === 'tyre' || lower === 'rim' || lower.startsWith('tyre') || lower.startsWith('rim')) {
+    if (
+      lower === 'tyre' ||
+      lower === 'rim' ||
+      lower.startsWith('tyre') ||
+      lower.startsWith('rim')
+    ) {
       tyreOrRimMeshes.push(obj);
-    } else if (lower.startsWith('wheel_') || lower.startsWith('wheel-') || /^wheel\d+$/.test(lower)) {
+    } else if (
+      lower.startsWith('wheel_') ||
+      lower.startsWith('wheel-') ||
+      /^wheel\d+$/.test(lower)
+    ) {
       namedWheelNodes.push(obj);
     }
   });
 
   if (tyreOrRimMeshes.length >= 4) {
-    // Группируем совпадающие по (x, z) меши tyre + rim в один колесный узел
     const clusters: Array<{ pos: THREE.Vector3; members: THREE.Object3D[] }> = [];
     for (const m of tyreOrRimMeshes) {
       const existing = clusters.find(
@@ -115,18 +394,18 @@ function bindModelWheels(
         spinGroup.add(m);
       }
 
-      // Вычисляем позицию в координатах orientGroup (-Z вперёд, +X право)
-      const worldLike = c.pos.clone().applyQuaternion(orientGroup.children[0]?.quaternion ?? new THREE.Quaternion());
+      const worldLike = c.pos
+        .clone()
+        .applyQuaternion(orientGroup.children[0]?.quaternion ?? new THREE.Quaternion());
       const side: Side = worldLike.x < 0 ? 'left' : 'right';
       const axle: AxleType = worldLike.z < 0 ? 'front' : 'rear';
       wheelNodes.push({ side, axle, steerGroup, spinGroup });
     }
 
-    // В bus.glb (+X вперёд) локальная ось вращения колеса внутри модели — Z, качение вперёд = -spin.
     return {
       wheels: wheelNodes,
       spinAxis: modelRotatedPlus90 ? 'z' : 'x',
-      spinSign: modelRotatedPlus90 ? -1 : 1
+      spinSign: -1
     };
   }
 
@@ -157,7 +436,7 @@ function bindModelWheels(
   return {
     wheels: wheelNodes,
     spinAxis: modelRotatedPlus90 ? 'z' : 'x',
-    spinSign: modelRotatedPlus90 ? -1 : 1
+    spinSign: -1
   };
 }
 
@@ -171,6 +450,7 @@ export function prepareLoadedVehicleScene(
   disposer: RenderDisposer
 ): LoadedVehicleModel {
   trackSceneResources(rawScene, disposer);
+  removeStaticPolesAndArtifacts(rawScene);
 
   // Определяем ориентацию исходной модели по её Box3
   rawScene.updateMatrixWorld(true);
@@ -183,7 +463,7 @@ export function prepareLoadedVehicleScene(
 
   let rotatedPlus90 = false;
   if (rawSize.x > rawSize.z * 1.35) {
-    // Модель вытянута вдоль X (+X вперёд, как в bus.glb): поворачиваем на +90° вокруг Y -> -Z вперёд
+    // Модель вытянута вдоль X (+X вперёд): поворачиваем на +90° вокруг Y -> -Z вперёд
     rawScene.rotation.y = Math.PI * 0.5;
     rotatedPlus90 = true;
   }
@@ -197,12 +477,16 @@ export function prepareLoadedVehicleScene(
   orientedBox.getCenter(orientedCenter);
 
   const dim = vehicleCfg.dimensions;
-  const scaleX = orientedSize.x > 0.01 ? dim.width / orientedSize.x : 1;
   const scaleZ = orientedSize.z > 0.01 ? dim.length / orientedSize.z : 1;
+  // Сохраняем пропорции кузова (зеркала могут расширять общий Box3.x до ~3.2 м)
+  const scaleX =
+    orientedSize.x * scaleZ > dim.width * 1.4
+      ? (dim.width * 1.25) / orientedSize.x
+      : scaleZ;
   const scaleY =
-    orientedSize.y > 0.01
-      ? Math.min(scaleX, scaleZ, (dim.roofHeight + 0.15) / orientedSize.y)
-      : 1;
+    orientedSize.y * scaleZ > dim.height * 1.25
+      ? dim.height / orientedSize.y
+      : scaleZ;
 
   const frontZ = dim.frontAxleZ - dim.frontOverhang;
   const rearZ = dim.rearAxleZ + dim.rearOverhang;
@@ -219,7 +503,7 @@ export function prepareLoadedVehicleScene(
   );
   rootGroup.add(orientGroup);
 
-  const bound = bindModelWheels(orientGroup, rotatedPlus90);
+  const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
 
   return {
     group: rootGroup,
@@ -248,7 +532,7 @@ export async function loadVehicleModel(
     if (!gltf.scene) return null;
     return prepareLoadedVehicleScene(gltf.scene, vehicleCfg, disposer);
   } catch (err) {
-    console.warn(`[ModelLoader] Не удалось загрузить 3D-модель (${url}), используется fallback:`, err);
+    console.warn(`[TrolleybusVisual] Не удалось загрузить 3D-модель (${url}), используется запасной кузов:`, err);
     return null;
   }
 }

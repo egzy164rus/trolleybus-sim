@@ -18,9 +18,18 @@
         background: #0e131b;
         color: #eef3f8;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        user-select: none;
-        -webkit-user-select: none;
         -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+        touch-action: none;
+      }
+      body,
+      canvas,
+      div,
+      button {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
         touch-action: none;
       }
       #viewport {
@@ -29,12 +38,73 @@
         width: 100%;
         height: 100%;
         display: block;
-        touch-action: none;
+      }
+      #rotate-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 24px;
+        text-align: center;
+        background: rgba(2, 6, 23, 0.94);
+        color: #f8fafc;
+        backdrop-filter: blur(6px);
+      }
+      #rotate-overlay.visible {
+        display: flex;
+      }
+      #rotate-overlay .rotate-icon {
+        width: 64px;
+        height: 64px;
+        animation: rotatePhoneHint 1.8s ease-in-out infinite;
+      }
+      @keyframes rotatePhoneHint {
+        0%,
+        20% {
+          transform: rotate(0deg);
+        }
+        60%,
+        100% {
+          transform: rotate(-90deg);
+        }
+      }
+      #rotate-overlay .rotate-title {
+        font-size: 18px;
+        font-weight: 700;
+        line-height: 1.4;
+        max-width: 300px;
+      }
+      #rotate-overlay .rotate-dismiss {
+        margin-top: 8px;
+        background: rgba(30, 41, 59, 0.85);
+        color: #94a3b8;
+        border: 1px solid #475569;
+        border-radius: 6px;
+        padding: 6px 12px;
+        font-size: 11px;
+        font-family: inherit;
+        cursor: pointer;
       }
     </style>
   </head>
   <body>
     <canvas id="viewport"></canvas>
+    <div id="rotate-overlay" role="dialog" aria-live="polite">
+      <svg class="rotate-icon" viewBox="0 0 64 64" fill="none" stroke="#38bdf8" stroke-width="3">
+        <rect x="20" y="8" width="24" height="48" rx="4" />
+        <line x1="28" y1="50" x2="36" y2="50" stroke-linecap="round" />
+        <path d="M10 30 A22 22 0 0 1 18 14" stroke="#facc15" stroke-linecap="round" />
+        <polyline points="11,14 18,14 18,21" stroke="#facc15" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <div class="rotate-title">Пожалуйста, поверните устройство горизонтально</div>
+      <button id="rotate-dismiss-btn" class="rotate-dismiss" type="button">
+        Продолжить в текущем окне
+      </button>
+    </div>
     <script type="module" src="/src/app/main.ts"></script>
   </body>
 </html>

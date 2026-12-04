@@ -237,12 +237,60 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     input.onKeyUp(e.code);
   };
 
+  const tryLockLandscape = (): void => {
+    const isCoarse =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    if (!isCoarse) return;
+    const orient = screen.orientation as unknown as {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    if (orient && typeof orient.lock === 'function') {
+      void orient.lock('landscape').catch(() => {});
+    }
+  };
+
+  const rotateOverlay = document.getElementById('rotate-overlay');
+  const rotateDismissBtn = document.getElementById('rotate-dismiss-btn');
+  let rotateOverlayDismissed = false;
+
+  const updateRotateOverlay = (): void => {
+    if (!rotateOverlay) return;
+    const isPortrait = window.innerHeight > window.innerWidth;
+    if (!isPortrait) {
+      rotateOverlayDismissed = false;
+    }
+    if (isPortrait && !rotateOverlayDismissed) {
+      rotateOverlay.classList.add('visible');
+    } else {
+      rotateOverlay.classList.remove('visible');
+    }
+  };
+
+  const onRotateDismiss = (): void => {
+    rotateOverlayDismissed = true;
+    updateRotateOverlay();
+    tryLockLandscape();
+  };
+  rotateDismissBtn?.addEventListener('click', onRotateDismiss);
+
+  const onContextMenu = (e: Event): void => {
+    e.preventDefault();
+  };
+  const onSelectStart = (e: Event): void => {
+    e.preventDefault();
+  };
+
   const onResize = (): void => {
     renderer.resize(window.innerWidth, window.innerHeight);
+    updateRotateOverlay();
   };
 
   const onFullscreenChange = (): void => {
     hud?.setFullscreenState(Boolean(document.fullscreenElement));
+    if (document.fullscreenElement) {
+      tryLockLandscape();
+    }
     onResize();
   };
 
@@ -254,9 +302,13 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
   window.addEventListener('blur', onBlur);
   document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('contextmenu', onContextMenu);
+  document.addEventListener('selectstart', onSelectStart);
 
+  tryLockLandscape();
   onResize();
   loop.start();
 
@@ -265,8 +317,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('orientationchange', onResize);
     window.removeEventListener('blur', onBlur);
     document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.removeEventListener('contextmenu', onContextMenu);
+    document.removeEventListener('selectstart', onSelectStart);
+    rotateDismissBtn?.removeEventListener('click', onRotateDismiss);
     touchControls?.dispose();
     summary?.dispose();
     hud?.dispose();

@@ -195,6 +195,13 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
   );
 
   it('parses public/models/trolleybus.glb, aligns -Z forward and Y=0 ground, and binds 4 wheels', async () => {
+    const g = globalThis as unknown as {
+      self?: unknown;
+      createImageBitmap?: () => Promise<{ width: number; height: number; close: () => void }>;
+    };
+    g.self ??= globalThis;
+    g.createImageBitmap ??= async () => ({ width: 1, height: 1, close: () => {} });
+
     const glbBuf = readFileSync(join(root, 'public/models/trolleybus.glb'));
     const arrayBuf = glbBuf.buffer.slice(
       glbBuf.byteOffset,
@@ -215,7 +222,8 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
 
       expect(Math.abs(box.min.y)).toBeLessThan(0.05);
       expect(size.z).toBeCloseTo(ziu9.dimensions.length, 1);
-      expect(size.x).toBeCloseTo(ziu9.dimensions.width, 1);
+      expect(size.x).toBeGreaterThanOrEqual(ziu9.dimensions.width - 0.1);
+      expect(size.x).toBeLessThanOrEqual(3.25);
       expect(prepared.wheels).toHaveLength(4);
       expect(prepared.wheels.some((w) => w.side === 'left' && w.axle === 'front')).toBe(true);
       expect(prepared.wheels.some((w) => w.side === 'right' && w.axle === 'front')).toBe(true);

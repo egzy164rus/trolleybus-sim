@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "validate:configs": "node scripts/validate-configs.mjs",
+    "inspect:models": "node scripts/inspect-models.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },
