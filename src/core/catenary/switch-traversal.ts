@@ -344,6 +344,13 @@ export class SwitchTraversalEvaluator {
     graph: WireGraph,
     onEvent?: (event: PantographDerailEvent) => void
   ): SwitchTraversalResult {
+    if (this.evaluateFn === evaluateSwitchTraversal) {
+      return evaluateSwitchTraversal(input, config, graph, {
+        cooldownBySwitch: this.cooldownBySwitch,
+        ...(onEvent ? { onEvent } : {})
+      });
+    }
+
     let emitted = false;
     const wrappedOnEvent = onEvent
       ? (event: PantographDerailEvent): void => {
@@ -358,17 +365,10 @@ export class SwitchTraversalEvaluator {
     });
 
     if (result.status === 'derail' && !emitted && onEvent) {
-      const prevTimeS = this.cooldownBySwitch.get(input.switchNodeId);
-      if (prevTimeS === undefined || input.nowS - prevTimeS >= config.derailCooldownS) {
-        this.cooldownBySwitch.set(input.switchNodeId, input.nowS);
-        onEvent({
-          type: 'pantograph_derail',
-          simTimeSec: input.nowS,
-          switchNodeId: input.switchNodeId,
-          selectedEdgeId: result.selectedEdgeId,
-          reason: result.reason
-        });
-      }
+      maybeEmitDerailEvent(input, config, result, {
+        cooldownBySwitch: this.cooldownBySwitch,
+        onEvent
+      });
     }
 
     return result;
