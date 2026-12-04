@@ -175,6 +175,31 @@ describe('Runtime config invariant validators (anti-mirroring & geometry)', () =
     const raw = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
     const cfg = validateSimSettingsConfig(raw);
     expect(cfg.fixedHz).toBe(120);
+    expect(cfg.switchTraversal).toEqual({
+      lateralToleranceM: 0.35,
+      branchSelectThresholdM: 0.12,
+      minSpeedMps: 1.0,
+      maxSpeedMps: 12.0,
+      derailCooldownS: 2.0
+    });
+    expect(cfg.sound).toEqual({ enabled: true });
+
+    const withoutSound = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    delete withoutSound['sound'];
+    expect(validateSimSettingsConfig(withoutSound).sound).toEqual({ enabled: true });
+
+    const badSoundType = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    badSoundType['sound'] = { enabled: 'yes' };
+    expect(() => validateSimSettingsConfig(badSoundType)).toThrow(ConfigValidationError);
+
+    const badThreshold = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (badThreshold['switchTraversal'] as { branchSelectThresholdM: number }).branchSelectThresholdM =
+      0.4;
+    expect(() => validateSimSettingsConfig(badThreshold)).toThrow(ConfigValidationError);
+
+    const badSpeed = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (badSpeed['switchTraversal'] as { maxSpeedMps: number }).maxSpeedMps = 0.5;
+    expect(() => validateSimSettingsConfig(badSpeed)).toThrow(ConfigValidationError);
 
     raw['fixedHz'] = 60;
     expect(() => validateSimSettingsConfig(raw)).toThrow(ConfigValidationError);

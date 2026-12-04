@@ -26,6 +26,29 @@ export interface GraphicsSettingsConfig {
   readonly shadowsEnabled: boolean;
   readonly shadowMapSize: number;
   readonly shadowMapType: ShadowMapTypeSetting;
+  readonly debugWireGraph?: boolean;
+}
+
+export interface SwitchTraversalConfig {
+  /** Допуск по поперечному смещению башмака штанги относительно оси стрелки, м. */
+  readonly lateralToleranceM: number;
+  /** Порог поперечного смещения (м), за пределами которого выбирается ответвление в сторону branchDirection. */
+  readonly branchSelectThresholdM: number;
+  /** Минимальная допустимая скорость прохождения стрелки, м/с. */
+  readonly minSpeedMps: number;
+  /** Максимальная допустимая скорость прохождения стрелки, м/с. */
+  readonly maxSpeedMps: number;
+  /**
+   * Дистанция до узла стрелки (м), на которой стрелка фиксируется.
+   * По умолчанию берётся из switchConfig.lockDistanceM узла WireGraph.
+   */
+  readonly lockDistanceM?: number;
+  /** Длительность блокировки/восстановления после схода штанги, с. */
+  readonly derailCooldownS: number;
+}
+
+export interface SoundConfig {
+  readonly enabled: boolean;
 }
 
 export interface SimSettingsConfig {
@@ -39,4 +62,6 @@ export interface SimSettingsConfig {
   readonly comfort: ComfortThresholdsConfig;
   readonly scoring: ScoringWeightsConfig;
   readonly graphics?: GraphicsSettingsConfig;
+  readonly switchTraversal?: SwitchTraversalConfig;
+  readonly sound?: SoundConfig;
 }

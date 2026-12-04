@@ -11,7 +11,9 @@ export type {
   PoleReverseRuleConfig,
   ScoringWeightsConfig,
   ShadowMapTypeSetting,
-  SimSettingsConfig
+  SimSettingsConfig,
+  SoundConfig,
+  SwitchTraversalConfig
 } from './types/sim-settings';
 export type { StopConfig, StopsConfig } from './types/stops';
 export type {

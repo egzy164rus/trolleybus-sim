@@ -4,21 +4,25 @@ import {
   validateRouteConfig,
   validateSimSettingsConfig,
   validateStopsConfig,
-  validateTrolleybusConfig
+  validateTrolleybusConfig,
+  validateWireGraphConfig
 } from '@config/index';
 import { SimulationCore } from '@core/index';
 import { KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
-import { TrolleybusRenderer } from '@render/index';
+import { DerailSoundPlayer, DerailToast, TrolleybusRenderer } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import route1Raw from '../../configs/routes/route-1.json';
 import simSettingsRaw from '../../configs/sim-settings.json';
 import stopsRaw from '../../configs/stops.json';
 import ziu9Raw from '../../configs/vehicles/ziu9.example.json';
+import demoWireGraphRaw from '../../configs/wire-graphs/demo-left-switch.json';
 import { PoleSoundPlayer } from './audio/pole-sound';
+import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
 import { DebugHud } from './hud/debug-hud';
 import { RouteSummaryOverlay } from './hud/route-summary';
 import { TouchControls } from './input/touch-controls';
+import { FixedSimClock, SwitchTraversalSystem } from './switch-traversal-system';
 
 export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
   // 1. Валидация конфигов в runtime перед стартом физики и рендера.
@@ -27,14 +31,34 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const catenaryCfg = validateCatenaryConfig(catenaryRaw);
   const stopsCfg = validateStopsConfig(stopsRaw);
   const routeCfg = validateRouteConfig(route1Raw, stopsCfg);
+  const wireGraphCfg = validateWireGraphConfig(demoWireGraphRaw);
 
   // 2. Асинхронная инициализация Rapier WASM.
   await RAPIER.init();
 
   let core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
+  const simClock = new FixedSimClock();
+  const switchTraversalSystem = simSettings.switchTraversal
+    ? new SwitchTraversalSystem({
+        graph: wireGraphCfg,
+        config: simSettings.switchTraversal,
+        clock: simClock
+      })
+    : null;
   const input = new KeyboardInputSource();
-  const renderer = new TrolleybusRenderer(canvas, vehicleCfg, simSettings, catenaryCfg, stopsCfg);
+  const renderer = new TrolleybusRenderer(
+    canvas,
+    vehicleCfg,
+    simSettings,
+    catenaryCfg,
+    stopsCfg,
+    wireGraphCfg
+  );
   const poleSound = new PoleSoundPlayer();
+  const derailSound = new DerailSoundPlayer(
+    simSettings.sound ? { sound: simSettings.sound } : undefined
+  );
+  const derailToast = new DerailToast();
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
@@ -42,8 +66,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
 
   const resetVehicle = (): void => {
     summary?.hide();
+    derailToast.hide();
     core.dispose();
     core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
+    simClock.reset();
+    switchTraversalSystem?.reset();
     input.reset();
     touchControls?.reset();
     loop?.resetAccumulator();
@@ -127,6 +154,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const next = renderer.setShadowsEnabled(!renderer.isShadowsEnabled());
       hud?.setShadowsState(next);
     },
+    onToggleSound: () => {
+      const next = derailSound.setEnabled(!derailSound.isEnabled());
+      if (next) {
+        poleSound.unlock();
+        derailSound.unlock();
+      }
+      hud?.setSoundState(next);
+    },
     onReattachPoles: () => {
       poleSound.unlock();
       input.onKeyDown('KeyP', false);
@@ -141,6 +176,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   });
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
+  hud.setSoundState(derailSound.isEnabled());
 
   const renderStats = { geometries: 0, textures: 0, calls: 0, triangles: 0, shadowsEnabled: true };
 
@@ -158,6 +194,19 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         : kbRaw;
       const cmd = mapRawInputToSimCommand(mergedRaw);
       const { curr } = core.step(cmd);
+      simClock.advance(core.getFixedDtSec());
+      switchTraversalSystem?.step(curr);
+      if (switchTraversalSystem && core) {
+        const applied = bridgeDerailEvents(switchTraversalSystem, core);
+        if (applied > 0) {
+          const reason = core.getLastDerailReason();
+          if (reason) {
+            derailToast.show(reason, simClock.nowS);
+          }
+          derailSound.play();
+        }
+      }
+      derailToast.update(simClock.nowS);
       for (const ev of curr.events) {
         if (ev.type === 'pole_dewired') {
           hud?.notifyDewired(ev.side, ev.reason);
@@ -335,7 +384,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     rotateDismissBtn?.removeEventListener('click', onRotateDismiss);
     touchControls?.dispose();
     summary?.dispose();
+    derailToast.dispose();
     hud?.dispose();
+    derailSound.dispose();
     poleSound.dispose();
     renderer.dispose();
     core.dispose();

@@ -3,6 +3,7 @@ export type { DoorCommand, SimControlCommand } from './types/sim-control';
 export type {
   ComfortSnapshot,
   DoorSnapshot,
+  PantographDerailEvent,
   PoleContactState,
   PoleDewireReason,
   PoleSnapshot,
@@ -15,6 +16,10 @@ export type {
   StopPassengerSnapshot,
   SwitchPreviewDirection,
   SwitchSnapshot,
+  SwitchTraversalDiagnostics,
+  SwitchTraversalReason,
+  SwitchTraversalResult,
+  SwitchTraversalStatus,
   VehicleStateSnapshot,
   WheelSnapshot
 } from './types/sim-snapshot';

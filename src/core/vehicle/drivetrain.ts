@@ -32,6 +32,9 @@ export class DrivetrainSubsystem {
 
   public setTractionPower(hasPower: boolean): void {
     this.hasTractionPower = hasPower;
+    if (!hasPower) {
+      this.effectiveThrottle = 0;
+    }
   }
 
   public getTractionPower(): boolean {

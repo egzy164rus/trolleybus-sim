@@ -4,17 +4,25 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   type SimSettingsConfig,
+  type WireGraph,
   validateCatenaryConfig,
   validateSimSettingsConfig,
   validateStopsConfig,
-  validateTrolleybusConfig
+  validateTrolleybusConfig,
+  validateWireGraphConfig
 } from '@config/index';
 import { type SimControlCommand, SimulationCore } from '@core/index';
 import { TrolleybusRenderer } from '@render/index';
+import * as backendFactory from '../../src/render/backend/renderer-factory';
 import { resolveShadowProfile } from '../../src/render/backend/renderer-factory';
 import { RenderDisposer } from '../../src/render/memory/disposer';
 import { prepareLoadedVehicleScene } from '../../src/render/vehicle/model-loader';
-import { describe, expect, it } from 'vitest';
+import {
+  createWireGraphDebugMesh,
+  FEED_ZONE_DEBUG_PALETTE,
+  WIRE_NODE_DEBUG_COLORS
+} from '../../src/render/world/wire-graph-debug-mesh';
+import { describe, expect, it, vi } from 'vitest';
 
 const root = resolve(__dirname, '../..');
 const ziu9 = validateTrolleybusConfig(
@@ -28,6 +36,9 @@ const testWire = validateCatenaryConfig(
 );
 const testStops = validateStopsConfig(
   JSON.parse(readFileSync(join(root, 'configs/stops.json'), 'utf8'))
+);
+const demoWireGraph = validateWireGraphConfig(
+  JSON.parse(readFileSync(join(root, 'configs/wire-graphs/demo-left-switch.json'), 'utf8'))
 );
 
 const IDLE_CMD: SimControlCommand = {
@@ -329,6 +340,181 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
     } finally {
       renderer.dispose();
       core.dispose();
+    }
+  });
+
+  it('creates WireGraph debug spheres/lines only when graphics.debugWireGraph is true', () => {
+    // Создаём stub WebGLRenderer для проверки renderer.info.render.calls
+    const makeStubBackend = () => {
+      const fakeRenderer = {
+        info: {
+          memory: { geometries: 0, textures: 0 },
+          render: { calls: 0, triangles: 0 }
+        },
+        shadowMap: { enabled: true, type: THREE.PCFShadowMap },
+        setSize: vi.fn(),
+        render: vi.fn((scene: THREE.Scene) => {
+          let drawCalls = 0;
+          scene.traverseVisible((obj) => {
+            if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+              drawCalls += 1;
+            }
+          });
+          fakeRenderer.info.render.calls = drawCalls;
+        }),
+        dispose: vi.fn()
+      };
+      return {
+        renderer: fakeRenderer as unknown as THREE.WebGLRenderer,
+        info: { backend: 'webgl2' as const, webGpuAvailable: false },
+        shadowProfile: resolveShadowProfile(simSettings.graphics, false)
+      };
+    };
+
+    const spy = vi
+      .spyOn(backendFactory, 'createRendererBackend')
+      .mockImplementation(() => makeStubBackend());
+    const fakeCanvas = { clientWidth: 1280, clientHeight: 720 } as HTMLCanvasElement;
+
+    const baseRenderer = new TrolleybusRenderer(
+      fakeCanvas,
+      ziu9,
+      simSettings,
+      testWire,
+      testStops
+    );
+    const offSettings: SimSettingsConfig = {
+      ...simSettings,
+      graphics: {
+        shadowsEnabled: true,
+        shadowMapSize: 2048,
+        shadowMapType: 'auto',
+        debugWireGraph: false
+      }
+    };
+    const offRenderer = new TrolleybusRenderer(
+      fakeCanvas,
+      ziu9,
+      offSettings,
+      testWire,
+      testStops,
+      demoWireGraph
+    );
+    const onSettings: SimSettingsConfig = {
+      ...simSettings,
+      graphics: {
+        shadowsEnabled: true,
+        shadowMapSize: 2048,
+        shadowMapType: 'auto',
+        debugWireGraph: true
+      }
+    };
+    const onRenderer = new TrolleybusRenderer(
+      fakeCanvas,
+      ziu9,
+      onSettings,
+      testWire,
+      testStops,
+      demoWireGraph
+    );
+
+    try {
+      // 1. При debugWireGraph: false геометрия не создаётся (0 новых объектов, 0 ресурсов и 0 доп. draw calls)
+      expect(offRenderer.getWireGraphDebugGroup()).toBeNull();
+      expect(offRenderer.getSceneChildCount()).toBe(baseRenderer.getSceneChildCount());
+      expect(offRenderer.getTrackedResourceCount()).toBe(baseRenderer.getTrackedResourceCount());
+
+      const baseStats = { geometries: 0, textures: 0, calls: 0, triangles: 0 };
+      const offStatsBefore = { geometries: 0, textures: 0, calls: 0, triangles: 0 };
+      const offStatsAfter = { geometries: 0, textures: 0, calls: 0, triangles: 0 };
+      const onStats = { geometries: 0, textures: 0, calls: 0, triangles: 0 };
+
+      offRenderer.getRenderMemoryStats(offStatsBefore);
+      expect(offStatsBefore.calls).toBe(0);
+
+      baseRenderer.render();
+      offRenderer.render();
+      onRenderer.render();
+
+      baseRenderer.getRenderMemoryStats(baseStats);
+      offRenderer.getRenderMemoryStats(offStatsAfter);
+      onRenderer.getRenderMemoryStats(onStats);
+
+      expect(offStatsAfter.calls).toBe(baseStats.calls);
+      expect(onStats.calls).toBe(
+        baseStats.calls + demoWireGraph.nodes.length + demoWireGraph.edges.length
+      );
+
+      // 2. При debugWireGraph: true присутствуют узлы и рёбра с нужными цветами
+      const dbgGroup = onRenderer.getWireGraphDebugGroup();
+      expect(dbgGroup).not.toBeNull();
+      expect(onRenderer.getSceneChildCount()).toBe(baseRenderer.getSceneChildCount() + 1);
+
+      for (const node of demoWireGraph.nodes) {
+        const obj = dbgGroup!.getObjectByName(`wg-node-${node.id}`);
+        expect(obj).toBeInstanceOf(THREE.Mesh);
+        const mesh = obj as THREE.Mesh;
+        expect(mesh.position.y).toBeCloseTo(node.position.y, 6);
+        expect((mesh.material as THREE.MeshBasicMaterial).color.getHex()).toBe(
+          WIRE_NODE_DEBUG_COLORS[node.type]
+        );
+      }
+
+      const northEdge = dbgGroup!.getObjectByName('wg-edge-e_feed_to_entry') as THREE.Line;
+      const westEdge = dbgGroup!.getObjectByName('wg-edge-e_west_after_insulator') as THREE.Line;
+      expect(northEdge).toBeInstanceOf(THREE.Line);
+      expect(westEdge).toBeInstanceOf(THREE.Line);
+      expect((northEdge.material as THREE.LineBasicMaterial).color.getHex()).toBe(
+        FEED_ZONE_DEBUG_PALETTE[0]
+      );
+      expect((westEdge.material as THREE.LineBasicMaterial).color.getHex()).toBe(
+        FEED_ZONE_DEBUG_PALETTE[1]
+      );
+
+      // 3. Проверка мировых Y (при groundY ≠ 0) и отсутствия двойного sag при controlPoints
+      const elevatedGraph: WireGraph = {
+        ...demoWireGraph,
+        nodes: demoWireGraph.nodes.map((n) => ({
+          ...n,
+          position: { ...n.position, y: n.position.y + 5.0 },
+          suspensionHeightM: 5.7
+        })),
+        edges: demoWireGraph.edges.map((e) => ({
+          ...e,
+          sagM: 0.3,
+          ...(e.controlPoints
+            ? { controlPoints: e.controlPoints.map((cp) => ({ ...cp, y: cp.y + 5.0 })) }
+            : {})
+        }))
+      };
+      const localDisposer = new RenderDisposer();
+      try {
+        const elevatedDbg = createWireGraphDebugMesh(elevatedGraph, localDisposer);
+        const elevatedNode = elevatedDbg.getObjectByName('wg-node-n_start_feed') as THREE.Mesh;
+        expect(elevatedNode.position.y).toBeCloseTo(10.7, 6);
+
+        // Ребро с controlPoints на плоской мировой высоте 10.7 не должно провисать ниже 10.7 (sag игнорируется)
+        const cpEdge = elevatedDbg.getObjectByName('wg-edge-e_branch_left') as THREE.Line;
+        const cpPos = cpEdge.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < cpPos.count; i++) {
+          expect(cpPos.getY(i)).toBeCloseTo(10.7, 5);
+        }
+
+        // Линейное ребро без controlPoints интерполирует fromNode.position.y -> toNode.position.y с учётом sagM
+        const straightEdge = elevatedDbg.getObjectByName('wg-edge-e_feed_to_entry') as THREE.Line;
+        const straightPos = straightEdge.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const midIdx = Math.floor(straightPos.count / 2);
+        expect(straightPos.getY(0)).toBeCloseTo(10.7, 5);
+        expect(straightPos.getY(midIdx)).toBeCloseTo(10.7 - 0.3, 5);
+        expect(straightPos.getY(straightPos.count - 1)).toBeCloseTo(10.7, 5);
+      } finally {
+        localDisposer.disposeAll();
+      }
+    } finally {
+      baseRenderer.dispose();
+      offRenderer.dispose();
+      onRenderer.dispose();
+      spy.mockRestore();
     }
   });
 });

@@ -21,6 +21,17 @@
   "graphics": {
     "shadowsEnabled": true,
     "shadowMapSize": 2048,
-    "shadowMapType": "auto"
+    "shadowMapType": "auto",
+    "debugWireGraph": false
+  },
+  "switchTraversal": {
+    "lateralToleranceM": 0.35,
+    "branchSelectThresholdM": 0.12,
+    "minSpeedMps": 1.0,
+    "maxSpeedMps": 12.0,
+    "derailCooldownS": 2.0
+  },
+  "sound": {
+    "enabled": true
   }
 }

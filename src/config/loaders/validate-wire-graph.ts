@@ -403,7 +403,9 @@ export function validateWireGraphConfig(raw: unknown): WireGraph {
         const inFromNode = nodeMap.get(inEdge.fromNodeId);
         const branchToNode = nodeMap.get(branchEdge.toNodeId);
         if (inFromNode && branchToNode) {
-          // Вектор входа F (от предпоследней точки входящего ребра к узлу стрелки)
+          // Вектор направления движения F — касательная входящего ребра в точке switch,
+          // направленная К узлу switch по ходу движения: F = position(switch) - lastControlPoint
+          // (или position(switch) - position(fromNode), если controlPoints пустой/отсутствует).
           const inPrevPt =
             inEdge.controlPoints && inEdge.controlPoints.length > 0
               ? inEdge.controlPoints[inEdge.controlPoints.length - 1]!

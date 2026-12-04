@@ -3,6 +3,7 @@ import type { TrolleybusConfig } from '@config/index';
 import type { SimSnapshot } from '@shared/index';
 import { createDirectionalAxesGizmo } from '../debug/axes-gizmo';
 import type { RenderDisposer } from '../memory/disposer';
+import { PoleVisualAnimator } from '../trolleybus/pole-visual';
 import {
   type LoadedVehicleModel,
   type ModelDoorNode,
@@ -51,6 +52,10 @@ export class TrolleybusVisual {
   private readonly fallbackBodyGroup: THREE.Group;
   private readonly wheels: WheelVisual[] = [];
   private readonly poles: PoleVisual[] = [];
+  private readonly poleAnimators: [PoleVisualAnimator, PoleVisualAnimator] = [
+    new PoleVisualAnimator(),
+    new PoleVisualAnimator()
+  ];
   private readonly doors: DoorVisual[] = [];
   private readonly poleLengthM: number;
   private readonly leftBaseLocal = new THREE.Vector3();
@@ -401,14 +406,33 @@ export class TrolleybusVisual {
       }
     }
 
+    const interpNowS = prev.simTimeSec + (curr.simTimeSec - prev.simTimeSec) * alpha;
     for (let i = 0; i < this.poles.length; i++) {
       const pVis = this.poles[i]!;
       const pp = prev.poles[i]!;
       const cp = curr.poles[i]!;
+      const animator = this.poleAnimators[i]!;
+
+      const interpPitch = pp.pitchRad + (cp.pitchRad - pp.pitchRad) * alpha;
+      const visualPitch = animator.update(cp.contactState, interpPitch, interpNowS);
 
       this.polePrevBase.set(pp.baseWorld.x, pp.baseWorld.y, pp.baseWorld.z);
       this.poleCurrBase.set(cp.baseWorld.x, cp.baseWorld.y, cp.baseWorld.z);
       this.poleBase.lerpVectors(this.polePrevBase, this.poleCurrBase, alpha);
+
+      if (cp.contactState === 'dewired' || animator.isAnimating()) {
+        const interpYaw = pp.yawOffsetRad + (cp.yawOffsetRad - pp.yawOffsetRad) * alpha;
+        const cosP = Math.cos(visualPitch);
+        this.poleDir
+          .set(-cosP * Math.sin(interpYaw), Math.sin(visualPitch), cosP * Math.cos(interpYaw))
+          .applyQuaternion(this.interpQuat)
+          .normalize();
+        pVis.group.position.copy(this.poleBase);
+        pVis.group.quaternion.setFromUnitVectors(this.upAxis, this.poleDir);
+        pVis.rodMesh.scale.y = this.poleLengthM;
+        pVis.shoeMesh.position.set(0, this.poleLengthM, 0);
+        continue;
+      }
 
       this.polePrevShoe.set(pp.shoeWorld.x, pp.shoeWorld.y, pp.shoeWorld.z);
       this.poleCurrShoe.set(cp.shoeWorld.x, cp.shoeWorld.y, cp.shoeWorld.z);

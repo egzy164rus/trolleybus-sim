@@ -63,6 +63,12 @@ export interface StopPassengerSnapshot {
   readonly doorBlockReason: string | null;
 }
 
+export type SwitchTraversalReason =
+  | 'out_of_tolerance'
+  | 'too_slow'
+  | 'too_fast'
+  | 'no_edge';
+
 export type SimEvent =
   | {
       readonly type: 'pole_dewired';
@@ -87,6 +93,13 @@ export type SimEvent =
       readonly switchId: string;
       readonly selectedBranch: 'main' | 'branch';
       readonly success: boolean;
+    }
+  | {
+      readonly type: 'pantograph_derail';
+      readonly simTimeSec: number;
+      readonly switchNodeId: string;
+      readonly selectedEdgeId: string | null;
+      readonly reason: SwitchTraversalReason;
     }
   | {
       readonly type: 'stop_perfect';
@@ -159,6 +172,32 @@ export interface RouteSnapshot {
 
 export type SwitchPreviewDirection = 'neutral' | 'left' | 'right';
 
+export type SwitchTraversalStatus = 'ok' | 'derail' | 'locked';
+
+export interface SwitchTraversalDiagnostics {
+  readonly usedVehicleForwardFallback: boolean;
+}
+
+export type SwitchTraversalResult =
+  | {
+      readonly status: 'ok';
+      readonly selectedEdgeId: string;
+      readonly diagnostics?: SwitchTraversalDiagnostics;
+    }
+  | {
+      readonly status: 'locked';
+      readonly selectedEdgeId: string;
+      readonly diagnostics?: SwitchTraversalDiagnostics;
+    }
+  | {
+      readonly status: 'derail';
+      readonly selectedEdgeId: string | null;
+      readonly reason: SwitchTraversalReason;
+      readonly diagnostics?: SwitchTraversalDiagnostics;
+    };
+
+export type PantographDerailEvent = Extract<SimEvent, { readonly type: 'pantograph_derail' }>;
+
 export interface SwitchSnapshot {
   readonly id: string;
   readonly inApproachZone: boolean;
@@ -192,6 +231,8 @@ export interface VehicleStateSnapshot {
   readonly yawRad: number;
   readonly pitchRad: number;
   readonly rollRad: number;
+  /** Мировая позиция токоприёмника (середина башмаков поднятых штанг), м. */
+  readonly pantographWorldPos?: Vec3;
 }
 
 /**
@@ -211,4 +252,10 @@ export interface SimSnapshot {
   readonly comfort: ComfortSnapshot;
   readonly route: RouteSnapshot;
   readonly events: readonly SimEvent[];
+  /** Результат оценки прохождения ближайшей стрелки WireGraph на текущем тике (если впереди есть стрелка). */
+  readonly switchTraversal?: SwitchTraversalResult | null;
+  /** Причина последнего схода штанг на стрелке (для HUD и диагностики). */
+  readonly lastDerailReason?: SwitchTraversalReason | null;
+  /** Симуляционное время последнего схода штанг на стрелке, с. */
+  readonly lastDerailAtS?: number | null;
 }

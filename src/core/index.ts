@@ -1,9 +1,25 @@
 export { SimulationCore } from './simulation/step';
 export type { SnapshotPair } from './simulation/snapshot-buffer';
 
+export {
+  evaluateSwitchTraversal,
+  resetSwitchDerailCooldowns,
+  SwitchTraversalEvaluator
+} from './catenary/switch-traversal';
+export type {
+  EvaluateSwitchTraversalFn,
+  PantographDerailEvent,
+  SwitchTraversalDiagnostics,
+  SwitchTraversalEvalOptions,
+  SwitchTraversalInput,
+  SwitchTraversalResult,
+  SwitchTraversalStatus
+} from './catenary/switch-traversal';
+
 export type {
   CatenaryConfig,
   SimSettingsConfig,
+  SwitchTraversalConfig,
   TrolleybusConfig
 } from '@config/index';
 export type {
@@ -18,6 +34,7 @@ export type {
   SimControlCommand,
   SimEvent,
   SimSnapshot,
+  SwitchTraversalReason,
   Vec2XZ,
   Vec3,
   VehicleStateSnapshot,

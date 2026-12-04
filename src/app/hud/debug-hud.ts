@@ -8,6 +8,7 @@ export interface DebugHudCallbacks {
   readonly onToggleFullscreen: () => void;
   readonly onToggleTouchControls: () => void;
   readonly onToggleShadows: () => void;
+  readonly onToggleSound?: () => void;
   readonly onReattachPoles: () => void;
   readonly onLowerPoles: () => void;
   readonly onResetVehicle: () => void;
@@ -42,6 +43,7 @@ export class DebugHud {
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly touchBtn: HTMLButtonElement;
   private readonly shadowsBtn: HTMLButtonElement;
+  private readonly soundBtn: HTMLButtonElement;
   private dewireAlertUntilMs = 0;
   private hudVisible = true;
   private detailsOpen = false;
@@ -179,7 +181,22 @@ export class DebugHud {
     this.styleButton(this.shadowsBtn);
     this.shadowsBtn.addEventListener('click', callbacks.onToggleShadows);
 
-    extraRow.append(topDownBtn, reattachBtn, lowerBtn, this.touchBtn, this.shadowsBtn, resetBtn);
+    this.soundBtn = document.createElement('button');
+    this.soundBtn.textContent = 'Звук: вкл';
+    this.styleButton(this.soundBtn);
+    if (callbacks.onToggleSound) {
+      this.soundBtn.addEventListener('click', callbacks.onToggleSound);
+    }
+
+    extraRow.append(
+      topDownBtn,
+      reattachBtn,
+      lowerBtn,
+      this.touchBtn,
+      this.shadowsBtn,
+      this.soundBtn,
+      resetBtn
+    );
     this.detailsBox.append(orientBanner, this.detailsTelemetryEl, controlsHint, extraRow);
 
     this.root.append(topBar, this.coreTelemetryEl, this.comfortBannerEl, quickRow, this.detailsBox);
@@ -243,6 +260,10 @@ export class DebugHud {
 
   public setShadowsState(enabled: boolean): void {
     this.shadowsBtn.textContent = enabled ? 'Тени: вкл' : 'Тени: выкл';
+  }
+
+  public setSoundState(enabled: boolean): void {
+    this.soundBtn.textContent = enabled ? 'Звук: вкл' : 'Звук: выкл';
   }
 
   private toggleDetails(): void {

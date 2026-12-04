@@ -139,4 +139,48 @@ describe('config/wire-graph (schema + semantic validation)', () => {
 
     expect(() => validateWireGraphConfig(badHeight)).toThrow(ConfigValidationError);
   });
+
+  it('falls back to position(toNode) - position(switch) when branchEdge.controlPoints is [] (no NaN)', () => {
+    const emptyCp = cloneDemo();
+    const edges = emptyCp['edges'] as Array<Record<string, unknown>>;
+    const branchEdge = edges.find((e) => e['id'] === 'e_branch_left')!;
+    branchEdge['controlPoints'] = [];
+
+    expect(ajvValidate(emptyCp), JSON.stringify(ajvValidate.errors)).toBe(true);
+    expect(() => validateWireGraphConfig(emptyCp)).not.toThrow();
+
+    // И если при пустом [] поменять направление на 'right', должно упасть (toNode.x = -22 < 0 -> влево)
+    const nodes = emptyCp['nodes'] as Array<Record<string, unknown>>;
+    const sw = nodes.find((n) => n['id'] === 'n_sw_left_01')!;
+    (sw['switchConfig'] as Record<string, unknown>)['branchDirection'] = 'right';
+    expect(() => validateWireGraphConfig(emptyCp)).toThrow(ConfigValidationError);
+  });
+
+  it('uses incoming edge tangent at switch (last controlPoint) rather than fromNode chord for F', () => {
+    const curvedApproach = cloneDemo();
+    const nodes = curvedApproach['nodes'] as Array<Record<string, unknown>>;
+    const edges = curvedApproach['edges'] as Array<Record<string, unknown>>;
+
+    // Смещаем fromNode так, что хорда (switch - fromNode) = (-30, +30) дала бы противоположный знак R,
+    // но последний controlPoint подхода (0, 5.7, -60) задаёт истинную касательную по ходу движения:
+    // F = position(switch)(0,-80) - lastControlPoint(0,-60) = (0, -20) -> вектор направлен К стрелке (на север -Z).
+    const entryNode = nodes.find((n) => n['id'] === 'n_support_entry')!;
+    entryNode['position'] = { x: 30, y: 5.7, z: -110 };
+
+    const inEdge = edges.find((e) => e['id'] === 'e_entry_to_switch')!;
+    inEdge['controlPoints'] = [{ x: 0, y: 5.7, z: -60 }];
+
+    expect(ajvValidate(curvedApproach), JSON.stringify(ajvValidate.errors)).toBe(true);
+    expect(() => validateWireGraphConfig(curvedApproach)).not.toThrow();
+
+    // При ошибочном 'right' валидатор должен отклонить
+    const sw = nodes.find((n) => n['id'] === 'n_sw_left_01')!;
+    (sw['switchConfig'] as Record<string, unknown>)['branchDirection'] = 'right';
+    expect(() => validateWireGraphConfig(curvedApproach)).toThrow(ConfigValidationError);
+
+    // Если ветка уходит в +X (+3.5, 5.7, -92) при том же F = (0, -20) К стрелке, это правый поворот ('right')
+    const branchEdge = edges.find((e) => e['id'] === 'e_branch_left')!;
+    branchEdge['controlPoints'] = [{ x: 3.5, y: 5.7, z: -92 }];
+    expect(() => validateWireGraphConfig(curvedApproach)).not.toThrow();
+  });
 });

@@ -5,7 +5,12 @@ import type {
   StopsConfig,
   TrolleybusConfig
 } from '@config/index';
-import type { SimControlCommand } from '@shared/index';
+import type {
+  PantographDerailEvent,
+  PoleDewireReason,
+  SimControlCommand,
+  SwitchTraversalReason
+} from '@shared/index';
 import { StraightWireModel } from '../catenary/wire-model';
 import { StopsAndDoorsSubsystem } from '../passenger/stops-doors';
 import { RapierVehicleAdapter } from '../physics/rapier-vehicle';
@@ -44,6 +49,8 @@ export class SimulationCore {
   private currentPassengerMassKg: number;
   private prevForwardSpeedMps = 0;
   private prevLongitudinalAccelMps2 = 0;
+  private lastDerailReason: SwitchTraversalReason | null = null;
+  private lastDerailAtS: number | null = null;
 
   public constructor(
     vehicleCfg: TrolleybusConfig,
@@ -175,6 +182,40 @@ export class SimulationCore {
 
   public getSnapshots(): SnapshotPair {
     return this.snapshots.getSnapshots();
+  }
+
+  public getLastDerailReason(): SwitchTraversalReason | null {
+    return this.lastDerailReason;
+  }
+
+  public getLastDerailAtS(): number | null {
+    return this.lastDerailAtS;
+  }
+
+  /**
+   * Применяет физический эффект схода токоприёмников на стрелке WireGraph:
+   * - переводит обе штанги в contactState = 'dewired' (идемпотентно);
+   * - обнуляет тягу (throttle игнорируется до повторной постановки штанг);
+   * - фиксирует lastDerailReason и lastDerailAtS (для HUD и кулдауна);
+   * - не изменяет скорость и позицию ТС (сохраняется инерция движения накатом).
+   */
+  public applyPantographDerail(event: PantographDerailEvent): void {
+    const poleReason: PoleDewireReason =
+      event.reason === 'no_edge' ? 'wire_gap' : 'wrong_switch_direction';
+    const curr = this.snapshots.getCurrMutable();
+
+    this.leftPole.forceDewire(poleReason, curr.poles[0]);
+    this.rightPole.forceDewire(poleReason, curr.poles[1]);
+
+    this.drivetrain.setTractionPower(false);
+    curr.vehicle.hasTractionPower = false;
+    curr.vehicle.motorTorqueNm = 0;
+    curr.vehicle.regenBrakeTorqueNm = 0;
+
+    this.lastDerailReason = event.reason;
+    this.lastDerailAtS = event.simTimeSec;
+    curr.lastDerailReason = event.reason;
+    curr.lastDerailAtS = event.simTimeSec;
   }
 
   public step(
@@ -372,8 +413,47 @@ export class SimulationCore {
 
       // Тяга есть только когда ОБЕ штанги на проводах (+ и - цепь троллейбуса).
       this.drivetrain.setTractionPower(this.leftPole.isOnWire() && this.rightPole.isOnWire());
+
+      // Обновляем мировую позицию токоприёмника из реальной физики башмаков только при наличии контакта ('on_wire'), без аллокаций.
+      const leftOnWire = curr.poles[0].contactState === 'on_wire';
+      const rightOnWire = curr.poles[1].contactState === 'on_wire';
+      if (leftOnWire && rightOnWire) {
+        curr.vehicle._pantographBuf.x =
+          (curr.poles[0].shoeWorld.x + curr.poles[1].shoeWorld.x) * 0.5;
+        curr.vehicle._pantographBuf.y =
+          (curr.poles[0].shoeWorld.y + curr.poles[1].shoeWorld.y) * 0.5;
+        curr.vehicle._pantographBuf.z =
+          (curr.poles[0].shoeWorld.z + curr.poles[1].shoeWorld.z) * 0.5;
+        curr.vehicle.pantographWorldPos = curr.vehicle._pantographBuf;
+      } else if (leftOnWire) {
+        curr.vehicle._pantographBuf.x = curr.poles[0].shoeWorld.x;
+        curr.vehicle._pantographBuf.y = curr.poles[0].shoeWorld.y;
+        curr.vehicle._pantographBuf.z = curr.poles[0].shoeWorld.z;
+        curr.vehicle.pantographWorldPos = curr.vehicle._pantographBuf;
+      } else if (rightOnWire) {
+        curr.vehicle._pantographBuf.x = curr.poles[1].shoeWorld.x;
+        curr.vehicle._pantographBuf.y = curr.poles[1].shoeWorld.y;
+        curr.vehicle._pantographBuf.z = curr.poles[1].shoeWorld.z;
+        curr.vehicle.pantographWorldPos = curr.vehicle._pantographBuf;
+      } else if (
+        curr.poles[0].contactState === 'stowed' &&
+        curr.poles[1].contactState === 'stowed'
+      ) {
+        curr.vehicle.pantographWorldPos = undefined;
+      }
+    } else {
+      curr.poles[0].contactState = this.leftPole.getState();
+      curr.poles[1].contactState = this.rightPole.getState();
+      if (
+        curr.poles[0].contactState === 'stowed' &&
+        curr.poles[1].contactState === 'stowed'
+      ) {
+        curr.vehicle.pantographWorldPos = undefined;
+      }
     }
 
+    curr.lastDerailReason = this.lastDerailReason;
+    curr.lastDerailAtS = this.lastDerailAtS;
     curr.vehicle.longitudinalAccelMps2 = longitudinalAccel;
     curr.vehicle.longitudinalJerkMps3 = longitudinalJerk;
     curr.vehicle.lateralAccelMps2 = lateralAccel;

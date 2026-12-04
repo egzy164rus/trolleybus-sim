@@ -60,7 +60,35 @@
       "properties": {
         "shadowsEnabled": { "type": "boolean" },
         "shadowMapSize": { "type": "integer", "enum": [512, 1024, 2048, 4096] },
-        "shadowMapType": { "type": "string", "enum": ["basic", "pcf", "auto"] }
+        "shadowMapType": { "type": "string", "enum": ["basic", "pcf", "auto"] },
+        "debugWireGraph": { "type": "boolean" }
+      }
+    },
+    "switchTraversal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lateralToleranceM",
+        "branchSelectThresholdM",
+        "minSpeedMps",
+        "maxSpeedMps",
+        "derailCooldownS"
+      ],
+      "properties": {
+        "lateralToleranceM": { "type": "number", "exclusiveMinimum": 0 },
+        "branchSelectThresholdM": { "type": "number", "exclusiveMinimum": 0 },
+        "minSpeedMps": { "type": "number", "minimum": 0 },
+        "maxSpeedMps": { "type": "number", "exclusiveMinimum": 0 },
+        "lockDistanceM": { "type": "number", "minimum": 0 },
+        "derailCooldownS": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "sound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" }
       }
     }
   }

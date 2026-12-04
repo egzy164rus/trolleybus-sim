@@ -4,7 +4,8 @@ import type {
   CatenaryConfig,
   SimSettingsConfig,
   StopsConfig,
-  TrolleybusConfig
+  TrolleybusConfig,
+  WireGraph
 } from '@config/index';
 import type { Side, SimSnapshot } from '@shared/index';
 import {
@@ -20,6 +21,7 @@ import { TrolleybusVisual } from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createGroundMesh } from './world/ground-mesh';
 import { createStopsMesh } from './world/stops-mesh';
+import { createWireGraphDebugMesh } from './world/wire-graph-debug-mesh';
 
 /**
  * Единая точка входа слоя render.
@@ -39,6 +41,7 @@ export class TrolleybusRenderer {
   private readonly groundGroup: THREE.Group;
   private readonly catenaryVisual: CatenaryVisual | null = null;
   private readonly stopsGroup: THREE.Group | null = null;
+  private readonly wireGraphDebugGroup: THREE.Group | null = null;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private shadowsEnabled: boolean;
@@ -48,7 +51,8 @@ export class TrolleybusRenderer {
     vehicleCfg: TrolleybusConfig,
     simSettings: SimSettingsConfig,
     catenaryCfg?: CatenaryConfig,
-    stopsCfg?: StopsConfig
+    stopsCfg?: StopsConfig,
+    wireGraphCfg?: WireGraph
   ) {
     this.scene.background = new THREE.Color(0xc5dcf0);
     this.scene.fog = new THREE.Fog(0xd8e6f2, 130, 440);
@@ -132,6 +136,11 @@ export class TrolleybusRenderer {
     if (stopsCfg) {
       this.stopsGroup = createStopsMesh(stopsCfg, simSettings.groundY, this.disposer);
       this.scene.add(this.stopsGroup);
+    }
+
+    if (simSettings.graphics?.debugWireGraph === true && wireGraphCfg) {
+      this.wireGraphDebugGroup = createWireGraphDebugMesh(wireGraphCfg, this.disposer);
+      this.scene.add(this.wireGraphDebugGroup);
     }
 
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
@@ -286,6 +295,18 @@ export class TrolleybusRenderer {
   public getStopPositionX(stopId: string): number {
     const obj = this.stopsGroup?.getObjectByName(`stop-${stopId}`);
     return obj ? obj.position.x : Number.NaN;
+  }
+
+  public getWireGraphDebugGroup(): THREE.Group | null {
+    return this.wireGraphDebugGroup;
+  }
+
+  public getSceneChildCount(): number {
+    return this.scene.children.length;
+  }
+
+  public getTrackedResourceCount(): number {
+    return this.disposer.getCount();
   }
 
   public dispose(): void {

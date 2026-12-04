@@ -8,6 +8,8 @@ import type {
   SimSnapshot,
   StopAccuracyResult,
   SwitchPreviewDirection,
+  SwitchTraversalReason,
+  SwitchTraversalResult,
   WheelSnapshot
 } from '@shared/index';
 
@@ -127,6 +129,8 @@ export interface MutableVehicleStateSnapshot {
   yawRad: number;
   pitchRad: number;
   rollRad: number;
+  pantographWorldPos?: MutableVec3 | undefined;
+  readonly _pantographBuf: MutableVec3;
 }
 
 export interface MutableSimSnapshot {
@@ -141,6 +145,9 @@ export interface MutableSimSnapshot {
   comfort: MutableComfortSnapshot;
   route: MutableRouteSnapshot;
   events: SimEvent[];
+  switchTraversal: SwitchTraversalResult | null;
+  lastDerailReason: SwitchTraversalReason | null;
+  lastDerailAtS: number | null;
 }
 
 export interface SnapshotPair {
@@ -214,7 +221,9 @@ function createEmptySnapshot(
       pneumaticBrakePressureBar: 0,
       yawRad: 0,
       pitchRad: 0,
-      rollRad: 0
+      rollRad: 0,
+      pantographWorldPos: undefined,
+      _pantographBuf: { x: 0, y: 0, z: 0 }
     },
     poles: [createEmptyPole('left'), createEmptyPole('right')],
     wheels,
@@ -262,7 +271,10 @@ function createEmptySnapshot(
       totalPassengersServed: 0,
       finalGrade: 'A'
     },
-    events: []
+    events: [],
+    switchTraversal: null,
+    lastDerailReason: null,
+    lastDerailAtS: null
   };
 }
 
@@ -299,6 +311,12 @@ function copySnapshotInto(dst: MutableSimSnapshot, src: MutableSimSnapshot): voi
   dv.yawRad = sv.yawRad;
   dv.pitchRad = sv.pitchRad;
   dv.rollRad = sv.rollRad;
+  if (sv.pantographWorldPos) {
+    copyVec3(dv._pantographBuf, sv.pantographWorldPos);
+    dv.pantographWorldPos = dv._pantographBuf;
+  } else {
+    dv.pantographWorldPos = undefined;
+  }
 
   for (let i = 0; i < 2; i++) {
     const dp = dst.poles[i]!;
@@ -396,6 +414,9 @@ function copySnapshotInto(dst: MutableSimSnapshot, src: MutableSimSnapshot): voi
   for (let i = 0; i < src.events.length; i++) {
     dst.events.push(src.events[i]!);
   }
+  dst.switchTraversal = src.switchTraversal;
+  dst.lastDerailReason = src.lastDerailReason;
+  dst.lastDerailAtS = src.lastDerailAtS;
 }
 
 /**
@@ -425,6 +446,10 @@ export class DoubleSnapshotBuffer {
 
   /** Инициализация обоих буферов начальным состоянием (tick = 0). */
   public getCurrForInit(): MutableSimSnapshot {
+    return this.currBuf;
+  }
+
+  public getCurrMutable(): MutableSimSnapshot {
     return this.currBuf;
   }
 

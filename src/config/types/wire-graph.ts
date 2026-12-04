@@ -56,9 +56,9 @@ export interface FeedNodeConfig {
 export interface WireNode {
   readonly id: string;
   readonly type: WireNodeType;
-  /** Мировые координаты (север = −Z, восток = +X, вверх = +Y). */
+  /** Мировые координаты (север = −Z, восток = +X, вверх = +Y; position.y — мировая Y-координата). */
   readonly position: WorldVec3;
-  /** Высота подвески контактной сети над уровнем дороги groundY, м. */
+  /** Высота подвески контактной сети над уровнем дороги: suspensionHeightM = position.y − groundY, м. */
   readonly suspensionHeightM: number;
   /** Идентификатор зоны питания (для section_insulator — всегда upstream-зона). */
   readonly feedZoneId: string;

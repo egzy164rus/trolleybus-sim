@@ -1,5 +1,6 @@
 import type { SimSettingsConfig } from '../types/sim-settings';
 import {
+  assertFiniteNonNegative,
   assertFiniteNumber,
   assertFinitePositive,
   ConfigValidationError,
@@ -79,6 +80,75 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       if (type !== 'basic' && type !== 'pcf' && type !== 'auto') {
         issues.push("graphics.shadowMapType должен быть 'basic', 'pcf' или 'auto'");
       }
+      if (graphics['debugWireGraph'] !== undefined && typeof graphics['debugWireGraph'] !== 'boolean') {
+        issues.push('graphics.debugWireGraph должен быть boolean');
+      }
+    }
+  }
+
+  const switchTraversal = raw['switchTraversal'];
+  if (switchTraversal !== undefined) {
+    if (!isRecord(switchTraversal)) {
+      issues.push('switchTraversal должен быть объектом');
+    } else {
+      const tolOk = assertFinitePositive(
+        switchTraversal['lateralToleranceM'],
+        'switchTraversal.lateralToleranceM',
+        issues
+      );
+      const branchThreshOk = assertFinitePositive(
+        switchTraversal['branchSelectThresholdM'],
+        'switchTraversal.branchSelectThresholdM',
+        issues
+      );
+      if (
+        tolOk &&
+        branchThreshOk &&
+        (switchTraversal['branchSelectThresholdM'] as number) >=
+          (switchTraversal['lateralToleranceM'] as number)
+      ) {
+        issues.push(
+          'switchTraversal.branchSelectThresholdM должен быть строго меньше switchTraversal.lateralToleranceM'
+        );
+      }
+      const minSpeedOk = assertFiniteNonNegative(
+        switchTraversal['minSpeedMps'],
+        'switchTraversal.minSpeedMps',
+        issues
+      );
+      const maxSpeedOk = assertFinitePositive(
+        switchTraversal['maxSpeedMps'],
+        'switchTraversal.maxSpeedMps',
+        issues
+      );
+      if (
+        minSpeedOk &&
+        maxSpeedOk &&
+        (switchTraversal['maxSpeedMps'] as number) <= (switchTraversal['minSpeedMps'] as number)
+      ) {
+        issues.push('switchTraversal.maxSpeedMps должен быть строго больше switchTraversal.minSpeedMps');
+      }
+      if (switchTraversal['lockDistanceM'] !== undefined) {
+        assertFiniteNonNegative(
+          switchTraversal['lockDistanceM'],
+          'switchTraversal.lockDistanceM',
+          issues
+        );
+      }
+      assertFinitePositive(
+        switchTraversal['derailCooldownS'],
+        'switchTraversal.derailCooldownS',
+        issues
+      );
+    }
+  }
+
+  const sound = raw['sound'];
+  if (sound !== undefined) {
+    if (!isRecord(sound)) {
+      issues.push('sound должен быть объектом');
+    } else if (typeof sound['enabled'] !== 'boolean') {
+      issues.push('sound.enabled должен быть boolean');
     }
   }
 
@@ -86,5 +156,12 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     throw new ConfigValidationError('sim-settings', issues);
   }
 
-  return raw as unknown as SimSettingsConfig;
+  const parsed = raw as unknown as SimSettingsConfig;
+  if (parsed.sound === undefined) {
+    return {
+      ...parsed,
+      sound: { enabled: true }
+    };
+  }
+  return parsed;
 }

@@ -13,6 +13,10 @@ export class RenderDisposer {
     return resource;
   }
 
+  public getCount(): number {
+    return this.resources.size;
+  }
+
   public disposeAll(): void {
     for (const resource of this.resources) {
       resource.dispose();

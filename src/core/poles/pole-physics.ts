@@ -126,6 +126,28 @@ export class PoleSimulation {
     return this.contactState;
   }
 
+  /**
+   * Идемпотентный принудительный сброс штанги в состояние 'dewired' (например, при сходе на стрелке WireGraph).
+   */
+  public forceDewire(reason: PoleDewireReason, snapshotOut?: MutablePoleSnapshot): boolean {
+    if (this.contactState === 'dewired') {
+      if (snapshotOut && snapshotOut.contactState !== 'dewired') {
+        snapshotOut.contactState = 'dewired';
+        snapshotOut.contactForceN = 0;
+        snapshotOut.wireId = null;
+      }
+      return false;
+    }
+    this.dewire(reason, null);
+    if (snapshotOut) {
+      snapshotOut.contactState = 'dewired';
+      snapshotOut.lastDewireReason = reason;
+      snapshotOut.contactForceN = 0;
+      snapshotOut.wireId = null;
+    }
+    return true;
+  }
+
   private computeLocalShoeFromAngles(
     yawOffsetRad: number,
     pitchRad: number
