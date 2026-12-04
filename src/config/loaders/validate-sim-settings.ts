@@ -251,6 +251,15 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     }
   }
 
+  const vehicleRaw = raw['vehicle'];
+  if (vehicleRaw !== undefined) {
+    if (!isRecord(vehicleRaw)) {
+      issues.push('vehicle должен быть объектом');
+    } else if (vehicleRaw['model'] !== 'ziu9' && vehicleRaw['model'] !== 'sinara') {
+      issues.push("vehicle.model должен быть 'ziu9' или 'sinara'");
+    }
+  }
+
   if (issues.length > 0) {
     throw new ConfigValidationError('sim-settings', issues);
   }
@@ -276,6 +285,7 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     ...parsed,
     ...(normalizedGraphics ? { graphics: normalizedGraphics } : {}),
     ...(normalizedSwitchTraversal ? { switchTraversal: normalizedSwitchTraversal } : {}),
-    sound: parsed.sound ?? { enabled: true }
+    sound: parsed.sound ?? { enabled: true },
+    vehicle: parsed.vehicle ?? { model: 'ziu9' }
   };
 }

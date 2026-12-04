@@ -64,6 +64,12 @@ export interface SoundConfig {
   readonly enabled: boolean;
 }
 
+export type VehicleModelSetting = 'ziu9' | 'sinara';
+
+export interface VehicleVisualSettingsConfig {
+  readonly model: VehicleModelSetting;
+}
+
 export interface SimSettingsConfig {
   /** Частота фиксированного шага симуляции (120..240 Гц). */
   readonly fixedHz: number;
@@ -77,4 +83,5 @@ export interface SimSettingsConfig {
   readonly graphics?: GraphicsSettingsConfig;
   readonly switchTraversal?: SwitchTraversalConfig;
   readonly sound?: SoundConfig;
+  readonly vehicle?: VehicleVisualSettingsConfig;
 }

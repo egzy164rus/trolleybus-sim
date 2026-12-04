@@ -7,6 +7,8 @@ const CYCLE_CAMERA_MODES: readonly CameraMode[] = ['chase', 'free-look', 'cockpi
 
 export const CAMERA_MIN_PITCH_RAD = (-5 * Math.PI) / 180;
 export const CAMERA_MAX_PITCH_RAD = (70 * Math.PI) / 180;
+export const CAMERA_COCKPIT_MAX_YAW_RAD = (80 * Math.PI) / 180;
+export const CAMERA_COCKPIT_MAX_PITCH_RAD = (40 * Math.PI) / 180;
 export const CAMERA_MIN_DISTANCE_M = 5;
 export const CAMERA_MAX_DISTANCE_M = 40;
 export const CAMERA_AUTO_RETURN_DELAY_S = 3.5;
@@ -42,6 +44,10 @@ export class CameraRig {
   private currentPitchRad = DEFAULT_CHASE_PITCH_RAD;
   private targetDistanceM = DEFAULT_CHASE_DISTANCE_M;
   private currentDistanceM = DEFAULT_CHASE_DISTANCE_M;
+  private targetCockpitYawRad = 0;
+  private currentCockpitYawRad = 0;
+  private targetCockpitPitchRad = 0;
+  private currentCockpitPitchRad = 0;
   private idleMovingSec = 0;
   private hasUserOrbit = false;
   private lastStepTimeS = 0;
@@ -77,6 +83,8 @@ export class CameraRig {
     this.mode = mode;
     if (mode === 'chase' && !this.hasUserOrbit) {
       this.resetOrbitTargets();
+    } else if (mode === 'cockpit') {
+      this.resetCockpitLook();
     }
   }
 
@@ -88,8 +96,17 @@ export class CameraRig {
       this.hasUserOrbit = false;
       this.idleMovingSec = 0;
       this.resetOrbitTargets();
+    } else if (next === 'cockpit') {
+      this.resetCockpitLook();
     }
     return next;
+  }
+
+  public resetCockpitLook(): void {
+    this.targetCockpitYawRad = 0;
+    this.currentCockpitYawRad = 0;
+    this.targetCockpitPitchRad = 0;
+    this.currentCockpitPitchRad = 0;
   }
 
   public resetOrbitTargets(): void {
@@ -99,7 +116,20 @@ export class CameraRig {
   }
 
   public applyOrbitDelta(deltaYawRad: number, deltaPitchRad: number): void {
-    if (this.mode === 'cockpit' || this.mode === 'top-down') return;
+    if (this.mode === 'top-down') return;
+    if (this.mode === 'cockpit') {
+      this.targetCockpitYawRad = clamp(
+        this.targetCockpitYawRad + deltaYawRad,
+        -CAMERA_COCKPIT_MAX_YAW_RAD,
+        CAMERA_COCKPIT_MAX_YAW_RAD
+      );
+      this.targetCockpitPitchRad = clamp(
+        this.targetCockpitPitchRad - deltaPitchRad,
+        -CAMERA_COCKPIT_MAX_PITCH_RAD,
+        CAMERA_COCKPIT_MAX_PITCH_RAD
+      );
+      return;
+    }
     this.targetYawOffsetRad += deltaYawRad;
     this.targetPitchRad = clamp(
       this.targetPitchRad + deltaPitchRad,
@@ -132,6 +162,16 @@ export class CameraRig {
       pitchRad: this.currentPitchRad,
       distanceM: this.currentDistanceM,
       hasUserOrbit: this.hasUserOrbit
+    };
+  }
+
+  public getCockpitLookState(): {
+    readonly yawRad: number;
+    readonly pitchRad: number;
+  } {
+    return {
+      yawRad: this.currentCockpitYawRad,
+      pitchRad: this.currentCockpitPitchRad
     };
   }
 
@@ -169,6 +209,8 @@ export class CameraRig {
     this.currentYawOffsetRad += (this.targetYawOffsetRad - this.currentYawOffsetRad) * smooth;
     this.currentPitchRad += (this.targetPitchRad - this.currentPitchRad) * smooth;
     this.currentDistanceM += (this.targetDistanceM - this.currentDistanceM) * smooth;
+    this.currentCockpitYawRad += (this.targetCockpitYawRad - this.currentCockpitYawRad) * smooth;
+    this.currentCockpitPitchRad += (this.targetCockpitPitchRad - this.currentCockpitPitchRad) * smooth;
   }
 
   public update(
@@ -202,6 +244,12 @@ export class CameraRig {
       this.rotatedOffset.copy(this.driverSeat).applyQuaternion(vehicleQuat);
       this.worldPos.copy(vehiclePos).add(this.rotatedOffset);
 
+      const cosP = Math.cos(this.currentCockpitPitchRad);
+      this.cockpitTargetOffset.set(
+        -Math.sin(this.currentCockpitYawRad) * cosP * 25.0,
+        -0.1 + Math.sin(this.currentCockpitPitchRad) * 25.0,
+        -Math.cos(this.currentCockpitYawRad) * cosP * 25.0
+      );
       this.rotatedOffset
         .copy(this.driverSeat)
         .add(this.cockpitTargetOffset)

@@ -1,4 +1,4 @@
-import type { CameraMode, TurnSignalState } from '@render/index';
+import type { CameraMode, TurnSignalState, VehicleModelType } from '@render/index';
 import type { PoleDewireReason, SimSnapshot } from '@shared/index';
 
 export interface DebugHudCallbacks {
@@ -13,6 +13,8 @@ export interface DebugHudCallbacks {
   readonly onToggleWipers?: () => void;
   readonly onToggleTurnSignalLeft?: () => void;
   readonly onToggleTurnSignalRight?: () => void;
+  readonly onToggleModel?: () => VehicleModelType;
+  readonly onTestSound?: () => void;
   readonly onReattachPoles: () => void;
   readonly onLowerPoles?: () => void;
   readonly onResetVehicle: () => void;
@@ -343,6 +345,8 @@ export class DebugHud {
   private readonly lowerPolesBtn: HTMLButtonElement | null = null;
   private readonly toggleTouchBtn: HTMLButtonElement | null = null;
   private readonly toggleShadowsBtn: HTMLButtonElement | null = null;
+  private readonly toggleModelBtn: HTMLButtonElement | null = null;
+  private readonly testSoundBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureEl: HTMLDivElement | null = null;
 
@@ -550,6 +554,17 @@ export class DebugHud {
       this.toggleShadowsBtn = this.makeDebugButton('Тени: ВКЛ', () =>
         callbacks.onToggleShadows?.()
       );
+      this.toggleModelBtn = this.makeDebugButton('Модель: ЗиУ-9', () => {
+        const next = callbacks.onToggleModel?.();
+        if (next) {
+          this.setVehicleModelState(next);
+        }
+      });
+      this.toggleModelBtn.dataset.hudControl = 'toggle-model';
+      this.testSoundBtn = this.makeDebugButton('Проверить звук', () =>
+        callbacks.onTestSound?.()
+      );
+      this.testSoundBtn.dataset.hudControl = 'test-sound';
       this.roadsideMeasureBtn = this.makeDebugButton('Замер 60 сек', () => {
         if (this.roadsideTracker.getState() !== 'running') {
           this.roadsideTracker.startMeasurement(performance.now());
@@ -566,6 +581,8 @@ export class DebugHud {
         this.lowerPolesBtn,
         this.toggleTouchBtn,
         this.toggleShadowsBtn,
+        this.toggleModelBtn,
+        this.testSoundBtn,
         this.roadsideMeasureBtn
       );
 
@@ -679,6 +696,12 @@ export class DebugHud {
 
   public setSoundState(enabled: boolean): void {
     this.soundBtn.style.opacity = enabled ? '1' : '0.45';
+  }
+
+  public setVehicleModelState(model: VehicleModelType): void {
+    if (this.toggleModelBtn) {
+      this.toggleModelBtn.textContent = model === 'sinara' ? 'Модель: Синара' : 'Модель: ЗиУ-9';
+    }
   }
 
   public toggleVisible(): boolean {

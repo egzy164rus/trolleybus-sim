@@ -42,5 +42,8 @@
   },
   "sound": {
     "enabled": true
+  },
+  "vehicle": {
+    "model": "ziu9"
   }
 }

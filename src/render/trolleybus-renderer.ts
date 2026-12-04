@@ -20,7 +20,7 @@ import { CameraController } from './camera/camera-controller';
 import { type CameraMode, CameraRig } from './camera/camera-rig';
 import { createDirectionalAxesGizmo } from './debug/axes-gizmo';
 import { RenderDisposer } from './memory/disposer';
-import { type TurnSignalState, TrolleybusVisual } from './vehicle/trolleybus-mesh';
+import { type TurnSignalState, TrolleybusVisual, type VehicleModelType } from './vehicle/trolleybus-mesh';
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createCityRoadMesh } from './world/city-road-renderer';
 import { createCityZoneMesh } from './world/city-zone-renderer';
@@ -185,7 +185,11 @@ export class TrolleybusRenderer {
     worldGizmo.position.set(-3.5, simSettings.groundY + 0.04, 0);
     this.scene.add(worldGizmo);
 
-    this.vehicleVisual = new TrolleybusVisual(vehicleCfg, this.disposer);
+    this.vehicleVisual = new TrolleybusVisual(
+      vehicleCfg,
+      this.disposer,
+      simSettings.vehicle?.model ?? 'ziu9'
+    );
     this.scene.add(this.vehicleVisual.root);
 
     this.cameraRig = new CameraRig(this.camera, vehicleCfg, simSettings.groundY);
@@ -239,6 +243,32 @@ export class TrolleybusRenderer {
 
   public toggleWipers(): boolean {
     return this.vehicleVisual.setWipersEnabled(!this.vehicleVisual.isWipersEnabled());
+  }
+
+  public getVehicleModelType(): VehicleModelType {
+    return this.vehicleVisual.getVehicleModelType();
+  }
+
+  public setVehicleModel(type: VehicleModelType): VehicleModelType {
+    return this.vehicleVisual.setVehicleModel(type);
+  }
+
+  public toggleVehicleModel(): VehicleModelType {
+    const next: VehicleModelType =
+      this.vehicleVisual.getVehicleModelType() === 'ziu9' ? 'sinara' : 'ziu9';
+    return this.vehicleVisual.setVehicleModel(next);
+  }
+
+  public getDoorLeafCount(): number {
+    return this.vehicleVisual.getDoorLeafCount();
+  }
+
+  public getDoorLeafLocalZ(leafIdx: number): number {
+    return this.vehicleVisual.getDoorLeafLocalZ(leafIdx);
+  }
+
+  public getSteeringWheelAngleRad(): number {
+    return this.vehicleVisual.getSteeringWheelAngleRad();
   }
 
   public getScene(): THREE.Scene {

@@ -105,6 +105,14 @@
       "properties": {
         "enabled": { "type": "boolean" }
       }
+    },
+    "vehicle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model"],
+      "properties": {
+        "model": { "type": "string", "enum": ["ziu9", "sinara"] }
+      }
     }
   }
 }

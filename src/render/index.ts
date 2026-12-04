@@ -11,6 +11,8 @@ export {
 export {
   CAMERA_AUTO_RETURN_DELAY_S,
   CAMERA_AUTO_RETURN_MIN_SPEED_KMH,
+  CAMERA_COCKPIT_MAX_PITCH_RAD,
+  CAMERA_COCKPIT_MAX_YAW_RAD,
   CAMERA_MAX_DISTANCE_M,
   CAMERA_MAX_PITCH_RAD,
   CAMERA_MIN_DISTANCE_M,
@@ -18,7 +20,7 @@ export {
   type CameraMode,
   CameraRig
 } from './camera/camera-rig';
-export type { TurnSignalState } from './vehicle/trolleybus-mesh';
+export type { TurnSignalState, VehicleModelType } from './vehicle/trolleybus-mesh';
 export {
   DERAIL_REASON_MESSAGES,
   DERAIL_TOAST_DURATION_S,

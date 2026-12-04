@@ -26,7 +26,9 @@ export type {
   ShadowMapTypeSetting,
   SimSettingsConfig,
   SoundConfig,
-  SwitchTraversalConfig
+  SwitchTraversalConfig,
+  VehicleModelSetting,
+  VehicleVisualSettingsConfig
 } from './types/sim-settings';
 export type {
   RoadsideCategory,

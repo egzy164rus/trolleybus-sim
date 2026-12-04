@@ -305,8 +305,9 @@ describe('Phase 15.D HUD, lighting, wipers, and Orbit Camera', () => {
       expect(pointLights.length).toBeGreaterThanOrEqual(1);
       expect(scene.getObjectByName('windshield-wiper-left')).toBeDefined();
       expect(scene.getObjectByName('windshield-wiper-right')).toBeDefined();
-      expect(scene.getObjectByName('turn-signal-front-left')).toBeDefined();
-      expect(scene.getObjectByName('turn-signal-rear-right')).toBeDefined();
+      // В Phase 15.E квадратные накладки поверх кузова удалены: свет и поворотники управляются через emissive самой модели.
+      expect(scene.getObjectByName('turn-signal-front-left')).toBeUndefined();
+      expect(scene.getObjectByName('turn-signal-rear-right')).toBeUndefined();
 
       expect(renderer.isHeadlightsEnabled()).toBe(true);
       expect(renderer.toggleHeadlights()).toBe(false);
@@ -317,6 +318,11 @@ describe('Phase 15.D HUD, lighting, wipers, and Orbit Camera', () => {
       renderer.setTurnSignalState('left');
       expect(renderer.getTurnSignalState()).toBe('left');
       expect(renderer.toggleWipers()).toBe(true);
+
+      // Проверяем поворотники и фары на встроенной модели «Синара»
+      expect(renderer.setVehicleModel('sinara')).toBe('sinara');
+      expect(scene.getObjectByName('sinara-turn-front-left')).toBeDefined();
+      expect(scene.getObjectByName('sinara-turn-rear-right')).toBeDefined();
 
       core.step(IDLE_CMD);
       const { prev, curr } = core.getSnapshots();

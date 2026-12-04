@@ -9,8 +9,10 @@ import {
   type ModelDoorNode,
   loadVehicleModel
 } from './model-loader';
+import { buildProceduralSinaraModel } from './procedural-sinara';
 
 export type TurnSignalState = 'off' | 'left' | 'right' | 'hazard';
+export type VehicleModelType = 'ziu9' | 'sinara';
 
 interface WheelVisual {
   readonly id: string;
@@ -44,9 +46,9 @@ interface DoorVisual {
 const DEFAULT_MODEL_URL = './models/trolleybus.glb';
 
 /**
- * 3D-представление троллейбуса (построено строго по TrolleybusConfig, без хардкодов).
- * При успешной загрузке public/models/trolleybus.glb заменяет серые примитивы на 3D-модель
- * с привязкой колёс/дверей к физике, а также добавляет фары, свет кабины, поворотники и дворники.
+ * 3D-представление троллейбуса с поддержкой двух моделей:
+ * - 'ziu9': доработанная GLB-модель ЗиУ-682 (5 створок дверей, поворотный руль Object_6, фары/поворотники по бортам);
+ * - 'sinara': процедурная обтекаемая модель «Синара» (ExtrudeGeometry, скруглённая крыша, 6 створок дверей, руль TorusGeometry, круглые фары).
  */
 export class TrolleybusVisual {
   public readonly root: THREE.Group;
@@ -62,14 +64,16 @@ export class TrolleybusVisual {
   private readonly poleLengthM: number;
   private readonly leftBaseLocal = new THREE.Vector3();
   private readonly rightBaseLocal = new THREE.Vector3();
+  private readonly defaultLeftHeadlightPos = new THREE.Vector3();
+  private readonly defaultRightHeadlightPos = new THREE.Vector3();
 
-  // Световое оборудование и дворники
+  // Световое оборудование и дворники (без примитивных наклеенных квадратиков!)
   private readonly headlightSpots: THREE.SpotLight[] = [];
-  private readonly headlightMat: THREE.MeshStandardMaterial;
   private readonly cabinLight: THREE.PointLight;
-  private readonly leftTurnMat: THREE.MeshStandardMaterial;
-  private readonly rightTurnMat: THREE.MeshStandardMaterial;
   private readonly wiperPivots: THREE.Group[] = [];
+  private readonly wiperGroup: THREE.Group;
+  private readonly frontZ: number;
+  private readonly floorHeight: number;
   private readonly readyPromise: Promise<void>;
 
   private headlightsEnabled = true;
@@ -78,10 +82,15 @@ export class TrolleybusVisual {
   private wiperAngleRad = 0.08;
   private wiperLastUpdateMs = 0;
   private wiperPhaseRad = 0;
+  private lastSteeringAngleApplied = 0;
 
-  private loadedModel: LoadedVehicleModel | null = null;
+  private requestedModelType: VehicleModelType;
+  private ziuModel: LoadedVehicleModel | null = null;
+  private readonly sinaraModel: LoadedVehicleModel;
+  private activeModel: LoadedVehicleModel | null = null;
   private readonly modelWheels: BoundModelWheel[] = [];
   private readonly modelDoors: ModelDoorNode[] = [];
+  private readonly doorSmoothRatios: number[] = [0, 0, 0];
   private disposed = false;
 
   // Преаллоцированные scratch-объекты (0 аллокаций в update()).
@@ -107,7 +116,12 @@ export class TrolleybusVisual {
     Math.PI * 0.48
   );
 
-  public constructor(cfg: TrolleybusConfig, disposer: RenderDisposer) {
+  public constructor(
+    cfg: TrolleybusConfig,
+    disposer: RenderDisposer,
+    initialModelType: VehicleModelType = 'ziu9'
+  ) {
+    this.requestedModelType = initialModelType;
     this.root = new THREE.Group();
     this.root.name = 'trolleybus-visual-root';
 
@@ -126,10 +140,12 @@ export class TrolleybusVisual {
     const dim = cfg.dimensions;
     const frontZ = dim.frontAxleZ - dim.frontOverhang;
     const rearZ = dim.rearAxleZ + dim.rearOverhang;
+    this.frontZ = frontZ;
+    this.floorHeight = dim.floorHeight;
     const bodyCenterZ = (frontZ + rearZ) * 0.5;
     const bodyCenterX = (dim.leftSideX + dim.rightSideX) * 0.5;
 
-    // Нижняя юбка + основной кузов fallback (строго от floorHeight до roofHeight)
+    // Fallback кузов (на случай, если выбран ziu9, а GLB не загрузился)
     const bodyHeight = dim.roofHeight - dim.floorHeight;
     const bodyCenterY = (dim.floorHeight + dim.roofHeight) * 0.5;
 
@@ -176,14 +192,6 @@ export class TrolleybusVisual {
     windshield.position.set(bodyCenterX, dim.roofHeight - 0.65, frontZ - 0.01);
     this.fallbackBodyGroup.add(windshield);
 
-    const taillightGeo = disposer.track(new THREE.BoxGeometry(0.28, 0.18, 0.06));
-    const taillightMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-    const tlLeft = new THREE.Mesh(taillightGeo, taillightMat);
-    tlLeft.position.set(dim.leftSideX + 0.35, dim.floorHeight + 0.4, rearZ + 0.02);
-    const tlRight = new THREE.Mesh(taillightGeo, taillightMat);
-    tlRight.position.set(dim.rightSideX - 0.35, dim.floorHeight + 0.4, rearZ + 0.02);
-    this.fallbackBodyGroup.add(tlLeft, tlRight);
-
     const driverGeo = disposer.track(new THREE.BoxGeometry(0.55, 0.35, 0.65));
     const driverMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
     const driverMarker = new THREE.Mesh(driverGeo, driverMat);
@@ -195,38 +203,23 @@ export class TrolleybusVisual {
     );
     this.fallbackBodyGroup.add(driverMarker);
 
-    // ================= Световое оборудование (работает и с GLB, и с fallback) =================
-    // 1. Передние фары: emissive-плафоны + 2 SpotLight на асфальт
-    const hlGeo = disposer.track(new THREE.BoxGeometry(0.26, 0.16, 0.06));
-    this.headlightMat = disposer.track(
-      new THREE.MeshStandardMaterial({
-        color: 0xfef9c3,
-        emissive: 0xfef08a,
-        emissiveIntensity: 1.6,
-        roughness: 0.25
-      })
-    );
-    const hlLeft = new THREE.Mesh(hlGeo, this.headlightMat);
-    hlLeft.name = 'headlight-lamp-left';
-    hlLeft.position.set(dim.leftSideX + 0.36, dim.floorHeight + 0.36, frontZ - 0.03);
-    const hlRight = new THREE.Mesh(hlGeo, this.headlightMat);
-    hlRight.name = 'headlight-lamp-right';
-    hlRight.position.set(dim.rightSideX - 0.36, dim.floorHeight + 0.36, frontZ - 0.03);
-    this.chassisGroup.add(hlLeft, hlRight);
+    // ================= Световое оборудование (SpotLight + PointLight кабины) =================
+    // Примитивные квадратные плафоны убраны; emissive управляется на реальных мешах фар/поворотников модели!
+    this.defaultLeftHeadlightPos.set(dim.leftSideX + 0.36, dim.floorHeight + 0.36, frontZ - 0.06);
+    this.defaultRightHeadlightPos.set(dim.rightSideX - 0.36, dim.floorHeight + 0.36, frontZ - 0.06);
 
-    const spotPositionsX = [dim.leftSideX + 0.38, dim.rightSideX - 0.38];
-    for (let i = 0; i < spotPositionsX.length; i++) {
-      const sx = spotPositionsX[i]!;
+    const spotPositions = [this.defaultLeftHeadlightPos, this.defaultRightHeadlightPos];
+    for (let i = 0; i < spotPositions.length; i++) {
+      const sp = spotPositions[i]!;
       const spot = new THREE.SpotLight(0xfffbeb, 4.5, 55, Math.PI / 5.2, 0.45, 1.3);
       spot.name = i === 0 ? 'headlight-spot-left' : 'headlight-spot-right';
       spot.castShadow = false;
-      spot.position.set(sx, dim.floorHeight + 0.36, frontZ - 0.06);
-      spot.target.position.set(sx * 0.85, 0, frontZ - 26);
+      spot.position.copy(sp);
+      spot.target.position.set(sp.x * 0.85, 0, frontZ - 26);
       this.chassisGroup.add(spot, spot.target);
       this.headlightSpots.push(spot);
     }
 
-    // 2. Внутренний свет кабины водителя
     this.cabinLight = new THREE.PointLight(0xffe4b5, 1.4, 6.5, 1.6);
     this.cabinLight.name = 'cabin-interior-light';
     this.cabinLight.castShadow = false;
@@ -237,64 +230,34 @@ export class TrolleybusVisual {
     );
     this.chassisGroup.add(this.cabinLight);
 
-    // 3. Поворотники (перед/зад, левый/правый)
-    const turnGeo = disposer.track(new THREE.BoxGeometry(0.14, 0.12, 0.07));
-    this.leftTurnMat = disposer.track(
-      new THREE.MeshStandardMaterial({
-        color: 0xb45309,
-        emissive: 0xf97316,
-        emissiveIntensity: 0,
-        roughness: 0.3
-      })
-    );
-    this.rightTurnMat = disposer.track(
-      new THREE.MeshStandardMaterial({
-        color: 0xb45309,
-        emissive: 0xf97316,
-        emissiveIntensity: 0,
-        roughness: 0.3
-      })
-    );
+    // ================= Дворники лобового стекла (два тонких BoxGeometry с анимацией по дуге) =================
+    this.wiperGroup = new THREE.Group();
+    this.wiperGroup.name = 'windshield-wipers-group';
+    this.wiperGroup.position.set(0, dim.floorHeight + 0.82, frontZ - 0.05);
+    this.chassisGroup.add(this.wiperGroup);
 
-    const turnFrontLeft = new THREE.Mesh(turnGeo, this.leftTurnMat);
-    turnFrontLeft.name = 'turn-signal-front-left';
-    turnFrontLeft.position.set(dim.leftSideX + 0.14, dim.floorHeight + 0.36, frontZ - 0.03);
-    const turnRearLeft = new THREE.Mesh(turnGeo, this.leftTurnMat);
-    turnRearLeft.name = 'turn-signal-rear-left';
-    turnRearLeft.position.set(dim.leftSideX + 0.14, dim.floorHeight + 0.42, rearZ + 0.03);
-
-    const turnFrontRight = new THREE.Mesh(turnGeo, this.rightTurnMat);
-    turnFrontRight.name = 'turn-signal-front-right';
-    turnFrontRight.position.set(dim.rightSideX - 0.14, dim.floorHeight + 0.36, frontZ - 0.03);
-    const turnRearRight = new THREE.Mesh(turnGeo, this.rightTurnMat);
-    turnRearRight.name = 'turn-signal-rear-right';
-    turnRearRight.position.set(dim.rightSideX - 0.14, dim.floorHeight + 0.42, rearZ + 0.03);
-
-    this.chassisGroup.add(turnFrontLeft, turnRearLeft, turnFrontRight, turnRearRight);
-
-    // 4. Дворники лобового стекла (2 поворотные группы с рычагом и щёткой)
     const wiperMat = disposer.track(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.4 })
     );
-    const armGeo = disposer.track(new THREE.BoxGeometry(0.032, 0.56, 0.022));
+    const armGeo = disposer.track(new THREE.BoxGeometry(0.026, 0.56, 0.018));
     armGeo.translate(0, 0.28, 0);
-    const bladeGeo = disposer.track(new THREE.BoxGeometry(0.024, 0.48, 0.03));
-    bladeGeo.translate(0.02, 0.52, -0.01);
+    const bladeGeo = disposer.track(new THREE.BoxGeometry(0.02, 0.48, 0.024));
+    bladeGeo.translate(0.015, 0.52, -0.008);
 
     const wiperXs = [bodyCenterX - 0.52, bodyCenterX + 0.46];
     for (let i = 0; i < wiperXs.length; i++) {
       const pivot = new THREE.Group();
       pivot.name = i === 0 ? 'windshield-wiper-left' : 'windshield-wiper-right';
-      pivot.position.set(wiperXs[i]!, dim.floorHeight + 0.92, frontZ - 0.06);
+      pivot.position.set(wiperXs[i]!, 0, 0);
       pivot.rotation.z = this.wiperAngleRad;
       const arm = new THREE.Mesh(armGeo, wiperMat);
       const blade = new THREE.Mesh(bladeGeo, wiperMat);
       pivot.add(arm, blade);
-      this.chassisGroup.add(pivot);
+      this.wiperGroup.add(pivot);
       this.wiperPivots.push(pivot);
     }
 
-    // Двери пассажиров (строго правый борт X > 0) остаются видимыми и с 3D-моделью
+    // Двери fallback (скрываются при активной модели ЗиУ или Синары)
     const doorMat = disposer.track(new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.4 }));
     for (const d of cfg.cabin.doors) {
       const doorGeo = disposer.track(new THREE.BoxGeometry(0.06, d.height, d.width));
@@ -304,7 +267,7 @@ export class TrolleybusVisual {
       const closedY = d.position.y + d.height * 0.5;
       const closedZ = d.position.z;
       doorMesh.position.set(closedX, closedY, closedZ);
-      this.chassisGroup.add(doorMesh);
+      this.fallbackBodyGroup.add(doorMesh);
       this.doors.push({ mesh: doorMesh, closedX, closedY, closedZ, width: d.width });
     }
 
@@ -325,7 +288,7 @@ export class TrolleybusVisual {
     localGizmo.position.set(0, dim.roofHeight + 0.14, 0);
     this.fallbackBodyGroup.add(localGizmo);
 
-    // Колёса fallback (4 физических + визуальный двойной скат для visualDual === true)
+    // Колёса fallback
     const tireMat = disposer.track(
       new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 })
     );
@@ -408,28 +371,46 @@ export class TrolleybusVisual {
     });
     leftBaseMesh.castShadow = false;
     rightBaseMesh.castShadow = false;
-    hlLeft.castShadow = false;
-    hlRight.castShadow = false;
-    turnFrontLeft.castShadow = false;
-    turnRearLeft.castShadow = false;
-    turnFrontRight.castShadow = false;
-    turnRearRight.castShadow = false;
     for (const p of this.poles) {
       p.shoeMesh.castShadow = false;
     }
 
-    // Асинхронная загрузка реальной 3D-модели (.glb); до завершения или при ошибке работает fallback.
+    // 1. Создаём процедурную модель Синары сразу (готова синхронно, без сети)
+    this.sinaraModel = buildProceduralSinaraModel(cfg, disposer);
+    this.sinaraModel.group.visible = false;
+    this.chassisGroup.add(this.sinaraModel.group);
+
+    if (this.requestedModelType === 'sinara') {
+      this.activateModel(this.sinaraModel, 'sinara');
+    }
+
+    // 2. Асинхронно загружаем GLB-модель ЗиУ-682
     this.readyPromise = loadVehicleModel(DEFAULT_MODEL_URL, cfg, disposer).then((loaded) => {
       if (!loaded || this.disposed) return;
-      this.loadedModel = loaded;
+      this.ziuModel = loaded;
+      loaded.group.visible = false;
+      this.chassisGroup.add(loaded.group);
+      if (this.requestedModelType === 'ziu9') {
+        this.activateModel(loaded, 'ziu9');
+      }
+    });
+  }
+
+  private activateModel(model: LoadedVehicleModel | null, type: VehicleModelType): void {
+    if (this.ziuModel) this.ziuModel.group.visible = false;
+    this.sinaraModel.group.visible = false;
+
+    this.activeModel = model;
+    this.modelWheels.length = 0;
+    this.modelDoors.length = 0;
+
+    if (model) {
+      model.group.visible = true;
       this.fallbackBodyGroup.visible = false;
       for (let i = 0; i < this.wheels.length; i++) {
         this.wheels[i]!.spinGroup.visible = false;
       }
-      for (let i = 0; i < this.doors.length; i++) {
-        this.doors[i]!.mesh.visible = false;
-      }
-      for (const mw of loaded.wheels) {
+      for (const mw of model.wheels) {
         const idx = this.wheels.findIndex((w) => w.side === mw.side && w.axle === mw.axle);
         if (idx >= 0) {
           this.modelWheels.push({
@@ -439,11 +420,54 @@ export class TrolleybusVisual {
           });
         }
       }
-      for (const md of loaded.doors) {
+      for (const md of model.doors) {
         this.modelDoors.push(md);
       }
-      this.chassisGroup.add(loaded.group);
-    });
+
+      // Привязываем SpotLight к позициям фар активной модели
+      const hlPos = model.headlightPositions;
+      const leftPos = hlPos ? hlPos.left : this.defaultLeftHeadlightPos;
+      const rightPos = hlPos ? hlPos.right : this.defaultRightHeadlightPos;
+      if (this.headlightSpots[0]) {
+        this.headlightSpots[0].position.copy(leftPos);
+        this.headlightSpots[0].target.position.set(leftPos.x * 0.85, 0, this.frontZ - 26);
+      }
+      if (this.headlightSpots[1]) {
+        this.headlightSpots[1].position.copy(rightPos);
+        this.headlightSpots[1].target.position.set(rightPos.x * 0.85, 0, this.frontZ - 26);
+      }
+
+      // Позиция и наклон дворников под лобовое стекло активной модели
+      if (type === 'sinara') {
+        this.wiperGroup.position.set(0, this.floorHeight + 0.56, this.frontZ + 0.02);
+        this.wiperGroup.rotation.x = -0.18;
+      } else {
+        this.wiperGroup.position.set(0, this.floorHeight + 0.82, this.frontZ - 0.05);
+        this.wiperGroup.rotation.x = 0;
+      }
+    } else {
+      this.fallbackBodyGroup.visible = true;
+      for (let i = 0; i < this.wheels.length; i++) {
+        this.wheels[i]!.spinGroup.visible = true;
+      }
+    }
+
+    this.applyHeadlightsEmissive(this.headlightsEnabled);
+    this.setTurnSignalState(this.turnSignalState);
+  }
+
+  public getVehicleModelType(): VehicleModelType {
+    return this.requestedModelType;
+  }
+
+  public setVehicleModel(type: VehicleModelType): VehicleModelType {
+    this.requestedModelType = type;
+    if (type === 'sinara') {
+      this.activateModel(this.sinaraModel, 'sinara');
+    } else {
+      this.activateModel(this.ziuModel, 'ziu9');
+    }
+    return this.requestedModelType;
   }
 
   public whenReady(): Promise<void> {
@@ -454,13 +478,28 @@ export class TrolleybusVisual {
     return this.headlightsEnabled;
   }
 
+  private applyHeadlightsEmissive(enabled: boolean): void {
+    const models = [this.ziuModel, this.sinaraModel];
+    for (let mIdx = 0; mIdx < models.length; mIdx++) {
+      const m = models[mIdx];
+      if (!m) continue;
+      for (let i = 0; i < m.headlightMeshes.length; i++) {
+        const mat = m.headlightMeshes[i]!.material as THREE.MeshStandardMaterial;
+        if (mat && 'emissive' in mat && mat.emissive) {
+          mat.emissive.setHex(enabled ? 0xfff7d6 : 0x000000);
+          mat.emissiveIntensity = enabled ? 2.4 : 0;
+        }
+      }
+    }
+  }
+
   public setHeadlightsEnabled(enabled: boolean): boolean {
     this.headlightsEnabled = enabled;
     for (let i = 0; i < this.headlightSpots.length; i++) {
       this.headlightSpots[i]!.intensity = enabled ? 4.5 : 0;
     }
-    this.headlightMat.emissiveIntensity = enabled ? 1.6 : 0;
     this.cabinLight.intensity = enabled ? 1.4 : 0.45;
+    this.applyHeadlightsEmissive(enabled);
     return this.headlightsEnabled;
   }
 
@@ -486,23 +525,21 @@ export class TrolleybusVisual {
   }
 
   private applyTurnSignalEmissive(leftOn: boolean, rightOn: boolean): void {
-    this.leftTurnMat.emissiveIntensity = leftOn ? 2.5 : 0;
-    this.rightTurnMat.emissiveIntensity = rightOn ? 2.5 : 0;
+    const targetModel = this.activeModel;
+    if (!targetModel) return;
 
-    if (this.loadedModel) {
-      for (let i = 0; i < this.loadedModel.turnLeftMeshes.length; i++) {
-        const mat = this.loadedModel.turnLeftMeshes[i]!.material as THREE.MeshStandardMaterial;
-        if (mat && 'emissive' in mat && mat.emissive) {
-          mat.emissive.setHex(leftOn ? 0xf97316 : 0x000000);
-          mat.emissiveIntensity = leftOn ? 2.2 : 0;
-        }
+    for (let i = 0; i < targetModel.turnLeftMeshes.length; i++) {
+      const mat = targetModel.turnLeftMeshes[i]!.material as THREE.MeshStandardMaterial;
+      if (mat && 'emissive' in mat && mat.emissive) {
+        mat.emissive.setHex(leftOn ? 0xf97316 : 0x000000);
+        mat.emissiveIntensity = leftOn ? 3.0 : 0;
       }
-      for (let i = 0; i < this.loadedModel.turnRightMeshes.length; i++) {
-        const mat = this.loadedModel.turnRightMeshes[i]!.material as THREE.MeshStandardMaterial;
-        if (mat && 'emissive' in mat && mat.emissive) {
-          mat.emissive.setHex(rightOn ? 0xf97316 : 0x000000);
-          mat.emissiveIntensity = rightOn ? 2.2 : 0;
-        }
+    }
+    for (let i = 0; i < targetModel.turnRightMeshes.length; i++) {
+      const mat = targetModel.turnRightMeshes[i]!.material as THREE.MeshStandardMaterial;
+      if (mat && 'emissive' in mat && mat.emissive) {
+        mat.emissive.setHex(rightOn ? 0xf97316 : 0x000000);
+        mat.emissiveIntensity = rightOn ? 3.0 : 0;
       }
     }
   }
@@ -516,10 +553,30 @@ export class TrolleybusVisual {
   }
 
   public getDoorLocalZ(index: number): number {
-    if (this.loadedModel !== null && this.modelDoors[index]) {
-      return this.modelDoors[index]!.group.position.z;
+    if (this.activeModel !== null) {
+      const leaf =
+        this.modelDoors.find((d) => d.index === index && d.slideDir > 0) ??
+        this.modelDoors.find((d) => d.index === index) ??
+        this.modelDoors[index];
+      if (leaf) return leaf.group.position.z;
     }
     return this.doors[index]?.mesh.position.z ?? Number.NaN;
+  }
+
+  public getDoorLeafCount(): number {
+    if (this.activeModel !== null) return this.modelDoors.length;
+    return this.doors.length;
+  }
+
+  public getDoorLeafLocalZ(leafIdx: number): number {
+    if (this.activeModel !== null && this.modelDoors[leafIdx]) {
+      return this.modelDoors[leafIdx]!.group.position.z;
+    }
+    return this.doors[leafIdx]?.mesh.position.z ?? Number.NaN;
+  }
+
+  public getSteeringWheelAngleRad(): number {
+    return this.lastSteeringAngleApplied;
   }
 
   public dispose(): void {
@@ -556,7 +613,8 @@ export class TrolleybusVisual {
       this.applyTurnSignalEmissive(blinkOn, blinkOn);
     }
 
-    const dtMs = this.wiperLastUpdateMs > 0 ? Math.min(80, Math.max(0, nowMs - this.wiperLastUpdateMs)) : 16;
+    const dtMs =
+      this.wiperLastUpdateMs > 0 ? Math.min(80, Math.max(0, nowMs - this.wiperLastUpdateMs)) : 16;
     this.wiperLastUpdateMs = nowMs;
     const dtSec = dtMs / 1000;
     if (this.wipersEnabled) {
@@ -567,6 +625,17 @@ export class TrolleybusVisual {
     }
     for (let i = 0; i < this.wiperPivots.length; i++) {
       this.wiperPivots[i]!.rotation.z = this.wiperAngleRad;
+    }
+
+    // Вращение 3D-руля в кабине синхронно с углом поворота колёс
+    const vehicleSteerRad = pv.steerAngleRad + (cv.steerAngleRad - pv.steerAngleRad) * alpha;
+    const wheelVisualAngle = vehicleSteerRad * 6.5;
+    this.lastSteeringAngleApplied = wheelVisualAngle;
+    if (this.activeModel?.steeringWheel) {
+      this.activeModel.steeringWheel.pivot.quaternion.setFromAxisAngle(
+        this.activeModel.steeringWheel.axis,
+        wheelVisualAngle
+      );
     }
 
     for (let i = 0; i < this.wheels.length; i++) {
@@ -589,9 +658,9 @@ export class TrolleybusVisual {
       wVis.spinGroup.quaternion.set(Math.sin(halfSpin), 0, 0, Math.cos(halfSpin));
     }
 
-    if (this.loadedModel !== null) {
-      const spinAxis = this.loadedModel.spinAxis;
-      const spinSign = this.loadedModel.spinSign;
+    if (this.activeModel !== null) {
+      const spinAxis = this.activeModel.spinAxis;
+      const spinSign = this.activeModel.spinSign;
       for (let i = 0; i < this.modelWheels.length; i++) {
         const mw = this.modelWheels[i]!;
         const pw = prev.wheels[mw.wheelIndex]!;
@@ -662,26 +731,30 @@ export class TrolleybusVisual {
       }
     }
 
-    if (this.loadedModel !== null && this.modelDoors.length > 0) {
+    // Плавная интерполяция разъезжания створок дверей (openRatio уже плавно меняется в SimulationCore)
+    for (let dIdx = 0; dIdx < 3; dIdx++) {
+      const pd = prev.doors[dIdx] ?? prev.doors[0];
+      const cd = curr.doors[dIdx] ?? curr.doors[0];
+      this.doorSmoothRatios[dIdx] =
+        pd && cd ? pd.openRatio + (cd.openRatio - pd.openRatio) * alpha : 0;
+    }
+
+    if (this.activeModel !== null && this.modelDoors.length > 0) {
       for (let i = 0; i < this.modelDoors.length; i++) {
         const md = this.modelDoors[i]!;
-        const pd = prev.doors[i] ?? prev.doors[0];
-        const cd = curr.doors[i] ?? curr.doors[0];
-        const ratio = pd && cd ? pd.openRatio + (cd.openRatio - pd.openRatio) * alpha : 0;
+        const ratio = this.doorSmoothRatios[md.index] ?? this.doorSmoothRatios[0] ?? 0;
         md.group.position.set(
-          md.closedX + 0.08 * ratio,
+          md.closedX + 0.055 * ratio,
           md.closedY,
-          md.closedZ + md.widthM * 0.78 * ratio
+          md.closedZ + md.slideDir * md.slideDistM * ratio
         );
       }
     } else {
       for (let i = 0; i < this.doors.length; i++) {
         const dVis = this.doors[i]!;
-        const pd = prev.doors[i];
-        const cd = curr.doors[i];
-        const ratio = pd && cd ? pd.openRatio + (cd.openRatio - pd.openRatio) * alpha : 0;
+        const ratio = this.doorSmoothRatios[i] ?? this.doorSmoothRatios[0] ?? 0;
         dVis.mesh.position.set(
-          dVis.closedX + 0.08 * ratio,
+          dVis.closedX + 0.06 * ratio,
           dVis.closedY,
           dVis.closedZ + dVis.width * 0.72 * ratio
         );

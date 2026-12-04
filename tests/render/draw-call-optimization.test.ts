@@ -100,7 +100,11 @@ describe('render draw-call optimization (batched catenary/stops/gizmo/lanes + GL
         }
       });
 
-      expect(totalMeshes).toBeLessThanOrEqual(48);
+      // С учётом Phase 15.E (5-створчатые двери + X-разделение фар и поворотников)
+      // статическая часть по-прежнему объединена, всего <= 56 мешей.
+      expect(totalMeshes).toBeLessThanOrEqual(56);
+      expect(prepared.group.getObjectByName('merged-body-solid-colors')).toBeDefined();
+      expect(prepared.group.getObjectByName('merged-body-chassis')).toBeDefined();
       expect(shadowCasters).toBeLessThanOrEqual(6);
       expect(shadowCasters).toBeGreaterThanOrEqual(1);
     } finally {

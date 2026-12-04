@@ -14,17 +14,28 @@ export interface ModelWheelNode {
 
 export interface ModelDoorNode {
   readonly index: number;
+  readonly leafId: string;
   readonly group: THREE.Group;
   readonly closedX: number;
   readonly closedY: number;
   readonly closedZ: number;
   readonly widthM: number;
+  readonly slideDir: 1 | -1;
+  readonly slideDistM: number;
+}
+
+export interface ModelSteeringWheelNode {
+  readonly pivot: THREE.Group;
+  readonly axis: THREE.Vector3;
 }
 
 export interface LoadedVehicleModel {
   readonly group: THREE.Group;
   readonly wheels: readonly ModelWheelNode[];
   readonly doors: readonly ModelDoorNode[];
+  readonly steeringWheel: ModelSteeringWheelNode | null;
+  readonly headlightMeshes: readonly THREE.Mesh[];
+  readonly headlightPositions: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 } | null;
   readonly turnLeftMeshes: readonly THREE.Mesh[];
   readonly turnRightMeshes: readonly THREE.Mesh[];
   readonly spinAxis: 'x' | 'z';
@@ -501,24 +512,39 @@ function bindModelDoors(
       const cfgWidth = vehicleCfg.cabin.doors[i]?.width ?? 1.2;
       doorNodes.push({
         index: i,
+        leafId: entry.obj.name || `door_${i}`,
         group,
         closedX: group.position.x,
         closedY: group.position.y,
         closedZ: group.position.z,
-        widthM: Math.max(0.6, Math.min(size.z / Math.max(0.1, orientGroup.scale.z), cfgWidth * 1.4))
+        widthM: Math.max(0.6, Math.min(size.z / Math.max(0.1, orientGroup.scale.z), cfgWidth * 1.4)),
+        slideDir: 1,
+        slideDistM: Math.max(0.55, cfgWidth * 0.65)
       });
     }
     if (doorNodes.length > 0) return doorNodes;
   }
 
-  // 2. Сплит дверных кластеров правого борта (модель ЗиУ-682Г-016.02: R1.0 + створки .011 на X >= 1.22)
-  const doorZoneRanges: ReadonlyArray<{ minZ: number; maxZ: number }> = [
-    { minZ: -5.2, maxZ: -3.7 },
-    { minZ: -1.4, maxZ: 1.0 },
-    { minZ: 3.8, maxZ: 6.1 }
+  // 2. Разрезание Object_21 (R1.0) + вставок (.011 на X >= 1.22) на 5 отдельных створок в 3 проёмах:
+  //    - передняя (1 створка)
+  //    - средняя (2 створки, разъезжаются в -Z и +Z)
+  //    - задняя (2 створки, разъезжаются в -Z и +Z)
+  const doorLeafSpecs: ReadonlyArray<{
+    readonly doorIndex: number;
+    readonly leafId: string;
+    readonly minZ: number;
+    readonly maxZ: number;
+    readonly slideDir: 1 | -1;
+    readonly slideDistM: number;
+  }> = [
+    { doorIndex: 0, leafId: 'door_front', minZ: -5.2, maxZ: -3.7, slideDir: 1, slideDistM: 0.62 },
+    { doorIndex: 1, leafId: 'door_mid_left', minZ: -1.4, maxZ: -0.15, slideDir: -1, slideDistM: 0.68 },
+    { doorIndex: 1, leafId: 'door_mid_right', minZ: -0.15, maxZ: 1.0, slideDir: 1, slideDistM: 0.68 },
+    { doorIndex: 2, leafId: 'door_rear_left', minZ: 3.8, maxZ: 4.975, slideDir: -1, slideDistM: 0.68 },
+    { doorIndex: 2, leafId: 'door_rear_right', minZ: 4.975, maxZ: 6.1, slideDir: 1, slideDistM: 0.68 }
   ];
 
-  const doorBuckets: Array<THREE.Mesh[]> = [[], [], []];
+  const doorBuckets: Array<THREE.Mesh[]> = doorLeafSpecs.map(() => []);
   const candidateMeshes: THREE.Mesh[] = [];
   orientGroup.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
@@ -554,7 +580,7 @@ function bindModelDoors(
       continue;
     }
 
-    const triBuckets: [number[], number[], number[]] = [[], [], []];
+    const triBuckets: number[][] = doorLeafSpecs.map(() => []);
     const restIndices: number[] = [];
 
     const indexAttr = orientedGeo.index;
@@ -572,19 +598,19 @@ function bindModelDoors(
       const cx = (v0.x + v1.x + v2.x) / 3;
       const cz = (v0.z + v1.z + v2.z) / 3;
 
-      let matchedZone = -1;
+      let matchedLeaf = -1;
       if (isDoorPanelMat || cx >= 1.22) {
-        for (let zIdx = 0; zIdx < doorZoneRanges.length; zIdx++) {
-          const r = doorZoneRanges[zIdx]!;
-          if (cz >= r.minZ && cz <= r.maxZ) {
-            matchedZone = zIdx;
+        for (let lIdx = 0; lIdx < doorLeafSpecs.length; lIdx++) {
+          const spec = doorLeafSpecs[lIdx]!;
+          if (cz >= spec.minZ && cz < spec.maxZ) {
+            matchedLeaf = lIdx;
             break;
           }
         }
       }
 
-      if (matchedZone >= 0) {
-        triBuckets[matchedZone]!.push(i0, i1, i2);
+      if (matchedLeaf >= 0) {
+        triBuckets[matchedLeaf]!.push(i0, i1, i2);
       } else {
         restIndices.push(i0, i1, i2);
       }
@@ -596,12 +622,12 @@ function bindModelDoors(
       continue;
     }
 
-    for (let zIdx = 0; zIdx < triBuckets.length; zIdx++) {
-      const indices = triBuckets[zIdx]!;
+    for (let lIdx = 0; lIdx < triBuckets.length; lIdx++) {
+      const indices = triBuckets[lIdx]!;
       if (indices.length === 0) continue;
       const partGeo = buildGeometryFromIndices(orientedGeo, indices);
       disposer.track(partGeo);
-      doorBuckets[zIdx]!.push(new THREE.Mesh(partGeo, mesh.material));
+      doorBuckets[lIdx]!.push(new THREE.Mesh(partGeo, mesh.material));
     }
 
     if (restIndices.length > 0) {
@@ -619,6 +645,7 @@ function bindModelDoors(
   const result: ModelDoorNode[] = [];
   for (let i = 0; i < doorBuckets.length; i++) {
     const meshes = doorBuckets[i]!;
+    const spec = doorLeafSpecs[i]!;
     if (meshes.length === 0) continue;
 
     const doorBox = new THREE.Box3();
@@ -634,10 +661,10 @@ function bindModelDoors(
     doorBox.getSize(size);
 
     const group = new THREE.Group();
-    group.name = `model-door-${i}`;
+    group.name = spec.leafId;
     group.position.copy(pivot);
 
-    // Группируем меши внутри створки по материалу, чтобы не плодить лишние draw calls (.011 x2 -> 1)
+    // Группируем меши внутри створки по материалу (.011 x2 -> 1)
     const doorByMat = new Map<THREE.Material, THREE.Mesh[]>();
     for (const m of meshes) {
       m.geometry.translate(-pivot.x, -pivot.y, -pivot.z);
@@ -667,16 +694,264 @@ function bindModelDoors(
 
     orientGroup.add(group);
     result.push({
-      index: i,
+      index: spec.doorIndex,
+      leafId: spec.leafId,
       group,
       closedX: pivot.x,
       closedY: pivot.y,
       closedZ: pivot.z,
-      widthM: Math.max(0.65, size.z)
+      widthM: Math.max(0.4, size.z),
+      slideDir: spec.slideDir,
+      slideDistM: spec.slideDistM
     });
   }
 
   return result;
+}
+
+/**
+ * Выделяет рулевое колесо (Object_6, материал .010) в отдельный pivot с реальным наклоном рулевой колонки.
+ */
+function bindModelSteeringWheel(
+  orientGroup: THREE.Group,
+  disposer: RenderDisposer
+): ModelSteeringWheelNode | null {
+  orientGroup.updateMatrixWorld(true);
+  const invOrientWorld = orientGroup.matrixWorld.clone().invert();
+
+  let target: THREE.Mesh | null = null;
+  orientGroup.traverse((obj) => {
+    if (target || !(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    const lowerName = obj.name.toLowerCase();
+    const matNames = getMaterialNames(obj);
+    if (
+      lowerName.includes('steering') ||
+      lowerName === 'object_6' ||
+      matNames.includes('.010')
+    ) {
+      target = obj;
+    }
+  });
+
+  if (!target) return null;
+  const wheelMesh = target as THREE.Mesh;
+
+  const toOrient = invOrientWorld.clone().multiply(wheelMesh.matrixWorld);
+  const orientedGeo = wheelMesh.geometry.clone();
+  orientedGeo.applyMatrix4(toOrient);
+  orientedGeo.computeBoundingBox();
+  if (!orientedGeo.boundingBox) {
+    orientedGeo.dispose();
+    return null;
+  }
+
+  const pivotPos = new THREE.Vector3();
+  orientedGeo.boundingBox.getCenter(pivotPos);
+
+  const posAttr = orientedGeo.attributes['position'] as THREE.BufferAttribute | undefined;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let zAtMinY = pivotPos.z;
+  let zAtMaxY = pivotPos.z;
+  if (posAttr) {
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i);
+      if (v.y < minY) {
+        minY = v.y;
+        zAtMinY = v.z;
+      }
+      if (v.y > maxY) {
+        maxY = v.y;
+        zAtMaxY = v.z;
+      }
+    }
+  }
+
+  // Ось рулевой колонки перпендикулярна плоскости обода (смотрит вверх-назад на водителя)
+  const tiltRad = Math.atan2(Math.max(0.01, maxY - minY), Math.max(0.01, zAtMinY - zAtMaxY));
+  const axis = new THREE.Vector3(0, Math.cos(tiltRad), Math.sin(tiltRad)).normalize();
+
+  orientedGeo.translate(-pivotPos.x, -pivotPos.y, -pivotPos.z);
+  disposer.track(orientedGeo);
+
+  const pivot = new THREE.Group();
+  pivot.name = 'steering-wheel-pivot';
+  pivot.position.copy(pivotPos);
+
+  const clonedMesh = new THREE.Mesh(orientedGeo, wheelMesh.material);
+  clonedMesh.name = 'steering-wheel-mesh';
+  pivot.add(clonedMesh);
+
+  wheelMesh.parent?.remove(wheelMesh);
+  orientGroup.add(pivot);
+
+  return { pivot, axis };
+}
+
+/**
+ * Разделяет меши фар (Object_42 / .001) и поворотников (Object_43 / .002, Object_46 / .006)
+ * по знаку X на левый и правый борт и клонирует материалы для независимого emissive.
+ */
+function splitMeshBySideX(
+  mesh: THREE.Mesh,
+  invOrientWorld: THREE.Matrix4,
+  orientGroup: THREE.Group,
+  disposer: RenderDisposer,
+  leftName: string,
+  rightName: string
+): { leftMesh: THREE.Mesh | null; rightMesh: THREE.Mesh | null } {
+  const toOrient = invOrientWorld.clone().multiply(mesh.matrixWorld);
+  const orientedGeo = mesh.geometry.clone();
+  orientedGeo.applyMatrix4(toOrient);
+  orientedGeo.computeBoundingBox();
+
+  const posAttr = orientedGeo.attributes['position'] as THREE.BufferAttribute | undefined;
+  if (!posAttr) {
+    orientedGeo.dispose();
+    return { leftMesh: null, rightMesh: null };
+  }
+
+  const leftIndices: number[] = [];
+  const rightIndices: number[] = [];
+  const indexAttr = orientedGeo.index;
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+    v0.fromBufferAttribute(posAttr, i0);
+    v1.fromBufferAttribute(posAttr, i1);
+    v2.fromBufferAttribute(posAttr, i2);
+    const cx = (v0.x + v1.x + v2.x) / 3;
+    if (cx < 0) leftIndices.push(i0, i1, i2);
+    else rightIndices.push(i0, i1, i2);
+  }
+
+  const baseMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  let leftMesh: THREE.Mesh | null = null;
+  let rightMesh: THREE.Mesh | null = null;
+
+  if (leftIndices.length > 0 && baseMat) {
+    const leftGeo = buildGeometryFromIndices(orientedGeo, leftIndices);
+    const leftMat = disposer.track(baseMat.clone());
+    disposer.track(leftGeo);
+    leftMesh = new THREE.Mesh(leftGeo, leftMat);
+    leftMesh.name = leftName;
+    orientGroup.add(leftMesh);
+  }
+  if (rightIndices.length > 0 && baseMat) {
+    const rightGeo = buildGeometryFromIndices(orientedGeo, rightIndices);
+    const rightMat = disposer.track(baseMat.clone());
+    disposer.track(rightGeo);
+    rightMesh = new THREE.Mesh(rightGeo, rightMat);
+    rightMesh.name = rightName;
+    orientGroup.add(rightMesh);
+  }
+
+  orientedGeo.dispose();
+  mesh.parent?.remove(mesh);
+  return { leftMesh, rightMesh };
+}
+
+function bindModelLights(
+  orientGroup: THREE.Group,
+  disposer: RenderDisposer
+): {
+  headlightMeshes: THREE.Mesh[];
+  headlightPositions: { left: THREE.Vector3; right: THREE.Vector3 } | null;
+  turnLeftMeshes: THREE.Mesh[];
+  turnRightMeshes: THREE.Mesh[];
+} {
+  orientGroup.updateMatrixWorld(true);
+  const invOrientWorld = orientGroup.matrixWorld.clone().invert();
+
+  const headlightMeshes: THREE.Mesh[] = [];
+  const turnLeftMeshes: THREE.Mesh[] = [];
+  const turnRightMeshes: THREE.Mesh[] = [];
+
+  const toProcess: Array<{ mesh: THREE.Mesh; kind: 'headlight' | 'turn_front' | 'turn_rear' }> = [];
+  orientGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    const matNames = getMaterialNames(obj);
+    const lowerName = obj.name.toLowerCase();
+    if (matNames.includes('.001') || lowerName === 'object_42') {
+      toProcess.push({ mesh: obj, kind: 'headlight' });
+    } else if (matNames.includes('.002') || lowerName === 'object_43') {
+      toProcess.push({ mesh: obj, kind: 'turn_front' });
+    } else if (matNames.includes('.006') || lowerName === 'object_46') {
+      toProcess.push({ mesh: obj, kind: 'turn_rear' });
+    } else if (lowerName.includes('turn_left')) {
+      turnLeftMeshes.push(obj);
+    } else if (lowerName.includes('turn_right')) {
+      turnRightMeshes.push(obj);
+    } else if (lowerName.includes('headlight')) {
+      headlightMeshes.push(obj);
+    }
+  });
+
+  let leftHeadlightPos: THREE.Vector3 | null = null;
+  let rightHeadlightPos: THREE.Vector3 | null = null;
+
+  for (const item of toProcess) {
+    if (item.kind === 'headlight') {
+      const { leftMesh, rightMesh } = splitMeshBySideX(
+        item.mesh,
+        invOrientWorld,
+        orientGroup,
+        disposer,
+        'model-headlight-left',
+        'model-headlight-right'
+      );
+      if (leftMesh) {
+        headlightMeshes.push(leftMesh);
+        leftMesh.geometry.computeBoundingBox();
+        if (leftMesh.geometry.boundingBox) {
+          const c = new THREE.Vector3();
+          leftMesh.geometry.boundingBox.getCenter(c);
+          leftHeadlightPos = c
+            .multiply(orientGroup.scale)
+            .add(orientGroup.position);
+        }
+      }
+      if (rightMesh) {
+        headlightMeshes.push(rightMesh);
+        rightMesh.geometry.computeBoundingBox();
+        if (rightMesh.geometry.boundingBox) {
+          const c = new THREE.Vector3();
+          rightMesh.geometry.boundingBox.getCenter(c);
+          rightHeadlightPos = c
+            .multiply(orientGroup.scale)
+            .add(orientGroup.position);
+        }
+      }
+    } else {
+      const { leftMesh, rightMesh } = splitMeshBySideX(
+        item.mesh,
+        invOrientWorld,
+        orientGroup,
+        disposer,
+        `model-${item.kind}-left`,
+        `model-${item.kind}-right`
+      );
+      if (leftMesh) turnLeftMeshes.push(leftMesh);
+      if (rightMesh) turnRightMeshes.push(rightMesh);
+    }
+  }
+
+  return {
+    headlightMeshes,
+    headlightPositions:
+      leftHeadlightPos && rightHeadlightPos
+        ? { left: leftHeadlightPos, right: rightHeadlightPos }
+        : null,
+    turnLeftMeshes,
+    turnRightMeshes
+  };
 }
 
 function isStaticShadowCaster(mesh: THREE.Mesh, dynamicRoots: ReadonlySet<THREE.Object3D>): boolean {
@@ -926,24 +1201,16 @@ export function prepareLoadedVehicleScene(
 
   const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
+  const steeringWheel = bindModelSteeringWheel(orientGroup, disposer);
+  const lights = bindModelLights(orientGroup, disposer);
 
-  const turnLeftMeshes: THREE.Mesh[] = [];
-  const turnRightMeshes: THREE.Mesh[] = [];
   const dynamicRoots = new Set<THREE.Object3D>();
   for (const w of bound.wheels) dynamicRoots.add(w.steerGroup);
   for (const d of boundDoors) dynamicRoots.add(d.group);
-  orientGroup.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      const lower = obj.name.toLowerCase();
-      if (lower.includes('turn_left')) {
-        turnLeftMeshes.push(obj);
-        dynamicRoots.add(obj);
-      } else if (lower.includes('turn_right')) {
-        turnRightMeshes.push(obj);
-        dynamicRoots.add(obj);
-      }
-    }
-  });
+  if (steeringWheel) dynamicRoots.add(steeringWheel.pivot);
+  for (const hm of lights.headlightMeshes) dynamicRoots.add(hm);
+  for (const tl of lights.turnLeftMeshes) dynamicRoots.add(tl);
+  for (const tr of lights.turnRightMeshes) dynamicRoots.add(tr);
 
   mergeStaticBodyMeshes(orientGroup, dynamicRoots, disposer);
 
@@ -958,8 +1225,11 @@ export function prepareLoadedVehicleScene(
     group: rootGroup,
     wheels: bound.wheels,
     doors: boundDoors,
-    turnLeftMeshes,
-    turnRightMeshes,
+    steeringWheel,
+    headlightMeshes: lights.headlightMeshes,
+    headlightPositions: lights.headlightPositions,
+    turnLeftMeshes: lights.turnLeftMeshes,
+    turnRightMeshes: lights.turnRightMeshes,
     spinAxis: bound.spinAxis,
     spinSign: bound.spinSign
   };

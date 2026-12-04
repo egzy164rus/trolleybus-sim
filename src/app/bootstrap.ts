@@ -151,17 +151,20 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     derailSound.unlock();
     announcerSound.unlock();
   };
-  document.body?.addEventListener('pointerdown', unlockAudioOnFirstGesture, {
+  document.addEventListener('pointerdown', unlockAudioOnFirstGesture, {
     once: true,
-    passive: true
+    passive: true,
+    capture: true
   });
-  document.body?.addEventListener('touchstart', unlockAudioOnFirstGesture, {
+  document.addEventListener('touchstart', unlockAudioOnFirstGesture, {
     once: true,
-    passive: true
+    passive: true,
+    capture: true
   });
-  document.body?.addEventListener('click', unlockAudioOnFirstGesture, {
+  document.addEventListener('click', unlockAudioOnFirstGesture, {
     once: true,
-    passive: true
+    passive: true,
+    capture: true
   });
 
   const resetVehicle = (): void => {
@@ -309,6 +312,15 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         poleSound.unlock();
         toggleTurnSignal('right');
       },
+      onToggleModel: () => {
+        poleSound.unlock();
+        return renderer.toggleVehicleModel();
+      },
+      onTestSound: () => {
+        poleSound.unlock();
+        derailSound.unlock();
+        announcerSound.testAnnounce();
+      },
       onReattachPoles: () => {
         poleSound.unlock();
         input.onKeyDown('KeyP', false);
@@ -329,6 +341,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   hud.setHeadlightsState(renderer.isHeadlightsEnabled());
   hud.setWipersState(renderer.isWipersEnabled());
   hud.setTurnSignalState(renderer.getTurnSignalState());
+  hud.setVehicleModelState(renderer.getVehicleModelType());
 
   const renderStats = {
     geometries: 0,
