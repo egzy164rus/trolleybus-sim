@@ -285,6 +285,13 @@ export class TrolleybusVisual {
       this.poles.push({ group, rodMesh, shoeMesh });
     }
 
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
     // Асинхронная загрузка реальной 3D-модели (.glb); до завершения или при ошибке работает fallback.
     void loadVehicleModel(DEFAULT_MODEL_URL, cfg, disposer).then((loaded) => {
       if (!loaded || this.disposed) return;

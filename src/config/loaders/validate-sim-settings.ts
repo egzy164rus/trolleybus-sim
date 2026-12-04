@@ -63,6 +63,25 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     );
   }
 
+  const graphics = raw['graphics'];
+  if (graphics !== undefined) {
+    if (!isRecord(graphics)) {
+      issues.push('graphics должен быть объектом');
+    } else {
+      if (typeof graphics['shadowsEnabled'] !== 'boolean') {
+        issues.push('graphics.shadowsEnabled должен быть boolean');
+      }
+      const size = graphics['shadowMapSize'];
+      if (size !== 512 && size !== 1024 && size !== 2048 && size !== 4096) {
+        issues.push('graphics.shadowMapSize должен быть одним из [512, 1024, 2048, 4096]');
+      }
+      const type = graphics['shadowMapType'];
+      if (type !== 'basic' && type !== 'pcf' && type !== 'auto') {
+        issues.push("graphics.shadowMapType должен быть 'basic', 'pcf' или 'auto'");
+      }
+    }
+  }
+
   if (issues.length > 0) {
     throw new ConfigValidationError('sim-settings', issues);
   }

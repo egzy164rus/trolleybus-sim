@@ -719,6 +719,13 @@ export function prepareLoadedVehicleScene(
   const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
 
+  rootGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
   return {
     group: rootGroup,
     wheels: bound.wheels,

@@ -17,8 +17,8 @@ export class CameraRig {
   private mode: CameraMode = 'chase';
 
   // Scratch-векторы (без аллокаций в update()).
-  private readonly chaseOffset = new THREE.Vector3(2.6, 4.4, 13.5);
-  private readonly chaseTargetOffset = new THREE.Vector3(0, 1.5, -3.0);
+  private readonly chaseOffset = new THREE.Vector3(2.35, 2.95, 13.6);
+  private readonly chaseTargetOffset = new THREE.Vector3(0, 2.35, -3.5);
   private readonly cockpitTargetOffset = new THREE.Vector3(0, -0.1, -25.0);
   private readonly worldPos = new THREE.Vector3();
   private readonly worldTarget = new THREE.Vector3();

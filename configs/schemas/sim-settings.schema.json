@@ -52,6 +52,16 @@
         "passengerJoltPenalty": { "type": "number" },
         "scheduleLatePenaltyPerSec": { "type": "number" }
       }
+    },
+    "graphics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shadowsEnabled", "shadowMapSize", "shadowMapType"],
+      "properties": {
+        "shadowsEnabled": { "type": "boolean" },
+        "shadowMapSize": { "type": "integer", "enum": [512, 1024, 2048, 4096] },
+        "shadowMapType": { "type": "string", "enum": ["basic", "pcf", "auto"] }
+      }
     }
   }
 }

@@ -11,6 +11,7 @@ import {
 } from '@config/index';
 import { type SimControlCommand, SimulationCore } from '@core/index';
 import { TrolleybusRenderer } from '@render/index';
+import { resolveShadowProfile } from '../../src/render/backend/renderer-factory';
 import { RenderDisposer } from '../../src/render/memory/disposer';
 import { prepareLoadedVehicleScene } from '../../src/render/vehicle/model-loader';
 import { describe, expect, it } from 'vitest';
@@ -234,6 +235,97 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
       expect(prepared.doors[1]!.closedZ).toBeLessThan(prepared.doors[2]!.closedZ);
     } finally {
       disposer.disposeAll();
+    }
+  });
+
+  it('configures daytime Sky, shadows, shadowMapType profile, and keeps poles/wires visible in chase camera during turns', () => {
+    // 1. Проверка профиля shadowMapType='auto': Basic 1024 на мобильном, PCF 2048 на десктопе.
+    const mobileProfile = resolveShadowProfile(simSettings.graphics, true);
+    expect(mobileProfile.enabled).toBe(true);
+    expect(mobileProfile.type).toBe(THREE.BasicShadowMap);
+    expect(mobileProfile.mapSize).toBe(1024);
+
+    const desktopProfile = resolveShadowProfile(simSettings.graphics, false);
+    expect(desktopProfile.enabled).toBe(true);
+    expect(desktopProfile.type).toBe(THREE.PCFShadowMap);
+    expect(desktopProfile.mapSize).toBe(2048);
+
+    const core = new SimulationCore(ziu9, simSettings, testWire, 0, testStops);
+    const renderer = new TrolleybusRenderer(null, ziu9, simSettings, testWire, testStops);
+    try {
+      renderer.resize(1280, 720); // 16:9 landscape
+      expect(renderer.isGroundReceivingShadow()).toBe(true);
+
+      const sun = renderer.getSunLight();
+      expect(sun.castShadow).toBe(true);
+
+      // Переключение теней на лету
+      expect(renderer.setShadowsEnabled(false)).toBe(false);
+      expect(sun.castShadow).toBe(false);
+      expect(renderer.setShadowsEnabled(true)).toBe(true);
+      expect(sun.castShadow).toBe(true);
+
+      // Проверка параметров дневного Sky под ACESFilmicToneMapping
+      const sky = renderer.getSky();
+      const uniforms = sky.material.uniforms as Record<string, THREE.IUniform>;
+      expect(uniforms['turbidity']?.value).toBeCloseTo(3.5, 2);
+      expect(uniforms['rayleigh']?.value).toBeCloseTo(1.6, 2);
+      const sunVec = uniforms['sunPosition']?.value as THREE.Vector3;
+      expect(sunVec.y).toBeGreaterThan(100000); // Дневное положение солнца высоко над горизонтом
+
+      // Проверка, что оба башмака штанг (y ~ 5.7м) и провода остаются в кадре chase-камеры
+      // как на прямой, так и при повороте (~15 градусов).
+      core.step(IDLE_CMD);
+      const { prev, curr } = core.getSnapshots();
+      renderer.update(prev, curr, 1.0);
+
+      const cam = renderer.getCamera();
+      cam.updateMatrixWorld(true);
+
+      const projLeft = new THREE.Vector3(
+        curr.poles[0]!.shoeWorld.x,
+        curr.poles[0]!.shoeWorld.y,
+        curr.poles[0]!.shoeWorld.z
+      ).project(cam);
+      const projRight = new THREE.Vector3(
+        curr.poles[1]!.shoeWorld.x,
+        curr.poles[1]!.shoeWorld.y,
+        curr.poles[1]!.shoeWorld.z
+      ).project(cam);
+      expect(Math.abs(projLeft.x)).toBeLessThan(0.95);
+      expect(Math.abs(projLeft.y)).toBeLessThan(0.92);
+      expect(Math.abs(projRight.x)).toBeLessThan(0.95);
+      expect(Math.abs(projRight.y)).toBeLessThan(0.92);
+
+      // Поворот кузова на 15° (yaw = +0.26 рад) — провода впереди и башмаки остаются в кадре
+      const yaw = 0.26;
+      const turnedQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      const turnedCurr = {
+        ...curr,
+        vehicle: {
+          ...curr.vehicle,
+          yawRad: yaw,
+          rotation: {
+            x: turnedQuat.x,
+            y: turnedQuat.y,
+            z: turnedQuat.z,
+            w: turnedQuat.w
+          }
+        }
+      };
+      renderer.update(turnedCurr, turnedCurr, 1.0);
+      cam.updateMatrixWorld(true);
+
+      const projTurnedShoe = new THREE.Vector3(
+        curr.poles[0]!.shoeWorld.x,
+        curr.poles[0]!.shoeWorld.y,
+        curr.poles[0]!.shoeWorld.z
+      ).project(cam);
+      expect(Math.abs(projTurnedShoe.x)).toBeLessThan(0.95);
+      expect(Math.abs(projTurnedShoe.y)).toBeLessThan(0.92);
+    } finally {
+      renderer.dispose();
+      core.dispose();
     }
   });
 });

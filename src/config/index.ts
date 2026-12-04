@@ -7,8 +7,10 @@ export type {
 export type { RouteConfig, RouteStopScheduleConfig } from './types/route';
 export type {
   ComfortThresholdsConfig,
+  GraphicsSettingsConfig,
   PoleReverseRuleConfig,
   ScoringWeightsConfig,
+  ShadowMapTypeSetting,
   SimSettingsConfig
 } from './types/sim-settings';
 export type { StopConfig, StopsConfig } from './types/stops';

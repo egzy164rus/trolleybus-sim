@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import type {
   CatenaryConfig,
   SimSettingsConfig,
@@ -6,7 +7,12 @@ import type {
   TrolleybusConfig
 } from '@config/index';
 import type { Side, SimSnapshot } from '@shared/index';
-import { createRendererBackend, type RendererBackendInfo } from './backend/renderer-factory';
+import {
+  createRendererBackend,
+  type RendererBackendInfo,
+  type ResolvedShadowProfile,
+  resolveShadowProfile
+} from './backend/renderer-factory';
 import { type CameraMode, CameraRig } from './camera/camera-rig';
 import { createDirectionalAxesGizmo } from './debug/axes-gizmo';
 import { RenderDisposer } from './memory/disposer';
@@ -17,8 +23,8 @@ import { createStopsMesh } from './world/stops-mesh';
 
 /**
  * Единая точка входа слоя render.
- * Инкапсулирует сцену Three.js, WebGL2-рендерер, дорогу, контактную сеть,
- * кузов троллейбуса, камеры и управление GPU-памятью.
+ * Инкапсулирует сцену Three.js, WebGL2-рендерер, дневное небо Sky, свет/тени,
+ * дорогу, контактную сеть, кузов троллейбуса, камеры и управление GPU-памятью.
  */
 export class TrolleybusRenderer {
   private readonly disposer = new RenderDisposer();
@@ -26,11 +32,16 @@ export class TrolleybusRenderer {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer | null;
   private readonly backendInfo: RendererBackendInfo;
+  private readonly shadowProfile: ResolvedShadowProfile;
+  private readonly sky: Sky;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly sunOffset = new THREE.Vector3(24, 38, 18);
   private readonly groundGroup: THREE.Group;
   private readonly catenaryVisual: CatenaryVisual | null = null;
   private readonly stopsGroup: THREE.Group | null = null;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
+  private shadowsEnabled: boolean;
 
   public constructor(
     canvas: HTMLCanvasElement | null,
@@ -39,36 +50,82 @@ export class TrolleybusRenderer {
     catenaryCfg?: CatenaryConfig,
     stopsCfg?: StopsConfig
   ) {
-    this.scene.background = new THREE.Color(0x0f172a);
-    this.scene.fog = new THREE.Fog(0x0f172a, 120, 450);
+    this.scene.background = new THREE.Color(0xc5dcf0);
+    this.scene.fog = new THREE.Fog(0xd8e6f2, 130, 440);
 
     const width = canvas ? Math.max(1, canvas.clientWidth) : 1280;
     const height = canvas ? Math.max(1, canvas.clientHeight) : 720;
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 800);
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 1000);
 
     if (canvas) {
-      const instance = createRendererBackend(canvas);
+      const instance = createRendererBackend(canvas, simSettings.graphics);
       this.renderer = instance.renderer;
       this.backendInfo = instance.info;
+      this.shadowProfile = instance.shadowProfile;
       this.renderer.setSize(width, height, false);
     } else {
       // Headless-режим только для unit-тестов без WebGL-контекста.
       this.renderer = null;
       this.backendInfo = { backend: 'webgl2', webGpuAvailable: false };
+      this.shadowProfile = resolveShadowProfile(simSettings.graphics, false);
     }
+    this.shadowsEnabled = this.shadowProfile.enabled;
 
-    const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x334155, 1.15);
+    // Процедурное дневное небо (Sky)
+    this.sky = new Sky();
+    this.sky.name = 'procedural-sky';
+    this.sky.scale.setScalar(1500);
+    this.disposer.track(this.sky.geometry);
+    this.disposer.track(this.sky.material);
+    const skyUniforms = this.sky.material.uniforms as Record<string, THREE.IUniform>;
+    if (skyUniforms['turbidity']) skyUniforms['turbidity'].value = 3.5;
+    if (skyUniforms['rayleigh']) skyUniforms['rayleigh'].value = 1.6;
+    if (skyUniforms['mieCoefficient']) skyUniforms['mieCoefficient'].value = 0.004;
+    if (skyUniforms['mieDirectionalG']) skyUniforms['mieDirectionalG'].value = 0.8;
+    if (skyUniforms['cloudCoverage']) {
+      skyUniforms['cloudCoverage'].value = this.shadowProfile.isMobileCoarse ? 0 : 0.22;
+    }
+    if (skyUniforms['cloudDensity']) skyUniforms['cloudDensity'].value = 0.35;
+    if (skyUniforms['cloudElevation']) skyUniforms['cloudElevation'].value = 0.45;
+    if (skyUniforms['showSunDisc']) skyUniforms['showSunDisc'].value = 1;
+    if (skyUniforms['sunPosition']) {
+      (skyUniforms['sunPosition'].value as THREE.Vector3)
+        .copy(this.sunOffset)
+        .normalize()
+        .multiplyScalar(450000);
+    }
+    this.scene.add(this.sky);
+
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 1.15);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(35, 60, 25);
-    this.scene.add(sun);
+    // Солнечный свет с компактным динамическим shadow-фрустумом ±28 м вокруг троллейбуса
+    this.sun = new THREE.DirectionalLight(0xfff7ed, 2.2);
+    this.sun.name = 'sun-light';
+    this.sun.position.copy(this.sunOffset);
+    this.sun.castShadow = this.shadowsEnabled;
+    this.sun.shadow.mapSize.set(this.shadowProfile.mapSize, this.shadowProfile.mapSize);
+    this.sun.shadow.camera.left = -28;
+    this.sun.shadow.camera.right = 28;
+    this.sun.shadow.camera.top = 28;
+    this.sun.shadow.camera.bottom = -28;
+    this.sun.shadow.camera.near = 5;
+    this.sun.shadow.camera.far = 115;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.025;
+    this.scene.add(this.sun, this.sun.target);
 
     this.groundGroup = createGroundMesh(simSettings.groundY, this.disposer);
     this.scene.add(this.groundGroup);
 
     if (catenaryCfg) {
-      this.catenaryVisual = createCatenaryMesh(catenaryCfg, this.disposer);
+      this.catenaryVisual = createCatenaryMesh(
+        catenaryCfg,
+        this.disposer,
+        simSettings.groundY,
+        this.sunOffset
+      );
+      this.catenaryVisual.setShadowsEnabled(this.shadowsEnabled);
       this.scene.add(this.catenaryVisual.group);
     }
 
@@ -90,6 +147,25 @@ export class TrolleybusRenderer {
 
   public getBackendInfo(): RendererBackendInfo {
     return this.backendInfo;
+  }
+
+  public getShadowProfile(): ResolvedShadowProfile {
+    return this.shadowProfile;
+  }
+
+  public isShadowsEnabled(): boolean {
+    return this.shadowsEnabled;
+  }
+
+  public setShadowsEnabled(enabled: boolean): boolean {
+    this.shadowsEnabled = enabled;
+    this.sun.castShadow = enabled;
+    this.catenaryVisual?.setShadowsEnabled(enabled);
+    if (this.renderer) {
+      this.renderer.shadowMap.enabled = enabled;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    return this.shadowsEnabled;
   }
 
   public getCameraMode(): CameraMode {
@@ -123,16 +199,36 @@ export class TrolleybusRenderer {
       this.vehicleVisual.chassisGroup.position,
       this.vehicleVisual.chassisGroup.quaternion
     );
+    this.sun.target.position.copy(this.vehicleVisual.chassisGroup.position);
+    this.sun.position.copy(this.vehicleVisual.chassisGroup.position).add(this.sunOffset);
+    this.sun.target.updateMatrixWorld();
   }
 
   public render(): void {
     this.renderer?.render(this.scene, this.camera);
   }
 
-  /** Инспекционные методы для unit-тестов геометрии (groundY и контакт колёс). */
+  /** Инспекционные методы для unit-тестов геометрии, света, неба и камеры. */
   public getGroundPlaneY(): number {
     const plane = this.groundGroup.getObjectByName('ground-plane');
     return plane ? plane.position.y : Number.NaN;
+  }
+
+  public isGroundReceivingShadow(): boolean {
+    const plane = this.groundGroup.getObjectByName('ground-plane');
+    return plane instanceof THREE.Mesh ? plane.receiveShadow : false;
+  }
+
+  public getSunLight(): THREE.DirectionalLight {
+    return this.sun;
+  }
+
+  public getSky(): Sky {
+    return this.sky;
+  }
+
+  public getCamera(): THREE.PerspectiveCamera {
+    return this.camera;
   }
 
   public getWheelBottomY(index: number): number {

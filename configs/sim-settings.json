@@ -17,5 +17,10 @@
     "poleDewirePenalty": 25,
     "passengerJoltPenalty": 5,
     "scheduleLatePenaltyPerSec": 0.5
+  },
+  "graphics": {
+    "shadowsEnabled": true,
+    "shadowMapSize": 2048,
+    "shadowMapType": "auto"
   }
 }

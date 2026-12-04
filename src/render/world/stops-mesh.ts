@@ -105,6 +105,8 @@ export function createStopsMesh(
     const platGeo = disposer.track(new THREE.BoxGeometry(2.2, 0.16, st.lengthM));
     const platform = new THREE.Mesh(platGeo, platformMat);
     platform.position.set(0.9, 0.08, st.lengthM * 0.5);
+    platform.receiveShadow = true;
+    platform.castShadow = true;
     stopGroup.add(platform);
 
     // Жёлтая кромка бордюра вдоль платформы
@@ -129,8 +131,10 @@ export function createStopsMesh(
     // Знак остановки (лицевая сторона смотрит в +Z навстречу подъезжающему водителю)
     const post = new THREE.Mesh(postGeo, postMat);
     post.position.set(0.2, 1.5, 0);
+    post.castShadow = true;
     const sign = new THREE.Mesh(signGeo, signMat);
     sign.position.set(0.2, 2.75, 0);
+    sign.castShadow = true;
     const signFace = new THREE.Mesh(signFaceGeo, signFaceMat);
     signFace.position.set(0.2, 2.75, 0.045);
     stopGroup.add(post, sign, signFace);
@@ -160,6 +164,7 @@ export function createStopsMesh(
     );
     const nameBoard = new THREE.Mesh(nameBoardGeo, postMat);
     nameBoard.position.set(0.9, 2.25, 0.25);
+    nameBoard.castShadow = true;
     const nameFace = new THREE.Mesh(nameFaceGeo, nameFaceMat);
     nameFace.position.set(0.9, 2.25, 0.285);
     stopGroup.add(nameBoard, nameFace);

@@ -13,12 +13,12 @@ function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Асфальтовый фон
-  ctx.fillStyle = '#252b34';
+  // Дневной асфальтовый фон (светлее ночного для контрастных теней)
+  ctx.fillStyle = '#475261';
   ctx.fillRect(0, 0, size, size);
 
   // Мелкая сетка (шаг 1 м при тайле 10 м)
-  ctx.strokeStyle = '#323a46';
+  ctx.strokeStyle = '#566375';
   ctx.lineWidth = 2;
   const step = size / 10;
   for (let i = 0; i <= 10; i++) {
@@ -35,7 +35,7 @@ function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | 
   }
 
   // Крупная рамка каждые 10 м
-  ctx.strokeStyle = '#4f5d70';
+  ctx.strokeStyle = '#6d7c91';
   ctx.lineWidth = 4;
   ctx.strokeRect(0, 0, size, size);
 
@@ -61,7 +61,7 @@ export function createGroundMesh(groundY: number, disposer: RenderDisposer): THR
   const texture = createRoadGridTexture(disposer);
   const material = disposer.track(
     new THREE.MeshStandardMaterial({
-      color: texture ? 0xffffff : 0x252b34,
+      color: texture ? 0xffffff : 0x475261,
       map: texture,
       roughness: 0.92,
       metalness: 0.05
@@ -70,6 +70,7 @@ export function createGroundMesh(groundY: number, disposer: RenderDisposer): THR
 
   const groundMesh = new THREE.Mesh(geometry, material);
   groundMesh.name = 'ground-plane';
+  groundMesh.receiveShadow = true;
   // Явно: высота дороги строго равна simSettings.groundY (не +0.01).
   groundMesh.position.y = groundY;
   group.add(groundMesh);

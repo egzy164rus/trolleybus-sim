@@ -7,6 +7,7 @@ export interface DebugHudCallbacks {
   readonly onToggleDoors: () => void;
   readonly onToggleFullscreen: () => void;
   readonly onToggleTouchControls: () => void;
+  readonly onToggleShadows: () => void;
   readonly onReattachPoles: () => void;
   readonly onLowerPoles: () => void;
   readonly onResetVehicle: () => void;
@@ -33,6 +34,7 @@ export class DebugHud {
   private readonly cameraBtn: HTMLButtonElement;
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly touchBtn: HTMLButtonElement;
+  private readonly shadowsBtn: HTMLButtonElement;
   private dewireAlertUntilMs = 0;
   private hudVisible = true;
   private detailsOpen = false;
@@ -162,7 +164,12 @@ export class DebugHud {
     this.styleButton(this.touchBtn);
     this.touchBtn.addEventListener('click', callbacks.onToggleTouchControls);
 
-    extraRow.append(topDownBtn, reattachBtn, lowerBtn, this.touchBtn, resetBtn);
+    this.shadowsBtn = document.createElement('button');
+    this.shadowsBtn.textContent = 'Тени: вкл';
+    this.styleButton(this.shadowsBtn);
+    this.shadowsBtn.addEventListener('click', callbacks.onToggleShadows);
+
+    extraRow.append(topDownBtn, reattachBtn, lowerBtn, this.touchBtn, this.shadowsBtn, resetBtn);
     this.detailsBox.append(orientBanner, this.detailsTelemetryEl, controlsHint, extraRow);
 
     this.root.append(topBar, this.coreTelemetryEl, this.comfortBannerEl, quickRow, this.detailsBox);
@@ -222,6 +229,10 @@ export class DebugHud {
 
   public setTouchControlsState(visible: boolean): void {
     this.touchBtn.textContent = visible ? 'Тач-руль: вкл' : 'Тач-руль: выкл';
+  }
+
+  public setShadowsState(enabled: boolean): void {
+    this.shadowsBtn.textContent = enabled ? 'Тени: вкл' : 'Тени: выкл';
   }
 
   private toggleDetails(): void {

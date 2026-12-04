@@ -20,6 +20,14 @@ export interface ScoringWeightsConfig {
   readonly scheduleLatePenaltyPerSec: number;
 }
 
+export type ShadowMapTypeSetting = 'basic' | 'pcf' | 'auto';
+
+export interface GraphicsSettingsConfig {
+  readonly shadowsEnabled: boolean;
+  readonly shadowMapSize: number;
+  readonly shadowMapType: ShadowMapTypeSetting;
+}
+
 export interface SimSettingsConfig {
   /** Частота фиксированного шага симуляции (120..240 Гц). */
   readonly fixedHz: number;
@@ -30,4 +38,5 @@ export interface SimSettingsConfig {
   readonly poleReverseRule: PoleReverseRuleConfig;
   readonly comfort: ComfortThresholdsConfig;
   readonly scoring: ScoringWeightsConfig;
+  readonly graphics?: GraphicsSettingsConfig;
 }

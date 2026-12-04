@@ -122,6 +122,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const next = touchControls?.toggleVisible() ?? false;
       hud?.setTouchControlsState(next);
     },
+    onToggleShadows: () => {
+      poleSound.unlock();
+      const next = renderer.setShadowsEnabled(!renderer.isShadowsEnabled());
+      hud?.setShadowsState(next);
+    },
     onReattachPoles: () => {
       poleSound.unlock();
       input.onKeyDown('KeyP', false);
@@ -135,6 +140,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     onResetVehicle: resetVehicle
   });
   hud.setTouchControlsState(touchControls.isVisible());
+  hud.setShadowsState(renderer.isShadowsEnabled());
 
   loop = new GameLoop(core.getFixedDtSec(), simSettings.maxFrameDeltaSec, {
     onStep: () => {
