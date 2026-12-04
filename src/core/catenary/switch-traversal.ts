@@ -220,9 +220,14 @@ export function evaluateSwitchTraversal(
     (input.pantographWorldPos.x - switchNode.position.x) * rx +
     (input.pantographWorldPos.z - switchNode.position.z) * rz;
 
-  // 3. Проверка блокировки: только для currentDraw и 0 <= distanceToSwitchM <= lockDistanceM
+  const inCrossingZone = Math.abs(input.distanceToSwitchM) <= config.crossingZoneM;
+  const isMoving = input.speedMps > 0.01;
+
+  // 3. Проверка блокировки: только для currentDraw и 0 <= distanceToSwitchM <= lockDistanceM;
+  //    если штанга фактически пересекает узел на ходу (inCrossingZone && isMoving), пропускаем блокировку к полной оценке.
   const lockDistanceM = swCfg.lockDistanceM ?? config.lockDistanceM ?? 0;
   if (
+    !(inCrossingZone && isMoving) &&
     swCfg.mode === 'currentDraw' &&
     input.distanceToSwitchM >= 0 &&
     input.distanceToSwitchM <= lockDistanceM
@@ -285,7 +290,16 @@ export function evaluateSwitchTraversal(
     return derail;
   }
 
-  // 5. Проверка скоростного режима
+  // 5. Вне зоны пересечения стрелки или на месте (speedMps <= 0.01) — сход не происходит
+  if (!inCrossingZone || !isMoving) {
+    return {
+      status: 'ok',
+      selectedEdgeId,
+      ...(diagnostics ? { diagnostics } : {})
+    };
+  }
+
+  // 6. В зоне пересечения и движемся — полная проверка скорости и бокового допуска
   if (input.speedMps < config.minSpeedMps) {
     const derail: Extract<SwitchTraversalResult, { readonly status: 'derail' }> = {
       status: 'derail',
@@ -308,7 +322,7 @@ export function evaluateSwitchTraversal(
     return derail;
   }
 
-  // 6. Проверка допуска к абсолютному смещению штанги |localX|
+  // 7. Проверка допуска к абсолютному смещению штанги |localX|
   if (Math.abs(localX) > config.lateralToleranceM) {
     const derail: Extract<SwitchTraversalResult, { readonly status: 'derail' }> = {
       status: 'derail',

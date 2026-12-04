@@ -117,7 +117,7 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const events: PantographDerailEvent[] = [];
 
     const res = evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 } }),
+      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 }, distanceToSwitchM: 0.2 }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
@@ -143,7 +143,7 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const events: PantographDerailEvent[] = [];
 
     const res = evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: 0.5, y: 5.7, z: -80 } }),
+      makeInput({ pantographWorldPos: { x: 0.5, y: 5.7, z: -80 }, distanceToSwitchM: 0.2 }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
@@ -194,7 +194,8 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const res = evaluator.evaluate(
       makeInput({
         pantographWorldPos: { x: -0.2, y: 5.7, z: -80 },
-        speedMps: 0.5
+        speedMps: 0.5,
+        distanceToSwitchM: 0.2
       }),
       traversalConfig,
       demoLeftGraph,
@@ -213,7 +214,7 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const events: PantographDerailEvent[] = [];
 
     const res = evaluator.evaluate(
-      makeInput({ speedMps: 15.0 }),
+      makeInput({ speedMps: 15.0, distanceToSwitchM: 0.2 }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
@@ -281,7 +282,7 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const derailRes = evaluator.evaluate(
       makeInput({
         pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
-        distanceToSwitchM: 2.0
+        distanceToSwitchM: 0.2
       }),
       traversalConfig,
       validatedManual,
@@ -365,13 +366,21 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const events: PantographDerailEvent[] = [];
 
     const r1 = evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 }, nowS: 0 }),
+      makeInput({
+        pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
+        distanceToSwitchM: 0.2,
+        nowS: 0
+      }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
     );
     const r2 = evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 }, nowS: 1.0 }),
+      makeInput({
+        pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
+        distanceToSwitchM: 0.2,
+        nowS: 1.0
+      }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
@@ -388,19 +397,31 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     const events: PantographDerailEvent[] = [];
 
     evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 }, nowS: 0 }),
+      makeInput({
+        pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
+        distanceToSwitchM: 0.2,
+        nowS: 0
+      }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
     );
     evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 }, nowS: 1.0 }),
+      makeInput({
+        pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
+        distanceToSwitchM: 0.2,
+        nowS: 1.0
+      }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
     );
     const r3 = evaluator.evaluate(
-      makeInput({ pantographWorldPos: { x: -0.5, y: 5.7, z: -80 }, nowS: 2.5 }),
+      makeInput({
+        pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
+        distanceToSwitchM: 0.2,
+        nowS: 2.5
+      }),
       traversalConfig,
       demoLeftGraph,
       (e) => events.push(e)
@@ -484,5 +505,106 @@ describe('core/catenary/switch-traversal (evaluateSwitchTraversal & SwitchTraver
     );
 
     expect(res).toEqual({ status: 'ok', selectedEdgeId: 'e_branch_left' });
+  });
+
+  it('stopped before switch (distance 15m, speed 0) returns ok, no derail (user bug fix)', () => {
+    const evaluator = new SwitchTraversalEvaluator();
+    const onEvent = vi.fn();
+
+    const res = evaluator.evaluate(
+      makeInput({
+        pantographWorldPos: { x: 0, y: 5.7, z: -80 },
+        speedMps: 0,
+        distanceToSwitchM: 15,
+        nowS: 0
+      }),
+      traversalConfig,
+      demoLeftGraph,
+      onEvent
+    );
+
+    expect(res.status).toBe('ok');
+    expect(res.selectedEdgeId).toBe('e_main_straight');
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('approaching switch at low speed (distance 10m, speed 0.5) returns ok, no derail', () => {
+    const evaluator = new SwitchTraversalEvaluator();
+    const onEvent = vi.fn();
+
+    const res = evaluator.evaluate(
+      makeInput({
+        pantographWorldPos: { x: 0, y: 5.7, z: -80 },
+        speedMps: 0.5,
+        distanceToSwitchM: 10
+      }),
+      traversalConfig,
+      demoLeftGraph,
+      onEvent
+    );
+
+    expect(res.status).toBe('ok');
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('slow crossing at switch (distance 0.2m, speed 0.5) derails too_slow', () => {
+    const evaluator = new SwitchTraversalEvaluator();
+    const onEvent = vi.fn();
+
+    const res = evaluator.evaluate(
+      makeInput({
+        pantographWorldPos: { x: 0, y: 5.7, z: -80 },
+        speedMps: 0.5,
+        distanceToSwitchM: 0.2
+      }),
+      traversalConfig,
+      demoLeftGraph,
+      onEvent
+    );
+
+    expect(res.status).toBe('derail');
+    if (res.status === 'derail') {
+      expect(res.reason).toBe('too_slow');
+    }
+    expect(onEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('stopped exactly at switch point (distance 0.0m, speed 0) returns ok/locked, no derail', () => {
+    const evaluator = new SwitchTraversalEvaluator();
+    const onEvent = vi.fn();
+
+    const res = evaluator.evaluate(
+      makeInput({
+        pantographWorldPos: { x: 0, y: 5.7, z: -80 },
+        speedMps: 0,
+        distanceToSwitchM: 0.0
+      }),
+      traversalConfig,
+      demoLeftGraph,
+      onEvent
+    );
+
+    expect(res.status).toBe('locked');
+    expect(res.status).not.toBe('derail');
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('outside crossing zone (distance 10m, localX -0.5) returns ok, no derail (lateral regression)', () => {
+    const evaluator = new SwitchTraversalEvaluator();
+    const onEvent = vi.fn();
+
+    const res = evaluator.evaluate(
+      makeInput({
+        pantographWorldPos: { x: -0.5, y: 5.7, z: -80 },
+        distanceToSwitchM: 10.0
+      }),
+      traversalConfig,
+      demoLeftGraph,
+      onEvent
+    );
+
+    expect(res.status).toBe('ok');
+    expect(res.selectedEdgeId).toBe('e_branch_left');
+    expect(onEvent).not.toHaveBeenCalled();
   });
 });

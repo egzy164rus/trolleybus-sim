@@ -29,6 +29,7 @@
     "branchSelectThresholdM": 0.12,
     "minSpeedMps": 1.0,
     "maxSpeedMps": 12.0,
+    "crossingZoneM": 0.5,
     "derailCooldownS": 2.0
   },
   "sound": {

@@ -1,4 +1,4 @@
-import type { SimSettingsConfig } from '../types/sim-settings';
+import type { SimSettingsConfig, SwitchTraversalConfig } from '../types/sim-settings';
 import {
   assertFiniteNonNegative,
   assertFiniteNumber,
@@ -6,6 +6,9 @@ import {
   ConfigValidationError,
   isRecord
 } from './validation-error';
+
+export const DEFAULT_CROSSING_ZONE_M = 0.5;
+export const MAX_CROSSING_ZONE_M = 5.0;
 
 export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
   const issues: string[] = [];
@@ -128,11 +131,40 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       ) {
         issues.push('switchTraversal.maxSpeedMps должен быть строго больше switchTraversal.minSpeedMps');
       }
+      let lockDistanceOk = false;
       if (switchTraversal['lockDistanceM'] !== undefined) {
-        assertFiniteNonNegative(
+        lockDistanceOk = assertFiniteNonNegative(
           switchTraversal['lockDistanceM'],
           'switchTraversal.lockDistanceM',
           issues
+        );
+      }
+      const crossingZoneRaw = switchTraversal['crossingZoneM'];
+      if (crossingZoneRaw !== undefined) {
+        const crossingZoneOk = assertFinitePositive(
+          crossingZoneRaw,
+          'switchTraversal.crossingZoneM',
+          issues
+        );
+        if (crossingZoneOk) {
+          const cz = crossingZoneRaw as number;
+          if (cz >= MAX_CROSSING_ZONE_M) {
+            issues.push(
+              `switchTraversal.crossingZoneM должен быть строго меньше ${MAX_CROSSING_ZONE_M} м (получено: ${cz})`
+            );
+          }
+          if (lockDistanceOk && cz >= (switchTraversal['lockDistanceM'] as number)) {
+            issues.push(
+              'switchTraversal.crossingZoneM должен быть строго меньше switchTraversal.lockDistanceM'
+            );
+          }
+        }
+      } else if (
+        lockDistanceOk &&
+        DEFAULT_CROSSING_ZONE_M >= (switchTraversal['lockDistanceM'] as number)
+      ) {
+        issues.push(
+          'switchTraversal.crossingZoneM (по умолчанию 0.5) должен быть строго меньше switchTraversal.lockDistanceM'
         );
       }
       assertFinitePositive(
@@ -157,11 +189,15 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
   }
 
   const parsed = raw as unknown as SimSettingsConfig;
-  if (parsed.sound === undefined) {
-    return {
-      ...parsed,
-      sound: { enabled: true }
-    };
-  }
-  return parsed;
+  const normalizedSwitchTraversal: SwitchTraversalConfig | undefined = parsed.switchTraversal
+    ? {
+        ...parsed.switchTraversal,
+        crossingZoneM: parsed.switchTraversal.crossingZoneM ?? DEFAULT_CROSSING_ZONE_M
+      }
+    : undefined;
+  return {
+    ...parsed,
+    ...(normalizedSwitchTraversal ? { switchTraversal: normalizedSwitchTraversal } : {}),
+    sound: parsed.sound ?? { enabled: true }
+  };
 }

@@ -295,8 +295,14 @@ describe('app/switch-traversal-system (tick integration without Three.js/HUD/aud
     expect(snapOk.switchTraversal).toEqual({ status: 'ok', selectedEdgeId: 'e_branch_left' });
     expect(system.getPendingDerailEvents()).toHaveLength(0);
 
-    // 4b. Сход (pantographX = -0.5) -> derail в SimSnapshot и событие в pendingDerailEvents
-    const snapDerail = makeSnapshot({ z: -70, pantographX: -0.5 });
+    // 4b-pre. Вне crossingZone (z = -70 -> 10 м до стрелки) даже при pantographX = -0.5 схода нет (регрессия)
+    const snapOutsideCrossing = makeSnapshot({ z: -70, pantographX: -0.5 });
+    const resOutside = system.step(snapOutsideCrossing);
+    expect(resOutside).toEqual({ status: 'ok', selectedEdgeId: 'e_branch_left' });
+    expect(system.getPendingDerailEvents()).toHaveLength(0);
+
+    // 4b. Сход в crossingZone (z = -79.8 -> 0.2 м до стрелки, pantographX = -0.5) -> derail в SimSnapshot и событие в pendingDerailEvents
+    const snapDerail = makeSnapshot({ z: -79.8, pantographX: -0.5 });
     const resDerail = system.step(snapDerail);
     expect(resDerail).toEqual({
       status: 'derail',
@@ -404,5 +410,25 @@ describe('app/switch-traversal-system (tick integration without Three.js/HUD/aud
     } finally {
       debugSpy.mockRestore();
     }
+  });
+
+  it('system does not emit derail when stopped at stop 15m before switch', () => {
+    const clock = new FixedSimClock();
+    clock.advance(1 / 120);
+
+    const system = new SwitchTraversalSystem({
+      graph: demoGraph,
+      config: traversalConfig,
+      clock,
+      maxLookaheadM: 30
+    });
+
+    // Стрелка на z = -80; остановка в 15 м до неё (z = -65), скорость = 0
+    const snapshot = makeSnapshot({ z: -65, speedMps: 0 });
+    system.step(snapshot);
+
+    expect(snapshot.switchTraversal).not.toBeNull();
+    expect(snapshot.switchTraversal?.status).not.toBe('derail');
+    expect(system.getPendingDerailEvents()).toHaveLength(0);
   });
 });

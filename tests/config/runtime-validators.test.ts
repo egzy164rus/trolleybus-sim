@@ -180,9 +180,35 @@ describe('Runtime config invariant validators (anti-mirroring & geometry)', () =
       branchSelectThresholdM: 0.12,
       minSpeedMps: 1.0,
       maxSpeedMps: 12.0,
+      crossingZoneM: 0.5,
       derailCooldownS: 2.0
     });
     expect(cfg.sound).toEqual({ enabled: true });
+
+    const withoutCrossingZone = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    delete (withoutCrossingZone['switchTraversal'] as Record<string, unknown>)['crossingZoneM'];
+    expect(validateSimSettingsConfig(withoutCrossingZone).switchTraversal?.crossingZoneM).toBe(
+      0.5
+    );
+
+    const zeroCrossingZone = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (zeroCrossingZone['switchTraversal'] as { crossingZoneM: number }).crossingZoneM = 0;
+    expect(() => validateSimSettingsConfig(zeroCrossingZone)).toThrow(ConfigValidationError);
+
+    const negCrossingZone = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (negCrossingZone['switchTraversal'] as { crossingZoneM: number }).crossingZoneM = -1;
+    expect(() => validateSimSettingsConfig(negCrossingZone)).toThrow(ConfigValidationError);
+
+    const hugeCrossingZone = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (hugeCrossingZone['switchTraversal'] as { crossingZoneM: number }).crossingZoneM = 5.0;
+    expect(() => validateSimSettingsConfig(hugeCrossingZone)).toThrow(ConfigValidationError);
+
+    const lockedCrossingZone = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
+    (
+      lockedCrossingZone['switchTraversal'] as { lockDistanceM?: number; crossingZoneM: number }
+    ).lockDistanceM = 1.0;
+    (lockedCrossingZone['switchTraversal'] as { crossingZoneM: number }).crossingZoneM = 1.5;
+    expect(() => validateSimSettingsConfig(lockedCrossingZone)).toThrow(ConfigValidationError);
 
     const withoutSound = cloneJson<Record<string, unknown>>('configs/sim-settings.json');
     delete withoutSound['sound'];

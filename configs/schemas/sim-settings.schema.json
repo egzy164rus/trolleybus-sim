@@ -80,6 +80,7 @@
         "minSpeedMps": { "type": "number", "minimum": 0 },
         "maxSpeedMps": { "type": "number", "exclusiveMinimum": 0 },
         "lockDistanceM": { "type": "number", "minimum": 0 },
+        "crossingZoneM": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 5.0 },
         "derailCooldownS": { "type": "number", "exclusiveMinimum": 0 }
       }
     },

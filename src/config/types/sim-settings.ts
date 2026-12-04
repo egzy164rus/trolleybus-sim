@@ -43,6 +43,8 @@ export interface SwitchTraversalConfig {
    * По умолчанию берётся из switchConfig.lockDistanceM узла WireGraph.
    */
   readonly lockDistanceM?: number;
+  /** Половина зоны фактического пересечения узла стрелки (|distanceToSwitchM| <= crossingZoneM), м. */
+  readonly crossingZoneM: number;
   /** Длительность блокировки/восстановления после схода штанги, с. */
   readonly derailCooldownS: number;
 }
