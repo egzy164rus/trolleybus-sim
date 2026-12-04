@@ -262,4 +262,53 @@ describe('core/simulation/applyPantographDerail (15.4.2.1 physics effect)', () =
       core.dispose();
     }
   });
+
+  it('maps all switch derail reasons (including no_edge) to wrong_switch_direction while keeping linear excessive_lateral_angle separate', () => {
+    const switchReasons = ['no_edge', 'out_of_tolerance', 'too_slow', 'too_fast'] as const;
+
+    for (const reason of switchReasons) {
+      const core = new SimulationCore(ziu9, simSettings, testWire);
+      try {
+        core.step(makeCmd({ throttle: 0.5 }));
+        const before = core.getSnapshots().curr;
+        core.applyPantographDerail({
+          type: 'pantograph_derail',
+          simTimeSec: before.simTimeSec,
+          switchNodeId: 'n_sw_left_01',
+          selectedEdgeId: reason === 'no_edge' ? null : 'e_branch_left',
+          reason
+        });
+
+        const after = core.getSnapshots().curr;
+        expect(after.poles[0].lastDewireReason).toBe('wrong_switch_direction');
+        expect(after.poles[1].lastDewireReason).toBe('wrong_switch_direction');
+        expect(after.poles[0].lastDewireReason).not.toBe('wire_gap');
+        expect(after.lastDerailReason).toBe(reason);
+        expect(after.lastDerailAtS).toBe(before.simTimeSec);
+      } finally {
+        core.dispose();
+      }
+    }
+
+    // Линейный сход excessive_lateral_angle (через PoleSimulation.step) не трогает lastDerailReason / lastDerailAtS
+    const linearCore = new SimulationCore(ziu9, simSettings, testWire);
+    try {
+      for (let i = 0; i < 180; i++) {
+        linearCore.step(makeCmd({ throttle: 0.9 }));
+      }
+      let sawLinearDewire = false;
+      for (let i = 0; i < 600; i++) {
+        const { curr } = linearCore.step(makeCmd({ throttle: 0.8, steerNorm: 0.28 }));
+        if (curr.poles.some((p) => p.lastDewireReason === 'excessive_lateral_angle')) {
+          sawLinearDewire = true;
+          expect(curr.lastDerailReason).toBeNull();
+          expect(curr.lastDerailAtS).toBeNull();
+          break;
+        }
+      }
+      expect(sawLinearDewire).toBe(true);
+    } finally {
+      linearCore.dispose();
+    }
+  });
 });

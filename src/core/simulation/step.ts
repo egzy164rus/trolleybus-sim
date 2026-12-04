@@ -200,8 +200,9 @@ export class SimulationCore {
    * - не изменяет скорость и позицию ТС (сохраняется инерция движения накатом).
    */
   public applyPantographDerail(event: PantographDerailEvent): void {
-    const poleReason: PoleDewireReason =
-      event.reason === 'no_edge' ? 'wire_gap' : 'wrong_switch_direction';
+    // Все switch-события через applyPantographDerail маппятся в 'wrong_switch_direction'
+    // (включая 'no_edge', чтобы отличать в HUD от физического обрыва 'wire_gap' и линейного 'excessive_lateral_angle').
+    const poleReason: PoleDewireReason = 'wrong_switch_direction';
     const curr = this.snapshots.getCurrMutable();
 
     this.leftPole.forceDewire(poleReason, curr.poles[0]);
