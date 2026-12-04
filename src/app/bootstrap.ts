@@ -139,7 +139,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   loop = new GameLoop(core.getFixedDtSec(), simSettings.maxFrameDeltaSec, {
     onStep: () => {
       const kbRaw = input.sample();
-      const touchAxes = touchControls?.sampleAxes();
+      const touchAxes = touchControls?.sampleAxes(core.getFixedDtSec());
       const mergedRaw = touchAxes
         ? {
             ...kbRaw,

@@ -229,6 +229,9 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
       expect(prepared.wheels.some((w) => w.side === 'right' && w.axle === 'front')).toBe(true);
       expect(prepared.wheels.some((w) => w.side === 'left' && w.axle === 'rear')).toBe(true);
       expect(prepared.wheels.some((w) => w.side === 'right' && w.axle === 'rear')).toBe(true);
+      expect(prepared.doors).toHaveLength(3);
+      expect(prepared.doors[0]!.closedZ).toBeLessThan(prepared.doors[1]!.closedZ);
+      expect(prepared.doors[1]!.closedZ).toBeLessThan(prepared.doors[2]!.closedZ);
     } finally {
       disposer.disposeAll();
     }

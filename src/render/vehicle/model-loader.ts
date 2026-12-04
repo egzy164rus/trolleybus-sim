@@ -11,9 +11,19 @@ export interface ModelWheelNode {
   readonly spinGroup: THREE.Group;
 }
 
+export interface ModelDoorNode {
+  readonly index: number;
+  readonly group: THREE.Group;
+  readonly closedX: number;
+  readonly closedY: number;
+  readonly closedZ: number;
+  readonly widthM: number;
+}
+
 export interface LoadedVehicleModel {
   readonly group: THREE.Group;
   readonly wheels: readonly ModelWheelNode[];
+  readonly doors: readonly ModelDoorNode[];
   readonly spinAxis: 'x' | 'z';
   readonly spinSign: 1 | -1;
 }
@@ -440,6 +450,209 @@ function bindModelWheels(
   };
 }
 
+function isNamedDoorNode(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.includes('door') || lower.includes('dver') || lower.includes('entry');
+}
+
+function bindModelDoors(
+  orientGroup: THREE.Group,
+  vehicleCfg: TrolleybusConfig,
+  disposer: RenderDisposer
+): ModelDoorNode[] {
+  orientGroup.updateMatrixWorld(true);
+  const invOrientWorld = orientGroup.matrixWorld.clone().invert();
+
+  // 1. Проверяем явные именованные узлы дверей (door / dver / entry)
+  const namedDoors: THREE.Object3D[] = [];
+  orientGroup.traverse((obj) => {
+    if (obj !== orientGroup && isNamedDoorNode(obj.name)) {
+      namedDoors.push(obj);
+    }
+  });
+
+  if (namedDoors.length > 0) {
+    const entries: Array<{ z: number; obj: THREE.Object3D; box: THREE.Box3 }> = [];
+    for (const obj of namedDoors) {
+      const box = new THREE.Box3().setFromObject(obj);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      entries.push({ z: center.z, obj, box });
+    }
+    entries.sort((a, b) => a.z - b.z);
+
+    const doorNodes: ModelDoorNode[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const parent = entry.obj.parent;
+      if (!parent) continue;
+      const group = new THREE.Group();
+      group.name = `model-door-${i}`;
+      group.position.copy(entry.obj.position);
+      parent.add(group);
+      entry.obj.position.set(0, 0, 0);
+      group.add(entry.obj);
+
+      const size = new THREE.Vector3();
+      entry.box.getSize(size);
+      const cfgWidth = vehicleCfg.cabin.doors[i]?.width ?? 1.2;
+      doorNodes.push({
+        index: i,
+        group,
+        closedX: group.position.x,
+        closedY: group.position.y,
+        closedZ: group.position.z,
+        widthM: Math.max(0.6, Math.min(size.z / Math.max(0.1, orientGroup.scale.z), cfgWidth * 1.4))
+      });
+    }
+    if (doorNodes.length > 0) return doorNodes;
+  }
+
+  // 2. Сплит дверных кластеров правого борта (модель ЗиУ-682Г-016.02: R1.0 + створки .011 на X >= 1.22)
+  const doorZoneRanges: ReadonlyArray<{ minZ: number; maxZ: number }> = [
+    { minZ: -5.2, maxZ: -3.7 },
+    { minZ: -1.4, maxZ: 1.0 },
+    { minZ: 3.8, maxZ: 6.1 }
+  ];
+
+  const doorBuckets: Array<THREE.Mesh[]> = [[], [], []];
+  const candidateMeshes: THREE.Mesh[] = [];
+  orientGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    const matNames = getMaterialNames(obj);
+    if (matNames.some((m) => m === 'r1.0' || m === '.011')) {
+      candidateMeshes.push(obj);
+    }
+  });
+
+  if (candidateMeshes.length === 0) return [];
+
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+
+  for (const mesh of candidateMeshes) {
+    const matNames = getMaterialNames(mesh);
+    const isDoorPanelMat = matNames.includes('r1.0');
+    const toOrient = invOrientWorld.clone().multiply(mesh.matrixWorld);
+    const orientedGeo = mesh.geometry.clone();
+    orientedGeo.applyMatrix4(toOrient);
+    orientedGeo.computeBoundingBox();
+
+    const posAttr = orientedGeo.attributes['position'] as THREE.BufferAttribute | undefined;
+    if (!posAttr || !orientedGeo.boundingBox) {
+      orientedGeo.dispose();
+      continue;
+    }
+
+    // Для .011 пропускаем меши, у которых вообще нет вершин на правом борту x >= 1.22
+    if (!isDoorPanelMat && orientedGeo.boundingBox.max.x < 1.22) {
+      orientedGeo.dispose();
+      continue;
+    }
+
+    const triBuckets: [number[], number[], number[]] = [[], [], []];
+    const restIndices: number[] = [];
+
+    const indexAttr = orientedGeo.index;
+    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+      v0.fromBufferAttribute(posAttr, i0);
+      v1.fromBufferAttribute(posAttr, i1);
+      v2.fromBufferAttribute(posAttr, i2);
+
+      const cx = (v0.x + v1.x + v2.x) / 3;
+      const cz = (v0.z + v1.z + v2.z) / 3;
+
+      let matchedZone = -1;
+      if (isDoorPanelMat || cx >= 1.22) {
+        for (let zIdx = 0; zIdx < doorZoneRanges.length; zIdx++) {
+          const r = doorZoneRanges[zIdx]!;
+          if (cz >= r.minZ && cz <= r.maxZ) {
+            matchedZone = zIdx;
+            break;
+          }
+        }
+      }
+
+      if (matchedZone >= 0) {
+        triBuckets[matchedZone]!.push(i0, i1, i2);
+      } else {
+        restIndices.push(i0, i1, i2);
+      }
+    }
+
+    const extractedAny = triBuckets.some((b) => b.length > 0);
+    if (!extractedAny) {
+      orientedGeo.dispose();
+      continue;
+    }
+
+    for (let zIdx = 0; zIdx < triBuckets.length; zIdx++) {
+      const indices = triBuckets[zIdx]!;
+      if (indices.length === 0) continue;
+      const partGeo = buildGeometryFromIndices(orientedGeo, indices);
+      disposer.track(partGeo);
+      doorBuckets[zIdx]!.push(new THREE.Mesh(partGeo, mesh.material));
+    }
+
+    if (restIndices.length > 0) {
+      const restGeo = buildGeometryFromIndices(orientedGeo, restIndices);
+      disposer.track(restGeo);
+      const restMesh = new THREE.Mesh(restGeo, mesh.material);
+      restMesh.name = `${mesh.name}_body`;
+      orientGroup.add(restMesh);
+    }
+
+    orientedGeo.dispose();
+    mesh.parent?.remove(mesh);
+  }
+
+  const result: ModelDoorNode[] = [];
+  for (let i = 0; i < doorBuckets.length; i++) {
+    const meshes = doorBuckets[i]!;
+    if (meshes.length === 0) continue;
+
+    const doorBox = new THREE.Box3();
+    for (const m of meshes) {
+      m.geometry.computeBoundingBox();
+      if (m.geometry.boundingBox) {
+        doorBox.union(m.geometry.boundingBox);
+      }
+    }
+    const pivot = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    doorBox.getCenter(pivot);
+    doorBox.getSize(size);
+
+    const group = new THREE.Group();
+    group.name = `model-door-${i}`;
+    group.position.copy(pivot);
+
+    for (const m of meshes) {
+      m.geometry.translate(-pivot.x, -pivot.y, -pivot.z);
+      group.add(m);
+    }
+
+    orientGroup.add(group);
+    result.push({
+      index: i,
+      group,
+      closedX: pivot.x,
+      closedY: pivot.y,
+      closedZ: pivot.z,
+      widthM: Math.max(0.65, size.z)
+    });
+  }
+
+  return result;
+}
+
 /**
  * Выравнивает загруженную сцену glTF под координаты симулятора (-Z вперёд, +X право,
  * Y=0 контакт с дорогой), масштабирует под TrolleybusConfig и привязывает узлы колёс.
@@ -504,10 +717,12 @@ export function prepareLoadedVehicleScene(
   rootGroup.add(orientGroup);
 
   const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
+  const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
 
   return {
     group: rootGroup,
     wheels: bound.wheels,
+    doors: boundDoors,
     spinAxis: bound.spinAxis,
     spinSign: bound.spinSign
   };

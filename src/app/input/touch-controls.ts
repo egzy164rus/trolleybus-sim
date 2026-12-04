@@ -43,9 +43,32 @@ export function computeSteerFromWheelAngle(
   return clamped < 0 ? -norm : norm;
 }
 
+/**
+ * Плавная линейная аппроксимация аналоговой педали для сенсорного экрана.
+ */
+export function stepAnalogPedal(
+  current: number,
+  pressed: boolean,
+  dtSec: number,
+  riseSec = 0.8,
+  fallSec = 0.28
+): number {
+  if (dtSec <= 0) return clamp(current, 0, 1);
+  if (pressed) {
+    const rate = riseSec > 0 ? 1 / riseSec : 100;
+    return clamp(current + rate * dtSec, 0, 1);
+  }
+  const rate = fallSec > 0 ? 1 / fallSec : 100;
+  return clamp(current - rate * dtSec, 0, 1);
+}
+
 const MAX_WHEEL_ANGLE_DEG = 120;
 const WHEEL_DEADZONE_DEG = 6;
 const WHEEL_RETURN_TRANSITION = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+const THROTTLE_RISE_SEC = 0.8;
+const THROTTLE_FALL_SEC = 0.3;
+const BRAKE_RISE_SEC = 0.65;
+const BRAKE_FALL_SEC = 0.25;
 
 const PEDAL_BASE_SHADOW = '0 7px 0 #0f172a, 0 12px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.22)';
 const PEDAL_PRESSED_SHADOW = '0 2px 0 #0f172a, 0 4px 8px rgba(0, 0, 0, 0.45), inset 0 2px 4px rgba(0,0,0,0.45)';
@@ -63,6 +86,8 @@ export class TouchControls {
   private readonly wheelVisual: HTMLDivElement;
   private readonly brakePedal: HTMLDivElement;
   private readonly throttlePedal: HTMLDivElement;
+  private readonly brakeFill: HTMLDivElement;
+  private readonly throttleFill: HTMLDivElement;
   private readonly handbrakeBtn: HTMLButtonElement;
   private readonly reverseBtn: HTMLButtonElement;
 
@@ -73,6 +98,8 @@ export class TouchControls {
 
   private brakePointerId: number | null = null;
   private throttlePointerId: number | null = null;
+  private brakePressed = false;
+  private throttlePressed = false;
   private brakeValue = 0;
   private throttleValue = 0;
 
@@ -227,21 +254,26 @@ export class TouchControls {
     pedalsRow.style.cssText = 'display: flex; align-items: flex-end; gap: 12px; pointer-events: none;';
 
     // Левая педаль — ТОРМОЗ (красно-серая)
-    this.brakePedal = this.makePedal(
+    const brakeCreated = this.makePedal(
       'ТОРМОЗ',
       68,
       96,
       'linear-gradient(180deg, #475569 0%, #334155 45%, #7f1d1d 100%)',
       '#ef4444'
     );
+    this.brakePedal = brakeCreated.pedal;
+    this.brakeFill = brakeCreated.fill;
+
     // Правая педаль — ГАЗ (зелёно-серая)
-    this.throttlePedal = this.makePedal(
+    const throttleCreated = this.makePedal(
       'ГАЗ',
       68,
       118,
       'linear-gradient(180deg, #475569 0%, #334155 45%, #14532d 100%)',
       '#22c55e'
     );
+    this.throttlePedal = throttleCreated.pedal;
+    this.throttleFill = throttleCreated.fill;
 
     this.bindPedalEvents();
     pedalsRow.append(this.brakePedal, this.throttlePedal);
@@ -276,9 +308,11 @@ export class TouchControls {
     height: number,
     gradient: string,
     accent: string
-  ): HTMLDivElement {
+  ): { pedal: HTMLDivElement; fill: HTMLDivElement } {
     const pedal = document.createElement('div');
     pedal.style.cssText = [
+      'position: relative',
+      'overflow: hidden',
       `width: ${width}px`,
       `height: ${height}px`,
       `background: ${gradient}`,
@@ -298,16 +332,28 @@ export class TouchControls {
         gradient
     ].join(';');
 
+    const fill = document.createElement('div');
+    fill.style.cssText = [
+      'position: absolute',
+      'left: 0',
+      'right: 0',
+      'bottom: 0',
+      'height: 0%',
+      `background: ${accent}`,
+      'opacity: 0.32',
+      'pointer-events: none'
+    ].join(';');
+
     const bar = document.createElement('div');
-    bar.style.cssText = `width: 72%; height: 4px; border-radius: 2px; background: ${accent};`;
+    bar.style.cssText = `position: relative; z-index: 1; width: 72%; height: 4px; border-radius: 2px; background: ${accent};`;
 
     const text = document.createElement('div');
     text.textContent = label;
     text.style.cssText =
-      'font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; pointer-events: none;';
+      'position: relative; z-index: 1; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; pointer-events: none;';
 
-    pedal.append(bar, text);
-    return pedal;
+    pedal.append(fill, bar, text);
+    return { pedal, fill };
   }
 
   private getPointerAngleFromWheelCenter(clientX: number, clientY: number): number {
@@ -371,14 +417,14 @@ export class TouchControls {
       if (typeof this.brakePedal.setPointerCapture === 'function') {
         this.brakePedal.setPointerCapture(e.pointerId);
       }
-      this.brakeValue = 1;
+      this.brakePressed = true;
       setPedalPressed(this.brakePedal, true);
     });
 
     const releaseBrake = (e: PointerEvent): void => {
       if (e.pointerId !== this.brakePointerId) return;
       this.brakePointerId = null;
-      this.brakeValue = 0;
+      this.brakePressed = false;
       setPedalPressed(this.brakePedal, false);
     };
     this.brakePedal.addEventListener('pointerup', releaseBrake);
@@ -392,14 +438,14 @@ export class TouchControls {
       if (typeof this.throttlePedal.setPointerCapture === 'function') {
         this.throttlePedal.setPointerCapture(e.pointerId);
       }
-      this.throttleValue = 1;
+      this.throttlePressed = true;
       setPedalPressed(this.throttlePedal, true);
     });
 
     const releaseThrottle = (e: PointerEvent): void => {
       if (e.pointerId !== this.throttlePointerId) return;
       this.throttlePointerId = null;
-      this.throttleValue = 0;
+      this.throttlePressed = false;
       setPedalPressed(this.throttlePedal, false);
     };
     this.throttlePedal.addEventListener('pointerup', releaseThrottle);
@@ -410,9 +456,25 @@ export class TouchControls {
     this.handbrakeBtn.style.background = handbrakeActive ? '#b91c1c' : '#334155';
     this.reverseBtn.style.background = reverseGear ? '#d97706' : '#334155';
     this.reverseBtn.textContent = reverseGear ? 'Задний (R)' : 'Вперёд (D)';
+    this.brakeFill.style.height = `${Math.round(this.brakeValue * 100)}%`;
+    this.throttleFill.style.height = `${Math.round(this.throttleValue * 100)}%`;
   }
 
-  public sampleAxes(): TouchAxesSample {
+  public sampleAxes(dtSec = 1 / 120): TouchAxesSample {
+    this.throttleValue = stepAnalogPedal(
+      this.throttleValue,
+      this.throttlePressed,
+      dtSec,
+      THROTTLE_RISE_SEC,
+      THROTTLE_FALL_SEC
+    );
+    this.brakeValue = stepAnalogPedal(
+      this.brakeValue,
+      this.brakePressed,
+      dtSec,
+      BRAKE_RISE_SEC,
+      BRAKE_FALL_SEC
+    );
     return {
       steer: computeSteerFromWheelAngle(
         this.wheelAngleDeg,
@@ -445,9 +507,13 @@ export class TouchControls {
     this.steerPointerId = null;
     this.brakePointerId = null;
     this.throttlePointerId = null;
+    this.brakePressed = false;
+    this.throttlePressed = false;
     this.wheelAngleDeg = 0;
     this.brakeValue = 0;
     this.throttleValue = 0;
+    this.brakeFill.style.height = '0%';
+    this.throttleFill.style.height = '0%';
     this.wheelVisual.style.transition = WHEEL_RETURN_TRANSITION;
     this.wheelVisual.style.transform = 'rotate(0deg)';
     this.brakePedal.style.transform = 'translateY(0) scale(1)';

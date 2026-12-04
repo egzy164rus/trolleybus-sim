@@ -3,7 +3,11 @@ import type { TrolleybusConfig } from '@config/index';
 import type { SimSnapshot } from '@shared/index';
 import { createDirectionalAxesGizmo } from '../debug/axes-gizmo';
 import type { RenderDisposer } from '../memory/disposer';
-import { type LoadedVehicleModel, loadVehicleModel } from './model-loader';
+import {
+  type LoadedVehicleModel,
+  type ModelDoorNode,
+  loadVehicleModel
+} from './model-loader';
 
 interface WheelVisual {
   readonly id: string;
@@ -54,6 +58,7 @@ export class TrolleybusVisual {
 
   private loadedModel: LoadedVehicleModel | null = null;
   private readonly modelWheels: BoundModelWheel[] = [];
+  private readonly modelDoors: ModelDoorNode[] = [];
   private disposed = false;
 
   // Преаллоцированные scratch-объекты (0 аллокаций в update()).
@@ -288,6 +293,9 @@ export class TrolleybusVisual {
       for (let i = 0; i < this.wheels.length; i++) {
         this.wheels[i]!.spinGroup.visible = false;
       }
+      for (let i = 0; i < this.doors.length; i++) {
+        this.doors[i]!.mesh.visible = false;
+      }
       for (const mw of loaded.wheels) {
         const idx = this.wheels.findIndex((w) => w.side === mw.side && w.axle === mw.axle);
         if (idx >= 0) {
@@ -297,6 +305,9 @@ export class TrolleybusVisual {
             spinGroup: mw.spinGroup
           });
         }
+      }
+      for (const md of loaded.doors) {
+        this.modelDoors.push(md);
       }
       this.chassisGroup.add(loaded.group);
     });
@@ -311,6 +322,9 @@ export class TrolleybusVisual {
   }
 
   public getDoorLocalZ(index: number): number {
+    if (this.loadedModel !== null && this.modelDoors[index]) {
+      return this.modelDoors[index]!.group.position.z;
+    }
     return this.doors[index]?.mesh.position.z ?? Number.NaN;
   }
 
@@ -411,16 +425,30 @@ export class TrolleybusVisual {
       }
     }
 
-    for (let i = 0; i < this.doors.length; i++) {
-      const dVis = this.doors[i]!;
-      const pd = prev.doors[i];
-      const cd = curr.doors[i];
-      const ratio = pd && cd ? pd.openRatio + (cd.openRatio - pd.openRatio) * alpha : 0;
-      dVis.mesh.position.set(
-        dVis.closedX + 0.08 * ratio,
-        dVis.closedY,
-        dVis.closedZ + dVis.width * 0.72 * ratio
-      );
+    if (this.loadedModel !== null && this.modelDoors.length > 0) {
+      for (let i = 0; i < this.modelDoors.length; i++) {
+        const md = this.modelDoors[i]!;
+        const pd = prev.doors[i] ?? prev.doors[0];
+        const cd = curr.doors[i] ?? curr.doors[0];
+        const ratio = pd && cd ? pd.openRatio + (cd.openRatio - pd.openRatio) * alpha : 0;
+        md.group.position.set(
+          md.closedX + 0.08 * ratio,
+          md.closedY,
+          md.closedZ + md.widthM * 0.78 * ratio
+        );
+      }
+    } else {
+      for (let i = 0; i < this.doors.length; i++) {
+        const dVis = this.doors[i]!;
+        const pd = prev.doors[i];
+        const cd = curr.doors[i];
+        const ratio = pd && cd ? pd.openRatio + (cd.openRatio - pd.openRatio) * alpha : 0;
+        dVis.mesh.position.set(
+          dVis.closedX + 0.08 * ratio,
+          dVis.closedY,
+          dVis.closedZ + dVis.width * 0.72 * ratio
+        );
+      }
     }
   }
 }

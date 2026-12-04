@@ -2,6 +2,8 @@ import type { ComfortThresholdsConfig, ScoringWeightsConfig } from '@config/inde
 import type { SimEvent } from '@shared/index';
 import type { MutableComfortSnapshot } from '../simulation/snapshot-buffer';
 
+const START_DEADZONE_SPEED_MPS = 3.0 / 3.6; // 3 км/ч: мёртвая зона плавного трогания
+
 /**
  * Монитор комфорта пассажиров и плавности вождения (ШАГ 11).
  * Использует экспоненциальный фильтр (EMA) ускорения/рывка и кулдаун 1.5 с
@@ -42,6 +44,8 @@ export class ComfortMonitor {
     comfortOut: MutableComfortSnapshot,
     eventsOut: SimEvent[]
   ): { penaltyApplied: number; smoothedJerkMps3: number } {
+    const absSpeed = Math.abs(forwardSpeedMps);
+
     if (!this.hasInit || dt <= 0) {
       this.smoothedLongAccel = rawLongAccelMps2;
       this.prevSmoothedLongAccel = rawLongAccelMps2;
@@ -49,16 +53,21 @@ export class ComfortMonitor {
       this.smoothedJerk = 0;
       this.hasInit = true;
     } else {
-      const alphaAccel = dt / (0.14 + dt);
+      const alphaAccel = dt / (0.16 + dt);
       const alphaLat = dt / (0.12 + dt);
-      const alphaJerk = dt / (0.08 + dt);
+      const alphaJerk = dt / (0.10 + dt);
 
       this.prevSmoothedLongAccel = this.smoothedLongAccel;
       this.smoothedLongAccel += alphaAccel * (rawLongAccelMps2 - this.smoothedLongAccel);
       this.smoothedLatAccel += alphaLat * (rawLatAccelMps2 - this.smoothedLatAccel);
 
-      const derivJerk = (this.smoothedLongAccel - this.prevSmoothedLongAccel) / dt;
-      this.smoothedJerk += alphaJerk * (derivJerk - this.smoothedJerk);
+      // В стартовой мёртвой зоне (< 3 км/ч) не накапливаем рывок от трогания с места.
+      if (absSpeed < START_DEADZONE_SPEED_MPS) {
+        this.smoothedJerk = 0;
+      } else {
+        const derivJerk = (this.smoothedLongAccel - this.prevSmoothedLongAccel) / dt;
+        this.smoothedJerk += alphaJerk * (derivJerk - this.smoothedJerk);
+      }
     }
 
     if (simTimeSec > this.alertUntilSec) {
@@ -66,12 +75,11 @@ export class ComfortMonitor {
     }
 
     let penaltyApplied = 0;
-    const absSpeed = Math.abs(forwardSpeedMps);
 
-    // События и штрафы фиксируем только после прогрева физики (>0.4с), при движении и наличии пассажиров.
+    // События и штрафы фиксируем только после прогрева физики (>0.4с), при скорости >= 3 км/ч и наличии пассажиров.
     if (
       simTimeSec > 0.4 &&
-      absSpeed > 0.6 &&
+      absSpeed >= START_DEADZONE_SPEED_MPS &&
       passengersOnBoard > 0 &&
       simTimeSec >= this.nextTriggerAllowedAtSec
     ) {

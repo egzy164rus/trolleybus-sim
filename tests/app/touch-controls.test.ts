@@ -1,4 +1,8 @@
-import { computeSteerFromWheelAngle, shortestAngleDeltaRad } from '@app/input/touch-controls';
+import {
+  computeSteerFromWheelAngle,
+  shortestAngleDeltaRad,
+  stepAnalogPedal
+} from '@app/input/touch-controls';
 import { mapRawInputToSimCommand } from '@input/index';
 import { describe, expect, it } from 'vitest';
 
@@ -39,5 +43,27 @@ describe('app/touch-controls (Sinara virtual steering wheel math)', () => {
 
     const deltaBack = shortestAngleDeltaRad(curr, prev);
     expect(deltaBack).toBeCloseTo(-0.2, 5);
+  });
+
+  it('ramps analog pedal smoothly from 0 to 1 in ~0.8s and releases cleanly to 0', () => {
+    let val = 0;
+    const dt = 1 / 120;
+    // 0.4s нажатия -> ~0.5
+    for (let i = 0; i < 48; i++) {
+      val = stepAnalogPedal(val, true, dt, 0.8, 0.3);
+    }
+    expect(val).toBeCloseTo(0.5, 2);
+
+    // Ещё 0.45s -> 1.0 (ограничено)
+    for (let i = 0; i < 54; i++) {
+      val = stepAnalogPedal(val, true, dt, 0.8, 0.3);
+    }
+    expect(val).toBe(1);
+
+    // Отпускание на 0.15s -> ~0.5
+    for (let i = 0; i < 18; i++) {
+      val = stepAnalogPedal(val, false, dt, 0.8, 0.3);
+    }
+    expect(val).toBeCloseTo(0.5, 2);
   });
 });

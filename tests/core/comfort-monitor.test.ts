@@ -55,6 +55,25 @@ function makeDistantStops(): StopsConfig {
 }
 
 describe('core/comfort-monitor (jolt filtering, empty cabin exemption, alerts, dewire penalty)', () => {
+  it('does not trigger false passenger_jolt when starting from standstill with analog throttle ramp', () => {
+    const core = new SimulationCore(ziu9, simSettings, testWire, 0, makeDistantStops());
+    try {
+      // Старт с места с плавным ростом газа 0 -> 1 за 0.8 с и дальнейшим разгоном
+      for (let i = 0; i < 360; i++) {
+        const ramp = Math.min(1, i / 96);
+        core.step(makeCmd({ throttle: ramp }));
+      }
+      const snap = core.getSnapshots().curr;
+      expect(snap.stopState.passengersOnBoard).toBe(4);
+      expect(snap.vehicle.forwardSpeedMps).toBeGreaterThan(3);
+      expect(snap.comfort.joltCount).toBe(0);
+      expect(snap.comfort.comfortPenaltyTotal).toBe(0);
+      expect(snap.stopState.ratingScore).toBe(100);
+    } finally {
+      core.dispose();
+    }
+  });
+
   it('keeps joltCount = 0 and comfortIndex = 100 during smooth acceleration and straight cruising', () => {
     const core = new SimulationCore(ziu9, simSettings, testWire, 0, makeDistantStops());
     try {
