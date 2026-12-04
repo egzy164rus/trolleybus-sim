@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RenderDisposer } from '../memory/disposer';
 
 function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | null {
@@ -75,35 +76,44 @@ export function createGroundMesh(groundY: number, disposer: RenderDisposer): THR
   groundMesh.position.y = groundY;
   group.add(groundMesh);
 
-  // Продольная разметка вдоль оси Север-Юг (-Z / +Z) для визуального ориентира движения.
-  const laneGeo = disposer.track(new THREE.PlaneGeometry(0.18, 600));
-  laneGeo.rotateX(-Math.PI / 2);
-  const laneMat = disposer.track(
-    new THREE.MeshBasicMaterial({
-      color: 0xd9e2ec,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1
-    })
-  );
-  const centerLine = new THREE.Mesh(laneGeo, laneMat);
-  centerLine.name = 'road-center-line';
-  centerLine.position.set(0, groundY, -250);
-  group.add(centerLine);
+  // Продольная разметка вдоль оси Север-Юг (-Z / +Z) и жёлтая боковая линия объединены в 1 Mesh.
+  const makeLaneGeo = (x: number, hexColor: number): THREE.BufferGeometry => {
+    const g = new THREE.PlaneGeometry(0.18, 600);
+    g.rotateX(-Math.PI / 2);
+    g.translate(x, groundY, -250);
+    const nonIdx = g.toNonIndexed();
+    g.dispose();
+    const count = nonIdx.getAttribute('position').count;
+    const colors = new Float32Array(count * 3);
+    const col = new THREE.Color(hexColor);
+    for (let i = 0; i < count; i++) {
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+    nonIdx.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return nonIdx;
+  };
 
-  // Боковая линия правой обочины (X > 0, правый борт), чтобы проверять правило «право = X+».
-  const rightEdgeMat = disposer.track(
-    new THREE.MeshBasicMaterial({
-      color: 0xf0b429,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1
-    })
-  );
-  const rightEdge = new THREE.Mesh(laneGeo, rightEdgeMat);
-  rightEdge.name = 'road-right-curb-line';
-  rightEdge.position.set(2.2, groundY, -250);
-  group.add(rightEdge);
+  const centerLane = makeLaneGeo(0, 0xd9e2ec);
+  const rightCurbLane = makeLaneGeo(2.2, 0xf0b429);
+  const mergedLanes = mergeGeometries([centerLane, rightCurbLane], false);
+  centerLane.dispose();
+  rightCurbLane.dispose();
+
+  if (mergedLanes) {
+    const laneMat = disposer.track(
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      })
+    );
+    const laneMesh = new THREE.Mesh(disposer.track(mergedLanes), laneMat);
+    laneMesh.name = 'road-lane-markings';
+    group.add(laneMesh);
+  }
 
   return group;
 }

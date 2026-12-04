@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CatenaryConfig } from '@config/index';
 import type { Side, SwitchSnapshot, Vec3 } from '@shared/index';
 import type { RenderDisposer } from '../memory/disposer';
@@ -111,12 +112,32 @@ function createRibbonShadowGeometry(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setIndex(indices);
-  return geo;
+  const nonIdx = geo.toNonIndexed();
+  geo.dispose();
+  return nonIdx;
+}
+
+function createStraightShadowRibbonGeometry(
+  x: number,
+  z: number,
+  horizSegLen: number,
+  shadowYaw: number,
+  groundY: number
+): THREE.BufferGeometry {
+  const plane = new THREE.PlaneGeometry(0.06, horizSegLen);
+  plane.rotateX(-Math.PI * 0.5);
+  plane.rotateY(shadowYaw);
+  plane.translate(x, groundY + 0.012, z);
+  const nonIdx = plane.toNonIndexed();
+  plane.dispose();
+  nonIdx.deleteAttribute('normal');
+  nonIdx.deleteAttribute('uv');
+  return nonIdx;
 }
 
 function addStraightWirePair(
   group: THREE.Group,
-  shadowGroup: THREE.Group,
+  shadowGeometries: THREE.BufferGeometry[],
   idPrefix: string,
   start: Vec3,
   end: Vec3,
@@ -124,7 +145,6 @@ function addStraightWirePair(
   allowedSides: readonly Side[],
   leftWireMat: THREE.Material,
   rightWireMat: THREE.Material,
-  wireShadowMat: THREE.Material,
   groundY: number,
   sunSlopeX: number,
   sunSlopeZ: number,
@@ -156,8 +176,6 @@ function addStraightWirePair(
   const midZ = (start.z + end.z) * 0.5;
 
   const horizSegLen = Math.hypot(dx, dz);
-  const shadowGeo = disposer.track(new THREE.PlaneGeometry(0.06, horizSegLen));
-  shadowGeo.rotateX(-Math.PI * 0.5);
   const shadowYaw = Math.atan2(-dx, -dz);
   const shadowOffsetX = -sunSlopeX * Math.max(0, midY - groundY);
   const shadowOffsetZ = -sunSlopeZ * Math.max(0, midY - groundY);
@@ -171,10 +189,15 @@ function addStraightWirePair(
     leftWire.quaternion.copy(wireQuat);
     group.add(leftWire);
 
-    const leftShadow = new THREE.Mesh(shadowGeo, wireShadowMat);
-    leftShadow.position.set(lx + shadowOffsetX, groundY + 0.012, lz + shadowOffsetZ);
-    leftShadow.rotation.y = shadowYaw;
-    shadowGroup.add(leftShadow);
+    shadowGeometries.push(
+      createStraightShadowRibbonGeometry(
+        lx + shadowOffsetX,
+        lz + shadowOffsetZ,
+        horizSegLen,
+        shadowYaw,
+        groundY
+      )
+    );
   }
 
   if (allowedSides.includes('right')) {
@@ -186,10 +209,15 @@ function addStraightWirePair(
     rightWire.quaternion.copy(wireQuat);
     group.add(rightWire);
 
-    const rightShadow = new THREE.Mesh(shadowGeo, wireShadowMat);
-    rightShadow.position.set(rx + shadowOffsetX, groundY + 0.012, rz + shadowOffsetZ);
-    rightShadow.rotation.y = shadowYaw;
-    shadowGroup.add(rightShadow);
+    shadowGeometries.push(
+      createStraightShadowRibbonGeometry(
+        rx + shadowOffsetX,
+        rz + shadowOffsetZ,
+        horizSegLen,
+        shadowYaw,
+        groundY
+      )
+    );
   }
 }
 
@@ -199,7 +227,8 @@ const COLOR_LEFT = 0x38bdf8;
 
 /**
  * 3D-визуализация контактной сети по CatenaryConfig (без хардкодов высот).
- * Строит прямые/зигзагообразные провода, опоры с консолями, стрелки и дешёвые проекционные тени проводов на земле.
+ * Строит провода, опоры с консолями (батчед через InstancedMesh), стрелки и объединённые
+ * проекционные тени проводов (1 draw call).
  */
 export function createCatenaryMesh(
   catenaryCfg: CatenaryConfig,
@@ -240,6 +269,10 @@ export function createCatenaryMesh(
   const defaultAmp = catenaryCfg.zigzagAmplitudeM ?? 0;
   const defaultPer = catenaryCfg.zigzagPeriodM ?? 0;
 
+  const shadowGeometries: THREE.BufferGeometry[] = [];
+  const mastTransforms: Array<{ x: number; y: number; z: number; height: number }> = [];
+  const armTransforms: Array<{ x: number; y: number; z: number; yaw: number; length: number }> = [];
+
   for (const seg of catenaryCfg.segments) {
     const dx = seg.end.x - seg.start.x;
     const dy = seg.end.y - seg.start.y;
@@ -262,7 +295,7 @@ export function createCatenaryMesh(
     if (zigAmp <= 0 || zigPer <= 0) {
       addStraightWirePair(
         group,
-        shadowGroup,
+        shadowGeometries,
         seg.id,
         seg.start,
         seg.end,
@@ -270,7 +303,6 @@ export function createCatenaryMesh(
         ['left', 'right'],
         leftWireMat,
         rightWireMat,
-        wireShadowMat,
         groundY,
         sunSlopeX,
         sunSlopeZ,
@@ -318,21 +350,14 @@ export function createCatenaryMesh(
 
       group.add(leftWire, rightWire);
 
-      const leftShadowGeo = disposer.track(
-        createRibbonShadowGeometry(leftCurve, tubularSegments, 0.03, groundY, sunSlopeX, sunSlopeZ)
-      );
-      const rightShadowGeo = disposer.track(
+      shadowGeometries.push(
+        createRibbonShadowGeometry(leftCurve, tubularSegments, 0.03, groundY, sunSlopeX, sunSlopeZ),
         createRibbonShadowGeometry(rightCurve, tubularSegments, 0.03, groundY, sunSlopeX, sunSlopeZ)
-      );
-      shadowGroup.add(
-        new THREE.Mesh(leftShadowGeo, wireShadowMat),
-        new THREE.Mesh(rightShadowGeo, wireShadowMat)
       );
     }
 
     const mastInterval = zigAmp > 0 && zigPer > 0 ? 15 : 30;
     const mastHeight = seg.start.y + 0.8;
-    const mastGeo = disposer.track(new THREE.CylinderGeometry(0.11, 0.14, mastHeight, 8));
     const twoPiOverP = zigPer > 0 ? (Math.PI * 2) / zigPer : 0;
 
     const numMasts = Math.floor(segLen / mastInterval);
@@ -341,27 +366,19 @@ export function createCatenaryMesh(
       const dist = m * mastInterval;
       const px = seg.start.x + ux * dist + rightX * 3.8;
       const pz = seg.start.z + uz * dist + rightZ * 3.8;
-
-      const mast = new THREE.Mesh(mastGeo, mastMat);
-      mast.position.set(px, mastHeight * 0.5, pz);
-      mast.castShadow = true;
-      group.add(mast);
+      mastTransforms.push({ x: px, y: mastHeight * 0.5, z: pz, height: mastHeight });
 
       const zigShift = zigAmp > 0 && zigPer > 0 ? zigAmp * Math.sin(twoPiOverP * dist) : 0;
       const innerEdge = zigShift - halfSpacing - 0.15;
       const armLen = 3.8 - innerEdge;
-      const armGeo = disposer.track(new THREE.BoxGeometry(armLen, 0.08, 0.08));
       const armCenterRight = (3.8 + innerEdge) * 0.5;
-
-      const arm = new THREE.Mesh(armGeo, mastMat);
-      arm.rotation.y = armYaw;
-      arm.position.set(
-        seg.start.x + ux * dist + rightX * armCenterRight,
-        seg.start.y + 0.25,
-        seg.start.z + uz * dist + rightZ * armCenterRight
-      );
-      arm.castShadow = true;
-      group.add(arm);
+      armTransforms.push({
+        x: seg.start.x + ux * dist + rightX * armCenterRight,
+        y: seg.start.y + 0.25,
+        z: seg.start.z + uz * dist + rightZ * armCenterRight,
+        yaw: armYaw,
+        length: armLen
+      });
     }
   }
 
@@ -373,7 +390,7 @@ export function createCatenaryMesh(
     const branchSides = sw.branchSides ?? ['left', 'right'];
     addStraightWirePair(
       group,
-      shadowGroup,
+      shadowGeometries,
       `${sw.id}-input`,
       sw.inputNode,
       sw.splitNode,
@@ -381,7 +398,6 @@ export function createCatenaryMesh(
       ['left', 'right'],
       leftWireMat,
       rightWireMat,
-      wireShadowMat,
       groundY,
       sunSlopeX,
       sunSlopeZ,
@@ -390,7 +406,7 @@ export function createCatenaryMesh(
     );
     addStraightWirePair(
       group,
-      shadowGroup,
+      shadowGeometries,
       `${sw.id}-main`,
       sw.splitNode,
       sw.mainBranchEnd,
@@ -398,7 +414,6 @@ export function createCatenaryMesh(
       ['left', 'right'],
       leftWireMat,
       rightWireMat,
-      wireShadowMat,
       groundY,
       sunSlopeX,
       sunSlopeZ,
@@ -407,7 +422,7 @@ export function createCatenaryMesh(
     );
     addStraightWirePair(
       group,
-      shadowGroup,
+      shadowGeometries,
       `${sw.id}-branch`,
       sw.splitNode,
       sw.branchEnd,
@@ -415,7 +430,6 @@ export function createCatenaryMesh(
       branchSides,
       leftWireMat,
       rightWireMat,
-      wireShadowMat,
       groundY,
       sunSlopeX,
       sunSlopeZ,
@@ -429,6 +443,60 @@ export function createCatenaryMesh(
     marker.position.set(sw.splitNode.x, sw.splitNode.y + 0.26, sw.splitNode.z);
     group.add(marker);
     markerEntries.push({ id: sw.id, mat: markerMat });
+  }
+
+  // Все мачты опор (1 InstancedMesh) и все консоли (1 InstancedMesh)
+  const instMatrix = new THREE.Matrix4();
+  const instPos = new THREE.Vector3();
+  const instQuat = new THREE.Quaternion();
+  const instScale = new THREE.Vector3();
+
+  if (mastTransforms.length > 0) {
+    const unitMastGeo = disposer.track(new THREE.CylinderGeometry(0.11, 0.14, 1, 8));
+    const mastsMesh = new THREE.InstancedMesh(unitMastGeo, mastMat, mastTransforms.length);
+    mastsMesh.name = 'catenary-masts';
+    mastsMesh.castShadow = true;
+    for (let i = 0; i < mastTransforms.length; i++) {
+      const mt = mastTransforms[i]!;
+      instPos.set(mt.x, mt.y, mt.z);
+      instQuat.identity();
+      instScale.set(1, mt.height, 1);
+      instMatrix.compose(instPos, instQuat, instScale);
+      mastsMesh.setMatrixAt(i, instMatrix);
+    }
+    mastsMesh.instanceMatrix.needsUpdate = true;
+    mastsMesh.computeBoundingSphere();
+    group.add(mastsMesh);
+  }
+
+  if (armTransforms.length > 0) {
+    const unitArmGeo = disposer.track(new THREE.BoxGeometry(1, 0.08, 0.08));
+    const armsMesh = new THREE.InstancedMesh(unitArmGeo, mastMat, armTransforms.length);
+    armsMesh.name = 'catenary-arms';
+    armsMesh.castShadow = true;
+    for (let i = 0; i < armTransforms.length; i++) {
+      const at = armTransforms[i]!;
+      instPos.set(at.x, at.y, at.z);
+      instQuat.setFromAxisAngle(up, at.yaw);
+      instScale.set(at.length, 1, 1);
+      instMatrix.compose(instPos, instQuat, instScale);
+      armsMesh.setMatrixAt(i, instMatrix);
+    }
+    armsMesh.instanceMatrix.needsUpdate = true;
+    armsMesh.computeBoundingSphere();
+    group.add(armsMesh);
+  }
+
+  if (shadowGeometries.length > 0) {
+    const mergedShadows = mergeGeometries(shadowGeometries, false);
+    for (const g of shadowGeometries) {
+      g.dispose();
+    }
+    if (mergedShadows) {
+      const shadowMesh = new THREE.Mesh(disposer.track(mergedShadows), wireShadowMat);
+      shadowMesh.name = 'catenary-wire-shadows-merged';
+      shadowGroup.add(shadowMesh);
+    }
   }
 
   return {

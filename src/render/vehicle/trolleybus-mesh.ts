@@ -296,6 +296,11 @@ export class TrolleybusVisual {
         obj.receiveShadow = true;
       }
     });
+    leftBaseMesh.castShadow = false;
+    rightBaseMesh.castShadow = false;
+    for (const p of this.poles) {
+      p.shoeMesh.castShadow = false;
+    }
 
     // Асинхронная загрузка реальной 3D-модели (.glb); до завершения или при ошибке работает fallback.
     void loadVehicleModel(DEFAULT_MODEL_URL, cfg, disposer).then((loaded) => {

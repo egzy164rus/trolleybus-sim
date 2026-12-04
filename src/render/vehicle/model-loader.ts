@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { TrolleybusConfig } from '@config/index';
 import type { AxleType, Side } from '@shared/index';
@@ -634,9 +635,32 @@ function bindModelDoors(
     group.name = `model-door-${i}`;
     group.position.copy(pivot);
 
+    // Группируем меши внутри створки по материалу, чтобы не плодить лишние draw calls (.011 x2 -> 1)
+    const doorByMat = new Map<THREE.Material, THREE.Mesh[]>();
     for (const m of meshes) {
       m.geometry.translate(-pivot.x, -pivot.y, -pivot.z);
-      group.add(m);
+      const mat = m.material as THREE.Material;
+      const bucket = doorByMat.get(mat);
+      if (bucket) bucket.push(m);
+      else doorByMat.set(mat, [m]);
+    }
+
+    for (const [mat, bucket] of doorByMat.entries()) {
+      if (bucket.length < 2) {
+        group.add(bucket[0]!);
+        continue;
+      }
+      const keepUv = bucket.every((m) => Boolean(m.geometry.getAttribute('uv')));
+      const identity = new THREE.Matrix4();
+      const geos = bucket.map((m) => normalizeGeometryForMerge(m.geometry, identity, keepUv));
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (merged) {
+        disposer.track(merged);
+        group.add(new THREE.Mesh(merged, mat));
+      } else {
+        for (const m of bucket) group.add(m);
+      }
     }
 
     orientGroup.add(group);
@@ -651,6 +675,188 @@ function bindModelDoors(
   }
 
   return result;
+}
+
+function isStaticShadowCaster(mesh: THREE.Mesh, dynamicRoots: ReadonlySet<THREE.Object3D>): boolean {
+  let curr: THREE.Object3D | null = mesh;
+  let insideDynamic = false;
+  while (curr) {
+    if (dynamicRoots.has(curr)) {
+      insideDynamic = true;
+      break;
+    }
+    curr = curr.parent;
+  }
+
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const matName = (mats[0]?.name ?? '').toLowerCase();
+
+  if (insideDynamic) {
+    // Внутри динамики (колёса и двери) тени отбрасывают только крупные шины (кузов уже даёт тень).
+    return matName === 'wheel_rf.1';
+  }
+
+  // На статичном кузове — только основной внешний корпус (chassis.0), без салона/сидений/приборки/стёкол.
+  return matName.includes('chassis') || mesh.name === 'merged-body-chassis';
+}
+
+function normalizeGeometryForMerge(
+  src: THREE.BufferGeometry,
+  worldRelMat: THREE.Matrix4,
+  keepUv: boolean,
+  bakeColor?: THREE.Color
+): THREE.BufferGeometry {
+  const cloned = src.clone();
+  cloned.applyMatrix4(worldRelMat);
+  const nonIdx = cloned.index ? cloned.toNonIndexed() : cloned;
+  if (nonIdx !== cloned) cloned.dispose();
+
+  if (!nonIdx.getAttribute('normal')) {
+    nonIdx.computeVertexNormals();
+  }
+
+  // Оставляем только стандартные атрибуты, чтобы mergeGeometries не падал на расходящихся каналах (uv1/tangent).
+  const keepNames = new Set(['position', 'normal']);
+  if (keepUv && nonIdx.getAttribute('uv')) {
+    keepNames.add('uv');
+  }
+  for (const attrName of Object.keys(nonIdx.attributes)) {
+    if (!keepNames.has(attrName)) {
+      nonIdx.deleteAttribute(attrName);
+    }
+  }
+
+  if (bakeColor) {
+    const count = nonIdx.getAttribute('position').count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      colors[i * 3] = bakeColor.r;
+      colors[i * 3 + 1] = bakeColor.g;
+      colors[i * 3 + 2] = bakeColor.b;
+    }
+    nonIdx.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+
+  return nonIdx;
+}
+
+function mergeStaticBodyMeshes(
+  orientGroup: THREE.Group,
+  dynamicRoots: ReadonlySet<THREE.Object3D>,
+  disposer: RenderDisposer
+): void {
+  orientGroup.updateMatrixWorld(true);
+  const invOrient = new THREE.Matrix4().copy(orientGroup.matrixWorld).invert();
+
+  const staticMeshes: THREE.Mesh[] = [];
+  const collect = (obj: THREE.Object3D): void => {
+    if (dynamicRoots.has(obj)) return;
+    if (obj instanceof THREE.Mesh && obj.geometry && !Array.isArray(obj.material)) {
+      staticMeshes.push(obj);
+    }
+    for (let i = 0; i < obj.children.length; i++) {
+      collect(obj.children[i]!);
+    }
+  };
+  for (let i = 0; i < orientGroup.children.length; i++) {
+    collect(orientGroup.children[i]!);
+  }
+
+  // 1. Объединяем меши с одинаковым материалом (например, chassis.0 x6, .011 x3, piel x2, .008 x2)
+  const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+  for (const m of staticMeshes) {
+    const mat = m.material as THREE.Material;
+    const list = byMat.get(mat);
+    if (list) list.push(m);
+    else byMat.set(mat, [m]);
+  }
+
+  const remainingAfterSameMat: THREE.Mesh[] = [];
+  for (const [mat, list] of byMat.entries()) {
+    if (list.length < 2) {
+      remainingAfterSameMat.push(list[0]!);
+      continue;
+    }
+
+    const keepUv = list.every((m) => Boolean(m.geometry.getAttribute('uv')));
+    const geos = list.map((m) =>
+      normalizeGeometryForMerge(m.geometry, invOrient.clone().multiply(m.matrixWorld), keepUv)
+    );
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+
+    if (!merged) {
+      remainingAfterSameMat.push(...list);
+      continue;
+    }
+
+    disposer.track(merged);
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    const matLower = (mat.name ?? '').toLowerCase();
+    mergedMesh.name = matLower.includes('chassis')
+      ? 'merged-body-chassis'
+      : `merged-body-${mat.name || 'mat'}`;
+    orientGroup.add(mergedMesh);
+
+    for (const old of list) {
+      old.parent?.remove(old);
+    }
+    remainingAfterSameMat.push(mergedMesh);
+  }
+
+  // 2. Объединяем непрозрачные бестекстурные MeshStandardMaterial в 1 Mesh с vertexColors
+  const solidPlainMeshes: THREE.Mesh[] = [];
+  for (const m of remainingAfterSameMat) {
+    const mat = m.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+    if (
+      mat.transparent ||
+      mat.opacity < 0.99 ||
+      mat.map ||
+      mat.normalMap ||
+      mat.roughnessMap ||
+      mat.metalnessMap ||
+      mat.emissiveMap
+    ) {
+      continue;
+    }
+    const matLower = (mat.name ?? '').toLowerCase();
+    if (matLower.includes('chassis')) continue;
+    solidPlainMeshes.push(m);
+  }
+
+  if (solidPlainMeshes.length >= 2) {
+    orientGroup.updateMatrixWorld(true);
+    const geos = solidPlainMeshes.map((m) => {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      return normalizeGeometryForMerge(
+        m.geometry,
+        invOrient.clone().multiply(m.matrixWorld),
+        false,
+        mat.color
+      );
+    });
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+
+    if (merged) {
+      disposer.track(merged);
+      const solidMat = disposer.track(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          vertexColors: true,
+          roughness: 0.55,
+          metalness: 0.0
+        })
+      );
+      const solidMesh = new THREE.Mesh(merged, solidMat);
+      solidMesh.name = 'merged-body-solid-colors';
+      orientGroup.add(solidMesh);
+      for (const old of solidPlainMeshes) {
+        old.parent?.remove(old);
+      }
+    }
+  }
 }
 
 /**
@@ -719,9 +925,15 @@ export function prepareLoadedVehicleScene(
   const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
 
+  const dynamicRoots = new Set<THREE.Object3D>();
+  for (const w of bound.wheels) dynamicRoots.add(w.steerGroup);
+  for (const d of boundDoors) dynamicRoots.add(d.group);
+
+  mergeStaticBodyMeshes(orientGroup, dynamicRoots, disposer);
+
   rootGroup.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
+      obj.castShadow = isStaticShadowCaster(obj, dynamicRoots);
       obj.receiveShadow = true;
     }
   });

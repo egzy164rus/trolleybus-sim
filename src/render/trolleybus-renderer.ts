@@ -63,7 +63,8 @@ export class TrolleybusRenderer {
 
     const width = canvas ? Math.max(1, canvas.clientWidth) : 1280;
     const height = canvas ? Math.max(1, canvas.clientHeight) : 720;
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 1000);
+    // far = 500 согласован с fog.far = 440 для раннего frustum culling дальних объектов
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 500);
 
     if (canvas) {
       const instance = createRendererBackend(canvas, simSettings.graphics);
@@ -79,10 +80,10 @@ export class TrolleybusRenderer {
     }
     this.shadowsEnabled = this.shadowProfile.enabled;
 
-    // Процедурное дневное небо (Sky)
+    // Процедурное дневное небо (Sky) в пределах camera.far
     this.sky = new Sky();
     this.sky.name = 'procedural-sky';
-    this.sky.scale.setScalar(1500);
+    this.sky.scale.setScalar(420);
     this.disposer.track(this.sky.geometry);
     this.disposer.track(this.sky.material);
     const skyUniforms = this.sky.material.uniforms as Record<string, THREE.IUniform>;
