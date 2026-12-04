@@ -10,6 +10,14 @@ export interface CatenaryVisual {
   setShadowsEnabled(enabled: boolean): void;
 }
 
+interface WireInstanceTransform {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly quat: THREE.Quaternion;
+  readonly len: number;
+}
+
 class ZigzagWireCurve extends THREE.Curve<THREE.Vector3> {
   private readonly sx: number;
   private readonly sy: number;
@@ -135,7 +143,7 @@ function createStraightShadowRibbonGeometry(
   return nonIdx;
 }
 
-function addStraightWirePair(
+function addIndividualStraightWirePair(
   group: THREE.Group,
   shadowGeometries: THREE.BufferGeometry[],
   idPrefix: string,
@@ -221,6 +229,80 @@ function addStraightWirePair(
   }
 }
 
+function collectStraightWirePair(
+  leftWires: WireInstanceTransform[],
+  rightWires: WireInstanceTransform[],
+  shadowGeometries: THREE.BufferGeometry[],
+  start: Vec3,
+  end: Vec3,
+  wireSpacingM: number,
+  allowedSides: readonly Side[],
+  groundY: number,
+  sunSlopeX: number,
+  sunSlopeZ: number,
+  up: THREE.Vector3
+): void {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const dz = end.z - start.z;
+  const segLen = Math.hypot(dx, dy, dz);
+  if (segLen < 0.05) return;
+
+  const ux = dx / segLen;
+  const uy = dy / segLen;
+  const uz = dz / segLen;
+  const horizLen = Math.hypot(ux, uz);
+  if (horizLen < 1e-4) return;
+
+  const rightX = -uz / horizLen;
+  const rightZ = ux / horizLen;
+  const halfSpacing = wireSpacingM * 0.5;
+
+  const dir = new THREE.Vector3(ux, uy, uz);
+  const wireQuat = new THREE.Quaternion().setFromUnitVectors(up, dir);
+
+  const midX = (start.x + end.x) * 0.5;
+  const midY = (start.y + end.y) * 0.5;
+  const midZ = (start.z + end.z) * 0.5;
+
+  const horizSegLen = Math.hypot(dx, dz);
+  const shadowYaw = Math.atan2(-dx, -dz);
+  const shadowOffsetX = -sunSlopeX * Math.max(0, midY - groundY);
+  const shadowOffsetZ = -sunSlopeZ * Math.max(0, midY - groundY);
+
+  if (allowedSides.includes('left')) {
+    const lx = midX - rightX * halfSpacing;
+    const lz = midZ - rightZ * halfSpacing;
+    leftWires.push({ x: lx, y: midY, z: lz, quat: wireQuat, len: segLen });
+
+    shadowGeometries.push(
+      createStraightShadowRibbonGeometry(
+        lx + shadowOffsetX,
+        lz + shadowOffsetZ,
+        horizSegLen,
+        shadowYaw,
+        groundY
+      )
+    );
+  }
+
+  if (allowedSides.includes('right')) {
+    const rx = midX + rightX * halfSpacing;
+    const rz = midZ + rightZ * halfSpacing;
+    rightWires.push({ x: rx, y: midY, z: rz, quat: wireQuat, len: segLen });
+
+    shadowGeometries.push(
+      createStraightShadowRibbonGeometry(
+        rx + shadowOffsetX,
+        rz + shadowOffsetZ,
+        horizSegLen,
+        shadowYaw,
+        groundY
+      )
+    );
+  }
+}
+
 const COLOR_NEUTRAL = 0xfacc15;
 const COLOR_RIGHT = 0xf97316;
 const COLOR_LEFT = 0x38bdf8;
@@ -228,7 +310,8 @@ const COLOR_LEFT = 0x38bdf8;
 /**
  * 3D-визуализация контактной сети по CatenaryConfig (без хардкодов высот).
  * Строит провода, опоры с консолями (батчед через InstancedMesh), стрелки и объединённые
- * проекционные тени проводов (1 draw call).
+ * проекционные тени проводов. Для городской сети (>20 сегментов) все прямые провода и
+ * маркеры стрелок также батчатся через InstancedMesh (всего ~6 draw calls на весь город).
  */
 export function createCatenaryMesh(
   catenaryCfg: CatenaryConfig,
@@ -269,9 +352,23 @@ export function createCatenaryMesh(
   const defaultAmp = catenaryCfg.zigzagAmplitudeM ?? 0;
   const defaultPer = catenaryCfg.zigzagPeriodM ?? 0;
 
+  const leftWireTransforms: WireInstanceTransform[] = [];
+  const rightWireTransforms: WireInstanceTransform[] = [];
   const shadowGeometries: THREE.BufferGeometry[] = [];
   const mastTransforms: Array<{ x: number; y: number; z: number; height: number }> = [];
   const armTransforms: Array<{ x: number; y: number; z: number; yaw: number; length: number }> = [];
+  const isCityScale = catenaryCfg.segments.length > 20;
+
+  const hasNearbyMast = (x: number, z: number): boolean => {
+    if (!isCityScale) return false;
+    for (let i = mastTransforms.length - 1; i >= 0; i--) {
+      const m = mastTransforms[i]!;
+      const dx = m.x - x;
+      const dz = m.z - z;
+      if (dx * dx + dz * dz < 144) return true;
+    }
+    return false;
+  };
 
   for (const seg of catenaryCfg.segments) {
     const dx = seg.end.x - seg.start.x;
@@ -293,22 +390,38 @@ export function createCatenaryMesh(
     const zigPer = seg.zigzagPeriodM ?? defaultPer;
 
     if (zigAmp <= 0 || zigPer <= 0) {
-      addStraightWirePair(
-        group,
-        shadowGeometries,
-        seg.id,
-        seg.start,
-        seg.end,
-        seg.wireSpacingM,
-        ['left', 'right'],
-        leftWireMat,
-        rightWireMat,
-        groundY,
-        sunSlopeX,
-        sunSlopeZ,
-        disposer,
-        up
-      );
+      if (isCityScale) {
+        collectStraightWirePair(
+          leftWireTransforms,
+          rightWireTransforms,
+          shadowGeometries,
+          seg.start,
+          seg.end,
+          seg.wireSpacingM,
+          ['left', 'right'],
+          groundY,
+          sunSlopeX,
+          sunSlopeZ,
+          up
+        );
+      } else {
+        addIndividualStraightWirePair(
+          group,
+          shadowGeometries,
+          seg.id,
+          seg.start,
+          seg.end,
+          seg.wireSpacingM,
+          ['left', 'right'],
+          leftWireMat,
+          rightWireMat,
+          groundY,
+          sunSlopeX,
+          sunSlopeZ,
+          disposer,
+          up
+        );
+      }
     } else {
       const tubularSegments = Math.max(16, Math.ceil(segLen));
       const leftCurve = new ZigzagWireCurve(
@@ -356,6 +469,8 @@ export function createCatenaryMesh(
       );
     }
 
+    if (isCityScale && segLen < 12) continue;
+
     const mastInterval = zigAmp > 0 && zigPer > 0 ? 15 : 30;
     const mastHeight = seg.start.y + 0.8;
     const twoPiOverP = zigPer > 0 ? (Math.PI * 2) / zigPer : 0;
@@ -366,6 +481,8 @@ export function createCatenaryMesh(
       const dist = m * mastInterval;
       const px = seg.start.x + ux * dist + rightX * 3.8;
       const pz = seg.start.z + uz * dist + rightZ * 3.8;
+      if (hasNearbyMast(px, pz)) continue;
+
       mastTransforms.push({ x: px, y: mastHeight * 0.5, z: pz, height: mastHeight });
 
       const zigShift = zigAmp > 0 && zigPer > 0 ? zigAmp * Math.sin(twoPiOverP * dist) : 0;
@@ -382,74 +499,164 @@ export function createCatenaryMesh(
     }
   }
 
-  // Стрелочные переводы: вход, основная ветка, ответвление + маркер splitNode.
-  const markerGeo = disposer.track(new THREE.BoxGeometry(0.45, 0.28, 0.45));
+  const markerIndexById = new Map<string, number>();
   const markerEntries: Array<{ id: string; mat: THREE.MeshBasicMaterial }> = [];
+  const smallMarkerGeo = isCityScale ? null : disposer.track(new THREE.BoxGeometry(0.45, 0.28, 0.45));
 
-  for (const sw of catenaryCfg.switches) {
+  for (let i = 0; i < catenaryCfg.switches.length; i++) {
+    const sw = catenaryCfg.switches[i]!;
     const branchSides = sw.branchSides ?? ['left', 'right'];
-    addStraightWirePair(
-      group,
-      shadowGeometries,
-      `${sw.id}-input`,
-      sw.inputNode,
-      sw.splitNode,
-      sw.wireSpacingM,
-      ['left', 'right'],
-      leftWireMat,
-      rightWireMat,
-      groundY,
-      sunSlopeX,
-      sunSlopeZ,
-      disposer,
-      up
-    );
-    addStraightWirePair(
-      group,
-      shadowGeometries,
-      `${sw.id}-main`,
-      sw.splitNode,
-      sw.mainBranchEnd,
-      sw.wireSpacingM,
-      ['left', 'right'],
-      leftWireMat,
-      rightWireMat,
-      groundY,
-      sunSlopeX,
-      sunSlopeZ,
-      disposer,
-      up
-    );
-    addStraightWirePair(
-      group,
-      shadowGeometries,
-      `${sw.id}-branch`,
-      sw.splitNode,
-      sw.branchEnd,
-      sw.wireSpacingM,
-      branchSides,
-      leftWireMat,
-      rightWireMat,
-      groundY,
-      sunSlopeX,
-      sunSlopeZ,
-      disposer,
-      up
-    );
-
-    const markerMat = disposer.track(new THREE.MeshBasicMaterial({ color: COLOR_NEUTRAL }));
-    const marker = new THREE.Mesh(markerGeo, markerMat);
-    marker.name = `switch-marker-${sw.id}`;
-    marker.position.set(sw.splitNode.x, sw.splitNode.y + 0.26, sw.splitNode.z);
-    group.add(marker);
-    markerEntries.push({ id: sw.id, mat: markerMat });
+    if (isCityScale) {
+      collectStraightWirePair(
+        leftWireTransforms,
+        rightWireTransforms,
+        shadowGeometries,
+        sw.inputNode,
+        sw.splitNode,
+        sw.wireSpacingM,
+        ['left', 'right'],
+        groundY,
+        sunSlopeX,
+        sunSlopeZ,
+        up
+      );
+      collectStraightWirePair(
+        leftWireTransforms,
+        rightWireTransforms,
+        shadowGeometries,
+        sw.splitNode,
+        sw.mainBranchEnd,
+        sw.wireSpacingM,
+        ['left', 'right'],
+        groundY,
+        sunSlopeX,
+        sunSlopeZ,
+        up
+      );
+      collectStraightWirePair(
+        leftWireTransforms,
+        rightWireTransforms,
+        shadowGeometries,
+        sw.splitNode,
+        sw.branchEnd,
+        sw.wireSpacingM,
+        branchSides,
+        groundY,
+        sunSlopeX,
+        sunSlopeZ,
+        up
+      );
+      markerIndexById.set(sw.id, i);
+    } else {
+      addIndividualStraightWirePair(
+        group,
+        shadowGeometries,
+        `${sw.id}-input`,
+        sw.inputNode,
+        sw.splitNode,
+        sw.wireSpacingM,
+        ['left', 'right'],
+        leftWireMat,
+        rightWireMat,
+        groundY,
+        sunSlopeX,
+        sunSlopeZ,
+        disposer,
+        up
+      );
+      addIndividualStraightWirePair(
+        group,
+        shadowGeometries,
+        `${sw.id}-main`,
+        sw.splitNode,
+        sw.mainBranchEnd,
+        sw.wireSpacingM,
+        ['left', 'right'],
+        leftWireMat,
+        rightWireMat,
+        groundY,
+        sunSlopeX,
+        sunSlopeZ,
+        disposer,
+        up
+      );
+      addIndividualStraightWirePair(
+        group,
+        shadowGeometries,
+        `${sw.id}-branch`,
+        sw.splitNode,
+        sw.branchEnd,
+        sw.wireSpacingM,
+        branchSides,
+        leftWireMat,
+        rightWireMat,
+        groundY,
+        sunSlopeX,
+        sunSlopeZ,
+        disposer,
+        up
+      );
+      const markerMat = disposer.track(new THREE.MeshBasicMaterial({ color: COLOR_NEUTRAL }));
+      const marker = new THREE.Mesh(smallMarkerGeo!, markerMat);
+      marker.name = `switch-marker-${sw.id}`;
+      marker.position.set(sw.splitNode.x, sw.splitNode.y + 0.26, sw.splitNode.z);
+      group.add(marker);
+      markerEntries.push({ id: sw.id, mat: markerMat });
+    }
   }
 
-  // Все мачты опор (1 InstancedMesh) и все консоли (1 InstancedMesh)
   const instMatrix = new THREE.Matrix4();
   const instPos = new THREE.Vector3();
   const instQuat = new THREE.Quaternion();
   const instScale = new THREE.Vector3();
+
+  const buildInstancedWires = (
+    name: string,
+    items: readonly WireInstanceTransform[],
+    mat: THREE.Material
+  ): void => {
+    if (items.length === 0) return;
+    const unitWireGeo = disposer.track(new THREE.CylinderGeometry(0.025, 0.025, 1, 6));
+    const mesh = new THREE.InstancedMesh(unitWireGeo, mat, items.length);
+    mesh.name = name;
+    for (let i = 0; i < items.length; i++) {
+      const w = items[i]!;
+      instPos.set(w.x, w.y, w.z);
+      instScale.set(1, w.len, 1);
+      instMatrix.compose(instPos, w.quat, instScale);
+      mesh.setMatrixAt(i, instMatrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  };
+
+  if (isCityScale) {
+    buildInstancedWires('catenary-wires-left', leftWireTransforms, leftWireMat);
+    buildInstancedWires('catenary-wires-right', rightWireTransforms, rightWireMat);
+  }
+
+  let markersMesh: THREE.InstancedMesh | null = null;
+  if (isCityScale && catenaryCfg.switches.length > 0) {
+    const markerGeo = disposer.track(new THREE.BoxGeometry(0.45, 0.28, 0.45));
+    const markerMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    markersMesh = new THREE.InstancedMesh(markerGeo, markerMat, catenaryCfg.switches.length);
+    markersMesh.name = 'catenary-switch-markers';
+    const neutralColor = new THREE.Color(COLOR_NEUTRAL);
+    instQuat.identity();
+    instScale.set(1, 1, 1);
+    for (let i = 0; i < catenaryCfg.switches.length; i++) {
+      const sw = catenaryCfg.switches[i]!;
+      instPos.set(sw.splitNode.x, sw.splitNode.y + 0.26, sw.splitNode.z);
+      instMatrix.compose(instPos, instQuat, instScale);
+      markersMesh.setMatrixAt(i, instMatrix);
+      markersMesh.setColorAt(i, neutralColor);
+    }
+    markersMesh.instanceMatrix.needsUpdate = true;
+    if (markersMesh.instanceColor) markersMesh.instanceColor.needsUpdate = true;
+    markersMesh.computeBoundingSphere();
+    group.add(markersMesh);
+  }
 
   if (mastTransforms.length > 0) {
     const unitMastGeo = disposer.track(new THREE.CylinderGeometry(0.11, 0.14, 1, 8));
@@ -499,12 +706,36 @@ export function createCatenaryMesh(
     }
   }
 
+  const markerColor = new THREE.Color();
+
   return {
     group,
     setShadowsEnabled(enabled: boolean): void {
       shadowGroup.visible = enabled;
     },
     updateSwitches(switches: readonly SwitchSnapshot[]): void {
+      if (markersMesh) {
+        let dirty = false;
+        for (let i = 0; i < switches.length; i++) {
+          const sw = switches[i]!;
+          const idx = markerIndexById.get(sw.id);
+          if (idx === undefined) continue;
+          const hex =
+            sw.previewDirection === 'right'
+              ? COLOR_RIGHT
+              : sw.previewDirection === 'left'
+                ? COLOR_LEFT
+                : COLOR_NEUTRAL;
+          markerColor.setHex(hex);
+          markersMesh.setColorAt(idx, markerColor);
+          dirty = true;
+        }
+        if (dirty && markersMesh.instanceColor) {
+          markersMesh.instanceColor.needsUpdate = true;
+        }
+        return;
+      }
+
       for (let i = 0; i < markerEntries.length; i++) {
         const entry = markerEntries[i]!;
         let matched: SwitchSnapshot | undefined;

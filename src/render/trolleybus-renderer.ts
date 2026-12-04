@@ -130,7 +130,11 @@ export class TrolleybusRenderer {
     this.sun.shadow.normalBias = 0.025;
     this.scene.add(this.sun, this.sun.target);
 
-    this.groundGroup = createGroundMesh(simSettings.groundY, this.disposer);
+    this.groundGroup = createGroundMesh(
+      simSettings.groundY,
+      this.disposer,
+      simSettings.graphics?.cityRoads === true
+    );
     this.scene.add(this.groundGroup);
 
     if (catenaryCfg) {
@@ -155,7 +159,12 @@ export class TrolleybusRenderer {
     }
 
     if (simSettings.graphics?.roadside === true && roadsideCfg) {
-      this.roadsideGroup = createRoadsideMesh(roadsideCfg, simSettings.graphics, this.disposer);
+      this.roadsideGroup = createRoadsideMesh(
+        roadsideCfg,
+        simSettings.graphics,
+        this.disposer,
+        cityMapCfg
+      );
       this.scene.add(this.roadsideGroup);
     }
 

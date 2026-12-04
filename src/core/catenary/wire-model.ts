@@ -129,7 +129,7 @@ export class StraightWireModel {
       const sVeh = relX * sw.fwdX + relZ * sw.fwdZ;
       const lateralVeh = relX * sw.rightX + relZ * sw.rightZ;
 
-      const inInputZone = sVeh >= -15 && sVeh <= sw.inputLen + 3;
+      const inInputZone = sVeh >= -15 && sVeh <= sw.inputLen + 3 && Math.abs(lateralVeh) <= 4.5;
       sw.inApproachZone = inInputZone;
 
       // Предварительное направление обновляется, пока хотя бы одна штанга ещё не зафиксирована.
@@ -188,6 +188,11 @@ export class StraightWireModel {
       const shoeS =
         (prevShoeWorld.x - sw.cfg.inputNode.x) * sw.fwdX +
         (prevShoeWorld.z - sw.cfg.inputNode.z) * sw.fwdZ;
+      const shoeLat =
+        (prevShoeWorld.x - sw.cfg.inputNode.x) * sw.rightX +
+        (prevShoeWorld.z - sw.cfg.inputNode.z) * sw.rightZ;
+      if (Math.abs(shoeLat) > 3.5) continue;
+
       const baseS =
         (baseWorld.x - sw.cfg.inputNode.x) * sw.fwdX +
         (baseWorld.z - sw.cfg.inputNode.z) * sw.fwdZ;
@@ -355,7 +360,8 @@ export class StraightWireModel {
         targetSq,
         side,
         vehicleBackwardWorld,
-        bestBackwardDot
+        bestBackwardDot,
+        0.18
       );
       if (hit) {
         bestBackwardDot = hit.backwardDot;
@@ -426,6 +432,16 @@ export class StraightWireModel {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const dz = end.z - start.z;
+
+    // Быстрая bounding-отсечка по XZ (для сотен сегментов городской КС)
+    const reachMargin = poleLengthM + wireSpacingM + zigAmp + startOverlapM + 1.0;
+    const minX = (start.x < end.x ? start.x : end.x) - reachMargin;
+    const maxX = (start.x > end.x ? start.x : end.x) + reachMargin;
+    if (baseWorld.x < minX || baseWorld.x > maxX) return null;
+    const minZ = (start.z < end.z ? start.z : end.z) - reachMargin;
+    const maxZ = (start.z > end.z ? start.z : end.z) + reachMargin;
+    if (baseWorld.z < minZ || baseWorld.z > maxZ) return null;
+
     const segLen = Math.hypot(dx, dy, dz);
     if (segLen < 0.01) return null;
 
@@ -462,7 +478,7 @@ export class StraightWireModel {
 
       for (let k = 0; k < 2; k++) {
         const s = k === 0 ? s0 : s1;
-        if (s < -startOverlapM || s > segLen) continue;
+        if (s < -startOverlapM || s > segLen + startOverlapM) continue;
 
         const hx = p0x + ux * s;
         const hy = p0y + uy * s;

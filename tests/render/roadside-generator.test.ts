@@ -2,12 +2,15 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   type RoadsideConfig,
+  validateCityMapConfig,
   validateRoadsideConfig,
   validateSimSettingsConfig
 } from '@config/index';
 import {
+  buildRoadsideBlockersFromCityMap,
   generateRoadsideDescriptors,
   generateRoadsideIfEnabled,
+  isBlockedByCityLayout,
   RoadsideBudgetExceededError
 } from '@render/index';
 import { describe, expect, it, vi } from 'vitest';
@@ -105,5 +108,35 @@ describe('render/world/roadside-generator (15.A.1 deterministic data & budgets)'
     expect(insideExclusion).toHaveLength(0);
     expect(descriptors.some((d) => d.position.z > -40)).toBe(true);
     expect(descriptors.some((d) => d.position.z < -50)).toBe(true);
+  });
+
+  it('prevents buildings and trees from spawning on city roads, intersections, parks, lakes, or depots', () => {
+    const cityMapCfg = validateCityMapConfig(
+      JSON.parse(readFileSync(join(root, 'configs/city-map.json'), 'utf8'))
+    );
+    const debugCitySettings = validateSimSettingsConfig(
+      JSON.parse(readFileSync(join(root, 'configs/sim-settings.debug-city.json'), 'utf8'))
+    );
+    const blockers = buildRoadsideBlockersFromCityMap(cityMapCfg);
+    const descriptors = generateRoadsideDescriptors(
+      roadsideCfg,
+      roadsideCfg.seed,
+      debugCitySettings.graphics!.roadsideBudget,
+      blockers
+    );
+
+    expect(descriptors.length).toBeGreaterThan(20);
+    // В городском режиме примитивные бордюры отключены (тротуары рисует city-road-renderer)
+    expect(descriptors.some((d) => d.category === 'curb')).toBe(false);
+    // Дома и деревья есть по обе стороны от Свердловского проспекта
+    expect(descriptors.some((d) => d.category === 'building' && d.position.x > 10)).toBe(true);
+    expect(descriptors.some((d) => d.category === 'building' && d.position.x < -19)).toBe(true);
+
+    // Строгое доказательство: ни один объект не пересекается с дорогами/зонами/депо
+    for (const d of descriptors) {
+      expect(
+        isBlockedByCityLayout(d.position.x, d.position.z, d.scale.x, d.scale.z, blockers)
+      ).toBe(false);
+    }
   });
 });

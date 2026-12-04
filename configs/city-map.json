@@ -66,7 +66,7 @@
     {
       "id": "depot_2_pershino",
       "name": "Троллейбусное депо № 2 (Першино)",
-      "position": { "x": -5, "z": -1550 },
+      "position": { "x": -4.5, "z": -1550 },
       "radius": 75
     },
     {
@@ -89,7 +89,7 @@
       "kind": "arterial",
       "widthM": 26,
       "twoWay": true,
-      "points": [[-600, 0], [-5, 0], [600, 0], [1200, 0], [1850, 0]]
+      "points": [[-600, 0], [-4.5, 0], [600, 0], [1200, 0], [1850, 0]]
     },
     {
       "id": "road_sverdlovsky",
@@ -97,7 +97,7 @@
       "kind": "arterial",
       "widthM": 24,
       "twoWay": true,
-      "points": [[-250, 1380], [-5, 900], [-5, 480], [-5, 0], [-5, -350], [-5, -500], [-5, -1000], [-5, -1550]]
+      "points": [[-250, 1380], [-4.5, 900], [-4.5, 480], [-4.5, 0], [-4.5, -350], [-4.5, -500], [-4.5, -1000], [-4.5, -1550]]
     },
     {
       "id": "road_pobedy",
@@ -105,7 +105,7 @@
       "kind": "arterial",
       "widthM": 24,
       "twoWay": true,
-      "points": [[-1650, -500], [-1000, -500], [-500, -500], [-5, -500], [600, -500], [1200, -500]]
+      "points": [[-1650, -500], [-1000, -500], [-500, -500], [-4.5, -500], [600, -500], [1200, -500]]
     },
     {
       "id": "road_moldavskaya",
@@ -113,7 +113,7 @@
       "kind": "arterial",
       "widthM": 22,
       "twoWay": true,
-      "points": [[-1650, -900], [-1000, -900], [-500, -900], [-5, -1000]]
+      "points": [[-1650, -900], [-1000, -900], [-500, -900], [-4.5, -1000]]
     },
     {
       "id": "road_salavata_yulaeva",
@@ -121,7 +121,7 @@
       "kind": "arterial",
       "widthM": 20,
       "twoWay": true,
-      "points": [[-1650, -900], [-1650, -1350], [-1000, -1350], [-500, -1350], [-5, -1550]]
+      "points": [[-1650, -900], [-1650, -1350], [-1000, -1350], [-500, -1350], [-4.5, -1550]]
     },
     {
       "id": "road_chicherina",
@@ -145,7 +145,7 @@
       "kind": "arterial",
       "widthM": 20,
       "twoWay": true,
-      "points": [[-600, 0], [-600, 480], [-5, 480]]
+      "points": [[-600, 0], [-600, 480], [-4.5, 480]]
     },
     {
       "id": "road_br_kashirinykh",
@@ -153,7 +153,7 @@
       "kind": "diagonal",
       "widthM": 22,
       "twoWay": true,
-      "points": [[-1000, -500], [-600, -350], [-5, -350]]
+      "points": [[-1000, -500], [-600, -350], [-4.5, -350]]
     },
     {
       "id": "road_artilleriyskaya",
@@ -169,7 +169,7 @@
       "kind": "arterial",
       "widthM": 22,
       "twoWay": true,
-      "points": [[-5, -1550], [600, -1450], [1200, -1450], [1200, -980], [1200, -500], [1200, 0], [1200, 480], [1550, 920], [1550, 1420], [0, 1420], [-250, 1380]]
+      "points": [[-4.5, -1550], [600, -1450], [1200, -1450], [1200, -980], [1200, -500], [1200, 0], [1200, 480], [1550, 920], [1550, 1420], [0, 1420], [-250, 1380]]
     },
     {
       "id": "road_dovatora_gagarina",
@@ -177,12 +177,12 @@
       "kind": "arterial",
       "widthM": 22,
       "twoWay": true,
-      "points": [[-5, 480], [600, 480], [1200, 480]]
+      "points": [[-4.5, 480], [600, 480], [1200, 480]]
     }
   ],
   "stops": [
     { "id": "stop_yuurgu", "name": "ЮУрГУ / ПКиО Гагарина", "roadId": "road_lenina", "x": -580, "z": 0 },
-    { "id": "stop_pl_revolutsii", "name": "Пл. Революции", "roadId": "road_lenina", "x": -5, "z": 0 },
+    { "id": "stop_pl_revolutsii", "name": "Пл. Революции", "roadId": "road_lenina", "x": -4.5, "z": 0 },
     { "id": "stop_detskiy_mir", "name": "Детский мир", "roadId": "road_lenina", "x": 430, "z": 0 },
     { "id": "stop_komsomolskaya_pl", "name": "Комсомольская пл.", "roadId": "road_lenina", "x": 860, "z": 0 },
     { "id": "stop_chtz", "name": "ЧТЗ", "roadId": "road_lenina", "x": 1300, "z": 0 },
@@ -190,10 +190,10 @@
 
     { "id": "stop_amz", "name": "АМЗ (Депо № 4)", "roadId": "road_sverdlovsky", "x": -250, "z": 1380 },
     { "id": "stop_mebelny", "name": "Мебельный пос.", "roadId": "road_sverdlovsky", "x": -25, "z": 938 },
-    { "id": "stop_obl_bolnitsa", "name": "ул. Доватора / Обл. больница", "roadId": "road_sverdlovsky", "x": -5, "z": 480 },
-    { "id": "stop_torgovy_tsentr", "name": "Торговый центр", "roadId": "road_sverdlovsky", "x": -5, "z": -480 },
-    { "id": "stop_cherkasskaya", "name": "ул. Черкасская", "roadId": "road_sverdlovsky", "x": -5, "z": -980 },
-    { "id": "stop_chmk_pershino", "name": "ЧМК / Першино (Депо № 2)", "roadId": "road_sverdlovsky", "x": -5, "z": -1500 },
+    { "id": "stop_obl_bolnitsa", "name": "ул. Доватора / Обл. больница", "roadId": "road_sverdlovsky", "x": -4.5, "z": 480 },
+    { "id": "stop_torgovy_tsentr", "name": "Торговый центр", "roadId": "road_sverdlovsky", "x": -4.5, "z": -480 },
+    { "id": "stop_cherkasskaya", "name": "ул. Черкасская", "roadId": "road_sverdlovsky", "x": -4.5, "z": -980 },
+    { "id": "stop_chmk_pershino", "name": "ЧМК / Першино (Депо № 2)", "roadId": "road_sverdlovsky", "x": -4.5, "z": -1500 },
 
     { "id": "stop_pobedy_west", "name": "ул. Чичерина (Победы)", "roadId": "road_pobedy", "x": -1600, "z": -500 },
     { "id": "stop_molodogv_pobedy", "name": "ул. Молодогвардейцев", "roadId": "road_pobedy", "x": -1040, "z": -500 },

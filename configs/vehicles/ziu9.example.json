@@ -163,7 +163,7 @@
     "upwardSpringForceN": 95,
     "lateralCenteringStiffnessNmPerRad": 18,
     "lateralDampingNmsPerRad": 6.5,
-    "maxYawDeviationRad": 0.55,
+    "maxYawDeviationRad": 0.65,
     "maxLateralDisplacementM": 3.8,
     "reattachDurationSec": 3.5
   }

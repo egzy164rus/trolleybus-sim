@@ -16,9 +16,15 @@ export {
   PoleVisualAnimator
 } from './trolleybus/pole-visual';
 export {
+  buildRoadsideBlockersFromCityMap,
   type GenerateRoadsideFn,
+  isBlockedByCityLayout,
   RoadsideBudgetExceededError,
+  type RoadsideBlockers,
+  type RoadsideCityCorridor,
   type RoadsideObjectDescriptor,
+  type RoadsideRoadSegmentBlocker,
+  type RoadsideZoneBlocker,
   generateRoadsideDescriptors,
   generateRoadsideIfEnabled
 } from './world/roadside-generator';

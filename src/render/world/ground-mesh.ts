@@ -52,7 +52,11 @@ function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | 
  * Создаёт плоскость дороги строго на высоте simSettings.groundY (без смещений).
  * Также добавляет продольную ось -Z/+Z (белая осевая полоса, при X=0), не поднимая сам groundMesh.
  */
-export function createGroundMesh(groundY: number, disposer: RenderDisposer): THREE.Group {
+export function createGroundMesh(
+  groundY: number,
+  disposer: RenderDisposer,
+  buryLanesUnderGround = false
+): THREE.Group {
   const group = new THREE.Group();
   group.name = 'ground-group';
 
@@ -112,6 +116,9 @@ export function createGroundMesh(groundY: number, disposer: RenderDisposer): THR
     );
     const laneMesh = new THREE.Mesh(disposer.track(mergedLanes), laneMat);
     laneMesh.name = 'road-lane-markings';
+    if (buryLanesUnderGround) {
+      laneMesh.position.y = -0.05;
+    }
     group.add(laneMesh);
   }
 

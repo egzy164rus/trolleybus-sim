@@ -87,7 +87,8 @@ export class RapierVehicleAdapter {
   public constructor(
     vehicleCfg: TrolleybusConfig,
     simSettings: SimSettingsConfig,
-    initialPassengerMassKg = 0
+    initialPassengerMassKg = 0,
+    initialPose?: { readonly x: number; readonly z: number }
   ) {
     this.vehicleCfg = vehicleCfg;
     this.currentTotalMassKg =
@@ -108,9 +109,11 @@ export class RapierVehicleAdapter {
     // 2. Шасси троллейбуса: RigidBody в центре масс (groundY + centerOfMassY), без сна.
     const comY = vehicleCfg.dimensions.centerOfMassY;
     const initialBodyY = vehicleLocalYToRapierBodyY(simSettings.groundY, comY);
+    const startX = initialPose?.x ?? 0;
+    const startZ = initialPose?.z ?? 0;
     this.chassisBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
-        .setTranslation(0, initialBodyY, 0)
+        .setTranslation(startX, initialBodyY, startZ)
         .setCanSleep(false)
     );
 

@@ -34,12 +34,12 @@
     }
   },
   "switchTraversal": {
-    "lateralToleranceM": 0.35,
-    "branchSelectThresholdM": 0.12,
-    "minSpeedMps": 1.0,
-    "maxSpeedMps": 12.0,
+    "lateralToleranceM": 0.9,
+    "branchSelectThresholdM": 0.25,
+    "minSpeedMps": 0.2,
+    "maxSpeedMps": 15.0,
     "crossingZoneM": 0.5,
-    "derailCooldownS": 2.0
+    "derailCooldownS": 3.0
   },
   "sound": {
     "enabled": true

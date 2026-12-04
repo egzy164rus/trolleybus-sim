@@ -9,7 +9,11 @@ import {
   validateTrolleybusConfig,
   validateWireGraphConfig
 } from '@config/index';
-import { SimulationCore } from '@core/index';
+import {
+  generateWireFromMap,
+  SimulationCore,
+  wireGraphToCatenaryConfig
+} from '@core/index';
 import { KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import { DerailSoundPlayer, DerailToast, TrolleybusRenderer } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
@@ -51,17 +55,31 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         ? simSettingsDebugRoadsideRaw
         : simSettingsRaw
   );
-  const catenaryCfg = validateCatenaryConfig(catenaryRaw);
   const stopsCfg = validateStopsConfig(stopsRaw);
   const routeCfg = validateRouteConfig(route1Raw, stopsCfg);
-  const wireGraphCfg = validateWireGraphConfig(demoWireGraphRaw);
   const roadsideCfg = validateRoadsideConfig(roadsideRaw);
   const cityMapCfg = validateCityMapConfig(cityMapRaw);
+  const isCityMode = useDebugCity || simSettings.graphics?.cityRoads === true;
+  const wireGraphCfg = isCityMode
+    ? generateWireFromMap(cityMapCfg)
+    : validateWireGraphConfig(demoWireGraphRaw);
+  const catenaryCfg = isCityMode
+    ? wireGraphToCatenaryConfig(wireGraphCfg)
+    : validateCatenaryConfig(catenaryRaw);
+  const initialPose = isCityMode ? { x: 0, z: 50 } : undefined;
 
   // 2. Асинхронная инициализация Rapier WASM.
   await RAPIER.init();
 
-  let core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
+  let core = new SimulationCore(
+    vehicleCfg,
+    simSettings,
+    catenaryCfg,
+    0,
+    stopsCfg,
+    routeCfg,
+    initialPose
+  );
   const simClock = new FixedSimClock();
   const switchTraversalSystem = simSettings.switchTraversal
     ? new SwitchTraversalSystem({
@@ -119,7 +137,15 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     summary?.hide();
     derailToast.hide();
     core.dispose();
-    core = new SimulationCore(vehicleCfg, simSettings, catenaryCfg, 0, stopsCfg, routeCfg);
+    core = new SimulationCore(
+      vehicleCfg,
+      simSettings,
+      catenaryCfg,
+      0,
+      stopsCfg,
+      routeCfg,
+      initialPose
+    );
     simClock.reset();
     switchTraversalSystem?.reset();
     routeAnnouncer.reset();

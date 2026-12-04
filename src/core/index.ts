@@ -8,6 +8,7 @@ export {
   type DepotTurnaroundLoopSummary,
   generateWireFromMap
 } from './catenary/generate-wire-from-map';
+export { wireGraphToCatenaryConfig } from './catenary/wire-graph-to-catenary';
 
 export {
   evaluateSwitchTraversal,

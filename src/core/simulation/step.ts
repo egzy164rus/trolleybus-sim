@@ -58,7 +58,8 @@ export class SimulationCore {
     catenaryCfg?: CatenaryConfig,
     passengerMassKg = 0,
     stopsCfg?: StopsConfig,
-    routeCfg?: RouteConfig
+    routeCfg?: RouteConfig,
+    initialPose?: { readonly x: number; readonly z: number }
   ) {
     this.fixedDtSec = 1 / simSettings.fixedHz;
     this.hasStopsSubsystem = stopsCfg !== undefined;
@@ -88,7 +89,12 @@ export class SimulationCore {
     this.avgWheelRadiusM = radiusSum / vehicleCfg.wheels.length;
     const drivenRadiusM = drivenCount > 0 ? drivenRadiusSum / drivenCount : this.avgWheelRadiusM;
 
-    this.physics = new RapierVehicleAdapter(vehicleCfg, simSettings, this.currentPassengerMassKg);
+    this.physics = new RapierVehicleAdapter(
+      vehicleCfg,
+      simSettings,
+      this.currentPassengerMassKg,
+      initialPose
+    );
     this.drivetrain = new DrivetrainSubsystem(vehicleCfg.drivetrain, drivenRadiusM);
     this.brakes = new BrakesSubsystem(vehicleCfg.brakes);
     this.steering = new SteeringSubsystem(vehicleCfg.steering, vehicleCfg.drivetrain.maxSpeedKmh);

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { GraphicsSettingsConfig, RoadsideCategory, RoadsideConfig } from '@config/index';
+import type { CityMapConfig, GraphicsSettingsConfig, RoadsideCategory, RoadsideConfig } from '@config/index';
 import type { RenderDisposer } from '../memory/disposer';
 import {
+  buildRoadsideBlockersFromCityMap,
   generateRoadsideDescriptors,
   RoadsideBudgetExceededError,
   type RoadsideObjectDescriptor
@@ -90,7 +91,8 @@ function getPaletteColorHex(category: RoadsideCategory, variant: number): number
 export function createRoadsideMesh(
   config: RoadsideConfig,
   graphics: GraphicsSettingsConfig | undefined,
-  disposer: RenderDisposer
+  disposer: RenderDisposer,
+  cityMap?: CityMapConfig
 ): THREE.Group {
   const budget = graphics?.roadsideBudget;
   if (budget && ROADSIDE_CATEGORIES.length > budget.maxDrawCalls) {
@@ -99,7 +101,9 @@ export function createRoadsideMesh(
     );
   }
 
-  const descriptors = generateRoadsideDescriptors(config, config.seed, budget);
+  const blockers =
+    graphics?.cityRoads === true && cityMap ? buildRoadsideBlockersFromCityMap(cityMap) : undefined;
+  const descriptors = generateRoadsideDescriptors(config, config.seed, budget, blockers);
 
   const byCategory: Record<RoadsideCategory, RoadsideObjectDescriptor[]> = {
     building: [],
