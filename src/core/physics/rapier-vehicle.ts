@@ -83,6 +83,8 @@ export class RapierVehicleAdapter {
   private readonly drivenWheelIndices: number[] = [];
   private readonly steerableWheelIndices: number[] = [];
   private currentTotalMassKg: number;
+  private surfaceGripMultiplier = 1.0;
+  private rearGripMultiplier = 1.0;
   private disposed = false;
 
   public constructor(
@@ -215,6 +217,36 @@ export class RapierVehicleAdapter {
 
   public getTotalMassKg(): number {
     return this.currentTotalMassKg;
+  }
+
+  /**
+   * Устанавливает коэффициент сцепления шин с дорожным покрытием (сухой асфальт = 1.0,
+   * мокрый асфальт и аквапланирование в дождь = 0.32..0.75).
+   * rearGripScale < 1 усиливает занос задней оси при резком рулении в дождь.
+   */
+  public setSurfaceGripMultiplier(grip: number, rearGripScale = 1.0): void {
+    const clamped = Math.max(0.25, Math.min(1.0, grip));
+    const clampedRear = Math.max(0.55, Math.min(1.0, rearGripScale));
+    if (
+      Math.abs(clamped - this.surfaceGripMultiplier) < 1e-4 &&
+      Math.abs(clampedRear - this.rearGripMultiplier) < 1e-4
+    ) {
+      return;
+    }
+    this.surfaceGripMultiplier = clamped;
+    this.rearGripMultiplier = clampedRear;
+
+    for (let i = 0; i < this.vehicleCfg.wheels.length; i++) {
+      const w = this.vehicleCfg.wheels[i]!;
+      const axleScale = w.steerable ? 1.0 : clampedRear;
+      const eff = clamped * axleScale;
+      this.controller.setWheelFrictionSlip(i, w.frictionSlip * eff);
+      this.controller.setWheelSideFrictionStiffness(i, eff);
+    }
+  }
+
+  public getSurfaceGripMultiplier(): number {
+    return this.surfaceGripMultiplier;
   }
 
   public getRapierBodyPositionY(): number {
@@ -366,3 +398,57 @@ export function toReadonlyVec3(v: Vec3): Vec3 {
 export function toReadonlyWheelSnapshot(w: WheelSnapshot): WheelSnapshot {
   return w;
 }
+
+export interface WetRoadGripResult {
+  readonly gripMultiplier: number;
+  readonly rearSkidScale: number;
+  readonly brakeEfficiencyScale: number;
+  readonly isAquaplaning: boolean;
+}
+
+/**
+ * Расчёт сцепления шин на мокрой дороге и аквапланирования (Фаза 22.2).
+ * - При дожде снижается frictionSlip (увеличивается тормозной путь).
+ * - На высокой скорости (> 30 км/ч) и при резком рулении возникает аквапланирование и занос задней оси.
+ */
+export function computeWetRoadGrip(
+  rainIntensity: number,
+  forwardSpeedMps: number,
+  steerNorm: number
+): WetRoadGripResult {
+  const rain = Math.max(0, Math.min(1, rainIntensity));
+  if (rain <= 0.05) {
+    return {
+      gripMultiplier: 1.0,
+      rearSkidScale: 1.0,
+      brakeEfficiencyScale: 1.0,
+      isAquaplaning: false
+    };
+  }
+
+  const speedKmh = Math.abs(forwardSpeedMps) * 3.6;
+  // Базовое снижение сцепления на мокром асфальте: при rain=1 -> 0.62
+  let grip = 1.0 - 0.38 * rain;
+  // Фактор аквапланирования на скорости > 28 км/ч
+  const speedHydroFactor = Math.max(0, Math.min(1, (speedKmh - 28) / 36));
+  const hydroDrop = 0.24 * rain * speedHydroFactor;
+  grip = Math.max(0.34, grip - hydroDrop);
+
+  // Риск заноса при резком рулении на мокром покрытии
+  const steerSharpness = Math.abs(steerNorm);
+  const rearSkidScale =
+    steerSharpness > 0.45 && speedKmh > 22
+      ? Math.max(0.62, 1.0 - 0.34 * rain * steerSharpness * Math.min(1, speedKmh / 45))
+      : Math.max(0.85, 1.0 - 0.12 * rain);
+
+  // Увеличенный тормозной путь на мокрой дороге
+  const brakeEfficiencyScale = Math.max(0.56, 1.0 - 0.36 * rain - 0.08 * speedHydroFactor * rain);
+
+  return {
+    gripMultiplier: Number(grip.toFixed(4)),
+    rearSkidScale: Number(rearSkidScale.toFixed(4)),
+    brakeEfficiencyScale: Number(brakeEfficiencyScale.toFixed(4)),
+    isAquaplaning: rain > 0.35 && speedKmh > 30
+  };
+}
+

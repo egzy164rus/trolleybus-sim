@@ -238,6 +238,27 @@ export interface VehicleStateSnapshot {
   readonly pantographWorldPos?: Vec3;
 }
 
+export type TrafficLightColor = 'green' | 'yellow' | 'red';
+
+export interface TrafficLightPostView {
+  readonly id: string;
+  readonly postX: number;
+  readonly postZ: number;
+  readonly approachDirX: number;
+  readonly approachDirZ: number;
+}
+
+export interface TrafficLightProvider {
+  getPostColor(post: TrafficLightPostView): TrafficLightColor;
+}
+
+export interface TrafficVehicleView {
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+  readonly colorIndex: number;
+}
+
 /**
  * Снимок состояния симуляции на границе core -> render / HUD.
  * Строго readonly снаружи; в core переиспользуется без аллокаций на тик.

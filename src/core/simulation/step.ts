@@ -13,7 +13,7 @@ import type {
 } from '@shared/index';
 import { StraightWireModel } from '../catenary/wire-model';
 import { StopsAndDoorsSubsystem } from '../passenger/stops-doors';
-import { RapierVehicleAdapter } from '../physics/rapier-vehicle';
+import { computeWetRoadGrip, RapierVehicleAdapter } from '../physics/rapier-vehicle';
 import { PoleSimulation } from '../poles/pole-physics';
 import { RouteTracker } from '../route/route-tracker';
 import { BrakesSubsystem } from '../vehicle/brakes';
@@ -61,6 +61,11 @@ export class SimulationCore {
   private prevLongitudinalAccelMps2 = 0;
   private lastDerailReason: SwitchTraversalReason | null = null;
   private lastDerailAtS: number | null = null;
+  private rainIntensity = 0;
+  private freeRoamMode = false;
+  private stopRequested = false;
+  private stopRequestIgnored = false;
+  private stopRequestEvaluatedStopId: string | null = null;
 
   public constructor(
     vehicleCfg: TrolleybusConfig,
@@ -219,6 +224,46 @@ export class SimulationCore {
     return this.wearSystem;
   }
 
+  public setRainIntensity(rain01: number): void {
+    this.rainIntensity = Math.max(0, Math.min(1, rain01));
+  }
+
+  public getRainIntensity(): number {
+    return this.rainIntensity;
+  }
+
+  public getSurfaceGripMultiplier(): number {
+    return this.physics.getSurfaceGripMultiplier();
+  }
+
+  public setFreeRoam(enabled: boolean): void {
+    this.freeRoamMode = enabled;
+    if (enabled) {
+      this.stopRequested = false;
+      this.stopRequestIgnored = false;
+    }
+  }
+
+  public isFreeRoam(): boolean {
+    return this.freeRoamMode;
+  }
+
+  public isStopRequested(): boolean {
+    return this.stopRequested;
+  }
+
+  public triggerStopRequest(): void {
+    if (!this.freeRoamMode) {
+      this.stopRequested = true;
+    }
+  }
+
+  public consumeStopRequestIgnored(): boolean {
+    const val = this.stopRequestIgnored;
+    this.stopRequestIgnored = false;
+    return val;
+  }
+
   /**
    * Применяет физический эффект схода токоприёмников на стрелке WireGraph:
    * - переводит обе штанги в contactState = 'dewired' (идемпотентно);
@@ -272,8 +317,16 @@ export class SimulationCore {
     const curr = this.snapshots.beginStep();
 
     const wearMods = this.wearSystem.getModifiers();
+    const wetGrip = computeWetRoadGrip(
+      this.rainIntensity,
+      this.prevForwardSpeedMps,
+      command.steerNorm
+    );
+    this.physics.setSurfaceGripMultiplier(wetGrip.gripMultiplier, wetGrip.rearSkidScale);
     this.drivetrain.setMaxSpeedMultiplier(wearMods.maxSpeedScale);
-    this.brakes.setEfficiencyMultiplier(wearMods.brakeEfficiencyScale);
+    this.brakes.setEfficiencyMultiplier(
+      wearMods.brakeEfficiencyScale * wetGrip.brakeEfficiencyScale
+    );
     this.steering.setSpeedMultiplier(wearMods.steeringSpeedMultiplier);
     this.leftPole.setLateralToleranceMultiplier(wearMods.poleLateralToleranceMultiplier);
     this.rightPole.setLateralToleranceMultiplier(wearMods.poleLateralToleranceMultiplier);
@@ -523,6 +576,39 @@ export class SimulationCore {
       curr.events,
       curr.route
     );
+
+    // Фаза 20.2: Требование остановки
+    if (this.freeRoamMode) {
+      this.stopRequested = false;
+    } else {
+      const nextStopId = curr.route.nextStopId;
+      if (
+        nextStopId &&
+        nextStopId !== this.stopRequestEvaluatedStopId &&
+        curr.stopState.passengersOnBoard > 0 &&
+        curr.route.distanceToNextStopM > 15 &&
+        curr.route.distanceToNextStopM < 130
+      ) {
+        this.stopRequestEvaluatedStopId = nextStopId;
+        if (Math.random() < 0.7) {
+          this.stopRequested = true;
+        }
+      }
+      if (
+        this.stopRequested &&
+        curr.stopState.inStopZone &&
+        curr.doors.some((d) => d.openRatio > 0.45)
+      ) {
+        this.stopRequested = false;
+      }
+      for (let i = 0; i < curr.events.length; i++) {
+        if (curr.events[i]!.type === 'stop_missed' && this.stopRequested) {
+          this.stopRequested = false;
+          this.stopRequestIgnored = true;
+          curr.stopState.ratingScore = this.stopsDoors.applyPenalty(10);
+        }
+      }
+    }
 
     let dewiredDelta = 0;
     let joltDelta = 0;

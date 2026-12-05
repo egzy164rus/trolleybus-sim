@@ -9,7 +9,13 @@ import type {
   TrolleybusConfig,
   WireGraph
 } from '@config/index';
-import type { Side, SimSnapshot } from '@shared/index';
+import type {
+  Side,
+  SimSnapshot,
+  TrafficLightPostView,
+  TrafficLightProvider,
+  TrafficVehicleView
+} from '@shared/index';
 import {
   createRendererBackend,
   type RendererBackendInfo,
@@ -37,7 +43,11 @@ import {
 import { createGroundMesh } from './world/ground-mesh';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
+import { PassengerRenderer } from './world/passenger-renderer';
 import { StreetLightSystem } from './world/street-light-renderer';
+import { TrafficLightRenderer } from './world/traffic-light-renderer';
+import { TrafficVehicleRenderer } from './world/traffic-vehicle-renderer';
+import { WheelSplashSystem } from './world/wheel-splash-system';
 import { createWireGraphDebugMesh } from './world/wire-graph-debug-mesh';
 
 /**
@@ -64,6 +74,10 @@ export class TrolleybusRenderer {
   private readonly cityRoadGroup: THREE.Group | null = null;
   private readonly cityZoneGroup: THREE.Group | null = null;
   private readonly streetLightSystem: StreetLightSystem;
+  private readonly passengerRenderer: PassengerRenderer;
+  private readonly trafficLightRenderer: TrafficLightRenderer;
+  private readonly trafficVehicleRenderer: TrafficVehicleRenderer;
+  private readonly wheelSplashSystem: WheelSplashSystem;
   private readonly environmentSystem: EnvironmentSystem;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
@@ -213,6 +227,17 @@ export class TrolleybusRenderer {
     );
     this.scene.add(this.streetLightSystem.group);
 
+    this.passengerRenderer = new PassengerRenderer(this.disposer);
+    this.trafficLightRenderer = new TrafficLightRenderer(this.disposer);
+    this.trafficVehicleRenderer = new TrafficVehicleRenderer(this.disposer);
+    this.wheelSplashSystem = new WheelSplashSystem(this.disposer);
+    this.scene.add(
+      this.passengerRenderer.group,
+      this.trafficLightRenderer.group,
+      this.trafficVehicleRenderer.group,
+      this.wheelSplashSystem.points
+    );
+
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
     const worldGizmo = createDirectionalAxesGizmo(2.2, this.disposer);
     worldGizmo.position.set(-3.5, simSettings.groundY + 0.04, 0);
@@ -341,6 +366,44 @@ export class TrolleybusRenderer {
     return this.environmentSystem;
   }
 
+  public initCityLife(
+    stopsCfg?: StopsConfig,
+    trafficPosts?: readonly TrafficLightPostView[]
+  ): void {
+    if (stopsCfg) {
+      this.passengerRenderer.initFromStops(stopsCfg);
+    }
+    if (trafficPosts && trafficPosts.length > 0) {
+      this.trafficLightRenderer.initPosts(trafficPosts);
+    }
+  }
+
+  public updateCityLife(
+    trafficLights: TrafficLightProvider | null,
+    trafficVehicles: readonly TrafficVehicleView[],
+    freeRoam: boolean
+  ): void {
+    this.passengerRenderer.setFreeRoam(freeRoam);
+    this.trafficLightRenderer.update(trafficLights);
+    this.trafficVehicleRenderer.update(trafficVehicles);
+  }
+
+  public getPassengerRenderer(): PassengerRenderer {
+    return this.passengerRenderer;
+  }
+
+  public getTrafficLightRenderer(): TrafficLightRenderer {
+    return this.trafficLightRenderer;
+  }
+
+  public getTrafficVehicleRenderer(): TrafficVehicleRenderer {
+    return this.trafficVehicleRenderer;
+  }
+
+  public getWheelSplashSystem(): WheelSplashSystem {
+    return this.wheelSplashSystem;
+  }
+
   public toggleDayNight(): DayNightMode {
     const mode = this.environmentSystem.toggleDayNight();
     if (mode === 'night' && !this.vehicleVisual.isHeadlightsEnabled()) {
@@ -442,6 +505,13 @@ export class TrolleybusRenderer {
     this.streetLightSystem.update(
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position
+    );
+    this.passengerRenderer.update(curr, envDtSec);
+    this.wheelSplashSystem.update(
+      envDtSec,
+      this.environmentSystem.getRainIntensity(),
+      curr.wheels,
+      curr.vehicle.forwardSpeedMps
     );
     if (envRes.autoEnableHeadlights && !this.vehicleVisual.isHeadlightsEnabled()) {
       this.vehicleVisual.setHeadlightsEnabled(true);

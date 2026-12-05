@@ -10,15 +10,19 @@ import {
   validateWireGraphConfig
 } from '@config/index';
 import {
+  AITrafficSystem,
   generateWireFromMap,
   getDepotStartPose,
   type InitialVehiclePose,
+  ScheduleSystem,
   ShiftEconomySystem,
   SimulationCore,
+  TrafficLightSystem,
   wireGraphToCatenaryConfig
 } from '@core/index';
 import { InputSmoother, KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import {
+  CrowdAudioPlayer,
   DerailSoundPlayer,
   DerailToast,
   TrolleybusRenderer,
@@ -41,6 +45,7 @@ import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
 import { DebugHud, isDebugHudQueryEnabled } from './hud/debug-hud';
 import { GarageOverlay } from './hud/garage-overlay';
+import { MinimapOverlay } from './hud/minimap-overlay';
 import { MirrorsOverlay } from './hud/mirrors-overlay';
 import { PreflightChecklistHud } from './hud/preflight-checklist';
 import { RouteLedHud } from './hud/route-hud';
@@ -168,6 +173,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const wearAudio = new WearAudioPlayer({
     enabled: simSettings.sound?.enabled ?? true
   });
+  const crowdAudio = new CrowdAudioPlayer();
   const derailSound = new DerailSoundPlayer(
     simSettings.sound ? { sound: simSettings.sound } : undefined
   );
@@ -175,6 +181,13 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     enabled: simSettings.sound?.enabled ?? true
   });
   const shiftEconomy = new ShiftEconomySystem(0);
+  const trafficLights = isCityMode ? new TrafficLightSystem(cityMapCfg) : null;
+  const aiTraffic = isCityMode
+    ? new AITrafficSystem(cityMapCfg, { x: initialPose.x, z: initialPose.z })
+    : null;
+  const scheduleSystem = new ScheduleSystem();
+  let freeRoamMode = false;
+  renderer.initCityLife(stopsCfg, trafficLights?.getPosts());
   const avgWheelRadiusM =
     vehicleCfg.wheels.reduce((acc, w) => acc + w.radius, 0) /
     Math.max(1, vehicleCfg.wheels.length);
@@ -191,6 +204,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const routeHud = new RouteLedHud();
   const derailToast = new DerailToast();
   const mirrorsOverlay = new MirrorsOverlay();
+  const minimapOverlay = new MinimapOverlay(cityMapCfg, stopsCfg);
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
@@ -204,6 +218,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     poleSound.unlock();
     motorSound.unlock();
     wearAudio.unlock();
+    crowdAudio.unlock();
     derailSound.unlock();
     announcerSound.unlock();
   };
@@ -249,6 +264,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     if (prevWear.upgrades.soundproofing) nextWear.applyUpgrade('soundproofing');
 
     shiftEconomy.startNewShift(0);
+    shiftEconomy.setFreeRoam(freeRoamMode);
+    core.setFreeRoam(freeRoamMode);
+    trafficLights?.reset();
+    aiTraffic?.reset();
+    scheduleSystem.reset();
+    scheduleSystem.setEnabled(!freeRoamMode);
     simClock.reset();
     switchTraversalSystem?.reset();
     routeAnnouncer.reset();
@@ -475,10 +496,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         announcerSound.setEnabled(next);
         motorSound.setMuted(!next);
         wearAudio.setEnabled(next);
+        crowdAudio.setMuted(!next);
         if (next) {
           poleSound.unlock();
           motorSound.unlock();
           wearAudio.unlock();
+          crowdAudio.unlock();
           derailSound.unlock();
           announcerSound.unlock();
         }
@@ -559,6 +582,27 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         if (garageOverlay?.isVisible()) {
           garageOverlay.sync(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
         }
+      },
+      onToggleMinimap: () => {
+        poleSound.unlock();
+        const open = minimapOverlay.toggle();
+        hud?.setMinimapState(open);
+      },
+      onToggleFreeRoam: () => {
+        poleSound.unlock();
+        freeRoamMode = !freeRoamMode;
+        core.setFreeRoam(freeRoamMode);
+        shiftEconomy.setFreeRoam(freeRoamMode);
+        scheduleSystem.setEnabled(!freeRoamMode);
+        hud?.setFreeRoamState(freeRoamMode);
+        if (freeRoamMode) {
+          preflight?.completeImmediately();
+          input.setHandbrake(false);
+          touchControls?.setThrottleDisabled(false);
+          hud?.notifyAlert('🧭 Свободная езда: расписание, пассажиры и штрафы отключены');
+        } else {
+          hud?.notifyAlert('🚌 Маршрутный режим включён');
+        }
       }
     },
     { debugHudEnabled: isDebugMode }
@@ -610,10 +654,51 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
           };
       const smoothedRaw = inputSmoother.step(mergedRaw, core.getFixedDtSec());
       const cmd = mapRawInputToSimCommand(smoothedRaw);
+      core.setRainIntensity(renderer.getEnvironmentSystem().getRainIntensity());
       const { curr } = core.step(cmd);
+      const dtSec = core.getFixedDtSec();
+      const fwdXZ = forwardXZFromQuat(curr.vehicle.rotation);
+
+      // Фаза 21: светофоры и штраф за проезд на красный свет (> 5 км/ч)
+      const redViolation = trafficLights?.step(
+        dtSec,
+        curr.vehicle.position,
+        { x: fwdXZ.x, y: 0, z: fwdXZ.z },
+        curr.vehicle.forwardSpeedMps,
+        freeRoamMode
+      );
+      if (redViolation) {
+        shiftEconomy.recordRedLightViolation();
+        poleSound.playErrorBuzzer();
+        hud?.notifyAlert('⛔ Проезд на красный свет! Штраф -100 ₽');
+      }
+
+      // Фаза 22: AI-трафик и столкновения
+      const trafficCollision = aiTraffic?.step(
+        dtSec,
+        trafficLights,
+        curr.vehicle.position,
+        curr.vehicle.forwardSpeedMps
+      );
+      if (trafficCollision) {
+        poleSound.playCollisionCrash();
+        if (!freeRoamMode) {
+          shiftEconomy.recordTrafficCollision();
+          hud?.notifyAlert('💥 Столкновение с транспортом! Штраф -80 ₽');
+        }
+      }
+
+      // Фаза 20: Требование остановки
+      hud?.setStopRequestState(core.isStopRequested());
+      if (core.consumeStopRequestIgnored()) {
+        shiftEconomy.recordStopRequestIgnored();
+        poleSound.playErrorBuzzer();
+        hud?.notifyAlert('🔔 Пропущена остановка по требованию! Штраф -35 ₽');
+      }
+
       preflight?.updateFromSnapshot(curr, input.getHandbrake());
-      tutorial?.update(curr, core.getFixedDtSec());
-      simClock.advance(core.getFixedDtSec());
+      tutorial?.update(curr, dtSec);
+      simClock.advance(dtSec);
       switchTraversalSystem?.step(curr);
       if (switchTraversalSystem && core) {
         const applied = bridgeDerailEvents(switchTraversalSystem, core);
@@ -657,6 +742,31 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       }
       const doorsOpen = curr.doors.some((d) => d.openRatio > 0.5);
       routeHud.update(announcerState, doorsOpen);
+
+      // Фаза 21.3: Расписание (Опережение / Опоздание)
+      if (!freeRoamMode && curr.stopState.inStopZone && curr.stopState.activeStopId && doorsOpen) {
+        const outcome = scheduleSystem.evaluateStopArrival(
+          curr.stopState.activeStopId,
+          curr.route.elapsedTimeSec,
+          curr.route.nextStopScheduledTimeSec
+        );
+        if (outcome) {
+          shiftEconomy.recordScheduleOutcome(outcome.bonusRub, outcome.fineRub);
+          if (outcome.bonusRub > 0) {
+            hud?.notifyAlert('⏱ Прибытие по графику! Бонус +10 ₽');
+          } else if (outcome.fineRub > 0) {
+            hud?.notifyAlert('⏱ Опоздание > 3 мин! Штраф -30 ₽');
+          }
+        }
+      }
+      if (!freeRoamMode) {
+        const schedSnap = scheduleSystem.evaluateSnapshot(
+          curr.route.elapsedTimeSec,
+          curr.route.nextStopScheduledTimeSec,
+          curr.route.status === 'active'
+        );
+        hud?.setScheduleState(schedSnap.formattedText, schedSnap.status);
+      }
       for (const ev of curr.events) {
         if (ev.type === 'pole_dewired') {
           hud?.notifyDewired(ev.side, ev.reason);
@@ -705,6 +815,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     },
     onRender: (alpha: number) => {
       const { prev, curr } = core.getSnapshots();
+      renderer.updateCityLife(trafficLights, aiTraffic?.getVehicles() ?? [], freeRoamMode);
       renderer.update(prev, curr, alpha);
       renderer.render();
       renderer.getRenderMemoryStats(renderStats);
@@ -715,6 +826,18 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
       const anyDoorOpen = curr.doors.some((d) => d.openRatio > 0.2);
       mirrorsOverlay.setDoorsOpenIndicator(anyDoorOpen);
+      crowdAudio.update(
+        0.016,
+        curr.stopState.passengersOnBoard,
+        curr.stopState.inStopZone,
+        anyDoorOpen,
+        freeRoamMode
+      );
+      minimapOverlay.render({
+        snapshot: curr,
+        trafficLights,
+        trafficVehicles: aiTraffic?.getVehicles() ?? []
+      });
       const tractionActive =
         curr.vehicle.hasTractionPower && !(preflight?.isThrottleBlocked() ?? false);
       motorSound.update(
@@ -739,8 +862,13 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     poleSound.unlock();
     motorSound.unlock();
     wearAudio.unlock();
-    if (e.code === 'Space' || e.code === 'F1' || e.code.startsWith('Arrow')) {
+    if (e.code === 'Space' || e.code === 'F1' || e.code === 'Tab' || e.code.startsWith('Arrow')) {
       e.preventDefault();
+    }
+    if (!e.repeat && e.code === 'Tab') {
+      const open = minimapOverlay.toggle();
+      hud?.setMinimapState(open);
+      return;
     }
     if (!e.repeat && e.code === 'KeyG') {
       garageOverlay?.toggle(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
@@ -902,11 +1030,13 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     preflight?.dispose();
     garageOverlay?.dispose();
     shiftSummary?.dispose();
+    minimapOverlay.dispose();
     mirrorsOverlay.dispose();
     summary?.dispose();
     derailToast.dispose();
     routeHud.dispose();
     hud?.dispose();
+    crowdAudio.dispose();
     announcerSound.dispose();
     derailSound.dispose();
     wearAudio.dispose();

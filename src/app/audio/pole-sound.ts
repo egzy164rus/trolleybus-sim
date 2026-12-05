@@ -294,6 +294,51 @@ export class PoleSoundPlayer {
     osc.stop(now + 0.035);
   }
 
+  public playCollisionCrash(): void {
+    this.unlock();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // Низкий глухой удар кузова
+    const thump = ctx.createOscillator();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(140, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.28);
+
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.32, now + 0.01);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    thump.connect(thumpGain);
+    thumpGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.34);
+
+    // Металлический лязг/скрежет при наличии шумового буфера
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1450, now);
+      filter.Q.value = 0.85;
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.24, now + 0.012);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+      src.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.36);
+    }
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

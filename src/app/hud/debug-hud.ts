@@ -35,6 +35,8 @@ export interface DebugHudCallbacks {
   readonly onOpenGarage?: () => void;
   readonly onFinishShift?: () => void;
   readonly onMaxWear?: () => void;
+  readonly onToggleMinimap?: () => void;
+  readonly onToggleFreeRoam?: () => void;
 }
 
 export interface HudPerfInfo {
@@ -279,6 +281,10 @@ const ICON_GARAGE =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-6 9 6v11a1 1 0 0 1-1 1h-3v-7H7v7H4a1 1 0 0 1-1-1z"/></svg>';
 const ICON_SHIFT =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>';
+const ICON_MAP =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>';
+const ICON_FREE_ROAM =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>';
 const ICON_GEAR =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
@@ -338,6 +344,24 @@ function ensureHudStyles(): void {
       0% { opacity: 1; }
       50% { opacity: 0.55; }
     }
+    .hud-stop-lamp {
+      padding: 0 5px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(127, 29, 29, 0.25);
+      color: rgba(254, 202, 202, 0.45);
+      transition: all 140ms ease;
+    }
+    .hud-stop-lamp.active {
+      background: rgba(220, 38, 38, 0.9);
+      border-color: rgba(252, 165, 165, 0.95);
+      color: #ffffff;
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.8);
+      animation: hudTurnPulse 0.7s ease-in-out infinite;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -356,6 +380,8 @@ export class DebugHud {
   private readonly passengersEl: HTMLSpanElement;
   private readonly ratingEl: HTMLSpanElement;
   private readonly moneyEl: HTMLSpanElement;
+  private readonly scheduleEl: HTMLSpanElement;
+  private readonly stopRequestLampEl: HTMLSpanElement;
   private readonly routeEl: HTMLSpanElement;
 
   private readonly turnLeftBtn: HTMLButtonElement;
@@ -374,8 +400,11 @@ export class DebugHud {
   private readonly tutorialBtn: HTMLButtonElement;
   private readonly garageBtn: HTMLButtonElement;
   private readonly finishShiftBtn: HTMLButtonElement;
+  private readonly minimapBtn: HTMLButtonElement;
+  private readonly freeRoamBtn: HTMLButtonElement;
   private readonly mirrorsBtn: HTMLButtonElement;
   private moreMenuOpen = false;
+  private freeRoamActive = false;
 
   // Отладочные элементы — создаются ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
   private readonly debugPanelEl: HTMLDivElement | null = null;
@@ -490,6 +519,19 @@ export class DebugHud {
     this.moneyEl.style.fontVariantNumeric = 'tabular-nums';
     this.moneyEl.textContent = '0 ₽';
 
+    this.scheduleEl = document.createElement('span');
+    this.scheduleEl.dataset.hudMetric = 'schedule';
+    this.scheduleEl.style.color = '#86efac';
+    this.scheduleEl.style.fontWeight = '700';
+    this.scheduleEl.style.fontVariantNumeric = 'tabular-nums';
+    this.scheduleEl.textContent = 'График +00:00';
+
+    this.stopRequestLampEl = document.createElement('span');
+    this.stopRequestLampEl.className = 'hud-stop-lamp';
+    this.stopRequestLampEl.dataset.hudIndicator = 'stop-request';
+    this.stopRequestLampEl.title = 'Требование остановки';
+    this.stopRequestLampEl.textContent = 'СТОП';
+
     this.routeEl = document.createElement('span');
     this.routeEl.style.color = '#bae6fd';
     this.routeEl.style.fontSize = '10px';
@@ -503,6 +545,8 @@ export class DebugHud {
       this.passengersEl,
       this.ratingEl,
       this.moneyEl,
+      this.scheduleEl,
+      this.stopRequestLampEl,
       this.routeEl
     );
     topRow.appendChild(this.telemetryBar);
@@ -648,6 +692,22 @@ export class DebugHud {
     );
     this.finishShiftBtn.dataset.hudControl = 'finish-shift';
 
+    this.minimapBtn = this.makeIconButton(
+      ICON_MAP,
+      'Карта',
+      'Карта маршрута (Tab)',
+      () => callbacks.onToggleMinimap?.()
+    );
+    this.minimapBtn.dataset.hudControl = 'minimap';
+
+    this.freeRoamBtn = this.makeIconButton(
+      ICON_FREE_ROAM,
+      'Свободная езда',
+      'Свободный режим (без расписания, пассажиров и штрафов)',
+      () => callbacks.onToggleFreeRoam?.()
+    );
+    this.freeRoamBtn.dataset.hudControl = 'free-roam';
+
     controlsWrap.append(
       this.turnLeftBtn,
       this.turnRightBtn,
@@ -655,12 +715,14 @@ export class DebugHud {
       this.polesBtn,
       this.cameraBtn,
       this.modelBtn,
+      this.minimapBtn,
       this.tutorialBtn,
       this.garageBtn,
       this.finishShiftBtn,
       this.moreBtn
     );
     this.moreMenuEl.append(
+      this.freeRoamBtn,
       this.headlightsBtn,
       this.wipersBtn,
       this.mirrorsBtn,
@@ -942,6 +1004,44 @@ export class DebugHud {
     this.finishShiftBtn.classList.toggle('active', readyInDepotOrTerminal);
   }
 
+  public setMinimapState(open: boolean): void {
+    this.minimapBtn.classList.toggle('active', open);
+  }
+
+  public setFreeRoamState(enabled: boolean): void {
+    this.freeRoamActive = enabled;
+    this.freeRoamBtn.classList.toggle('active', enabled);
+    this.passengersEl.style.display = enabled ? 'none' : '';
+    this.stopRequestLampEl.style.display = enabled ? 'none' : '';
+    if (enabled) {
+      this.setStopRequestState(false);
+      this.scheduleEl.textContent = 'Свободно';
+      this.scheduleEl.style.color = '#38bdf8';
+    }
+  }
+
+  public setStopRequestState(active: boolean): void {
+    this.stopRequestLampEl.classList.toggle('active', active);
+    this.stopRequestLampEl.textContent = active ? 'СТОП!' : 'СТОП';
+  }
+
+  public setScheduleState(text: string, status: 'ahead' | 'on_time' | 'late_warn' | 'late_penalty'): void {
+    this.scheduleEl.textContent = text;
+    if (status === 'late_penalty') {
+      this.scheduleEl.style.color = '#f87171';
+    } else if (status === 'late_warn' || status === 'ahead') {
+      this.scheduleEl.style.color = '#facc15';
+    } else {
+      this.scheduleEl.style.color = '#86efac';
+    }
+  }
+
+  public notifyAlert(message: string, durationMs = 3000): void {
+    this.bannerEl.textContent = message;
+    this.bannerEl.style.display = 'block';
+    this.bannerUntilMs = performance.now() + durationMs;
+  }
+
   public setVehicleModelState(model: VehicleModelType): void {
     const labelSpan = this.modelBtn.querySelector('span');
     if (labelSpan) {
@@ -1080,7 +1180,9 @@ export class DebugHud {
     }
 
     const rt = snapshot.route;
-    if (rt) {
+    if (this.freeRoamActive) {
+      this.routeEl.textContent = 'Свободная езда';
+    } else if (rt) {
       this.routeEl.textContent = rt.nextStopName
         ? `→ ${rt.nextStopName} (${rt.distanceToNextStopM.toFixed(0)}м)`
         : `Финиш | ★${snapshot.stopState.ratingScore}`;

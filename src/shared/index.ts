@@ -20,6 +20,10 @@ export type {
   SwitchTraversalReason,
   SwitchTraversalResult,
   SwitchTraversalStatus,
+  TrafficLightColor,
+  TrafficLightPostView,
+  TrafficLightProvider,
+  TrafficVehicleView,
   VehicleStateSnapshot,
   WheelSnapshot
 } from './types/sim-snapshot';

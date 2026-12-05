@@ -1,3 +1,4 @@
+export { CrowdAudioPlayer } from './audio/crowd-audio';
 export {
   type DerailAudioContextLike,
   type DerailSoundOptions,
@@ -80,5 +81,9 @@ export {
   generateCityZoneDetails
 } from './world/city-zone-details';
 export { createCityZoneMesh } from './world/city-zone-renderer';
+export { PassengerRenderer } from './world/passenger-renderer';
 export { StreetLightSystem } from './world/street-light-renderer';
+export { TrafficLightRenderer } from './world/traffic-light-renderer';
+export { TrafficVehicleRenderer } from './world/traffic-vehicle-renderer';
+export { WheelSplashSystem } from './world/wheel-splash-system';
 export { TrolleybusRenderer } from './trolleybus-renderer';
