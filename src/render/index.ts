@@ -81,6 +81,7 @@ export {
   generateCityZoneDetails
 } from './world/city-zone-details';
 export { createCityZoneMesh } from './world/city-zone-renderer';
+export { DepotUpgradeRenderer } from './world/depot-renderer';
 export { PassengerRenderer } from './world/passenger-renderer';
 export { StreetLightSystem } from './world/street-light-renderer';
 export { TrafficLightRenderer } from './world/traffic-light-renderer';

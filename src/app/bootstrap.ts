@@ -187,7 +187,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     : null;
   const scheduleSystem = new ScheduleSystem();
   let freeRoamMode = false;
-  renderer.initCityLife(stopsCfg, trafficLights?.getPosts());
+  renderer.initCityLife(stopsCfg, trafficLights?.getPosts(), isCityMode ? cityMapCfg : undefined);
   const avgWheelRadiusM =
     vehicleCfg.wheels.reduce((acc, w) => acc + w.radius, 0) /
     Math.max(1, vehicleCfg.wheels.length);
@@ -588,6 +588,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         const open = minimapOverlay.toggle();
         hud?.setMinimapState(open);
       },
+      onToggleInteriorLight: () => {
+        poleSound.unlock();
+        const on = renderer.toggleInteriorLight();
+        hud?.setInteriorLightState(on);
+      },
       onToggleFreeRoam: () => {
         poleSound.unlock();
         freeRoamMode = !freeRoamMode;
@@ -607,9 +612,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     },
     { debugHudEnabled: isDebugMode }
   );
-  renderer.setMirrorsEnabled(true);
-  mirrorsOverlay.setVisible(true);
-  hud.setMirrorsState(true);
+  renderer.setMirrorsEnabled(false);
+  mirrorsOverlay.setVisible(false);
+  hud.setMirrorsState(false);
+  hud.setInteriorLightState(renderer.isInteriorLightEnabled());
   hud.setTutorialActive(false);
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
@@ -822,6 +828,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       renderStats.shadowsEnabled = renderer.isShadowsEnabled();
       hud?.setDayNightState(renderer.getEnvironmentSystem().getDayNightMode());
       hud?.setWeatherState(renderer.getEnvironmentSystem().getWeatherMode());
+      hud?.setInteriorLightState(renderer.isInteriorLightEnabled());
       hud?.update(curr, renderer.getCameraMode(), renderStats);
       touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
       const anyDoorOpen = curr.doors.some((d) => d.openRatio > 0.2);

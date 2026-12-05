@@ -91,6 +91,10 @@ export class TrolleybusVisual {
   private readonly headlightSpots: THREE.SpotLight[] = [];
   private readonly headlightFillLight: THREE.PointLight;
   private readonly cabinLight: THREE.PointLight;
+  private readonly salonLight: THREE.PointLight;
+  private readonly externalMirrorGroup: THREE.Group;
+  private readonly leftMirrorMat: THREE.MeshBasicMaterial;
+  private readonly rightMirrorMat: THREE.MeshBasicMaterial;
   private readonly wiperPivots: THREE.Group[] = [];
   private readonly wiperGroup: THREE.Group;
   private readonly frontZ: number;
@@ -98,6 +102,8 @@ export class TrolleybusVisual {
   private readonly readyPromise: Promise<void>;
 
   private headlightsEnabled = true;
+  private interiorLightEnabled = false;
+  private interiorLightManualOverride: boolean | null = null;
   private brakeLightsActive = false;
   private turnSignalState: TurnSignalState = 'off';
   private wipersEnabled = false;
@@ -262,7 +268,7 @@ export class TrolleybusVisual {
     this.headlightFillLight.position.set(bodyCenterX, dim.floorHeight + 0.5, frontZ - 2.2);
     this.chassisGroup.add(this.headlightFillLight);
 
-    this.cabinLight = new THREE.PointLight(0xffe4b5, 2.2, 7.5, 1.4);
+    this.cabinLight = new THREE.PointLight(0xffe4b5, 0.4, 7.5, 1.4);
     this.cabinLight.name = 'cabin-interior-light';
     this.cabinLight.castShadow = false;
     this.cabinLight.position.set(
@@ -271,6 +277,51 @@ export class TrolleybusVisual {
       cfg.cabin.driverSeat.z + 0.45
     );
     this.chassisGroup.add(this.cabinLight);
+
+    this.salonLight = new THREE.PointLight(0xfff1c9, 0, 12.5, 1.3);
+    this.salonLight.name = 'salon-interior-light';
+    this.salonLight.castShadow = false;
+    this.salonLight.position.set(bodyCenterX, dim.roofHeight - 0.28, bodyCenterZ + 0.4);
+    this.chassisGroup.add(this.salonLight);
+
+    // ================= Встроенные 3D-зеркала для моделей без отдельных мешей (ЗиУ-682 / БТЗ) =================
+    this.leftMirrorMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0x94a3b8 }));
+    this.rightMirrorMat = disposer.track(new THREE.MeshBasicMaterial({ color: 0x94a3b8 }));
+
+    this.externalMirrorGroup = new THREE.Group();
+    this.externalMirrorGroup.name = 'trolley-external-3d-mirrors';
+    const mArmGeo = disposer.track(new THREE.BoxGeometry(0.24, 0.035, 0.04));
+    const mCaseGeo = disposer.track(new THREE.BoxGeometry(0.05, 0.3, 0.16));
+    const mGlassGeo = disposer.track(new THREE.PlaneGeometry(0.14, 0.27));
+    const mCaseMat = disposer.track(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.25 })
+    );
+
+    for (const side of ['left', 'right'] as const) {
+      const sign = side === 'left' ? -1 : 1;
+      const mX = sign * (dim.width * 0.5 + 0.18);
+      const mY = dim.roofHeight - 0.62;
+      const mZ = frontZ - 0.08;
+
+      const arm = new THREE.Mesh(mArmGeo, mCaseMat);
+      arm.position.set(sign * (dim.width * 0.5 + 0.08), mY + 0.08, mZ);
+      const housing = new THREE.Mesh(mCaseGeo, mCaseMat);
+      housing.position.set(mX, mY, mZ);
+      housing.rotation.y = sign * -0.25;
+
+      const glass = new THREE.Mesh(
+        mGlassGeo,
+        side === 'left' ? this.leftMirrorMat : this.rightMirrorMat
+      );
+      glass.name = `trolley-3d-mirror-${side}`;
+      glass.position.set(mX - sign * 0.015, mY, mZ + 0.032);
+      glass.rotation.y = sign * -0.25;
+      // Горизонтальное зеркалирование изображения как в настоящем боковом зеркале
+      glass.scale.x = -1;
+
+      this.externalMirrorGroup.add(arm, housing, glass);
+    }
+    this.chassisGroup.add(this.externalMirrorGroup);
 
     // ================= Дворники лобового стекла (два тонких BoxGeometry с анимацией по дуге) =================
     this.wiperGroup = new THREE.Group();
@@ -563,8 +614,19 @@ export class TrolleybusVisual {
         this.wiperGroup.position.set(0, this.floorHeight + 0.82, this.frontZ - 0.05);
         this.wiperGroup.rotation.x = 0;
       }
+
+      // Привязка текстур 3D-зеркал к мешам модели (если есть) или отображение встроенных 3D-зеркал
+      const hasNativeMirrors = Boolean(model.mirrorMeshes?.left && model.mirrorMeshes?.right);
+      if (hasNativeMirrors && model.mirrorMeshes) {
+        if (model.mirrorMeshes.left) model.mirrorMeshes.left.material = this.leftMirrorMat;
+        if (model.mirrorMeshes.right) model.mirrorMeshes.right.material = this.rightMirrorMat;
+        this.externalMirrorGroup.visible = false;
+      } else {
+        this.externalMirrorGroup.visible = true;
+      }
     } else {
       this.fallbackBodyGroup.visible = true;
+      this.externalMirrorGroup.visible = true;
       for (let i = 0; i < this.wheels.length; i++) {
         this.wheels[i]!.spinGroup.visible = true;
       }
@@ -675,13 +737,46 @@ export class TrolleybusVisual {
     }
   }
 
+  public bindMirrorRenderTargets(leftTex: THREE.Texture, rightTex: THREE.Texture): void {
+    this.leftMirrorMat.map = leftTex;
+    this.leftMirrorMat.color.setHex(0xffffff);
+    this.leftMirrorMat.needsUpdate = true;
+
+    this.rightMirrorMat.map = rightTex;
+    this.rightMirrorMat.color.setHex(0xffffff);
+    this.rightMirrorMat.needsUpdate = true;
+  }
+
+  public isInteriorLightEnabled(): boolean {
+    return this.interiorLightEnabled;
+  }
+
+  public setInteriorLightEnabled(enabled: boolean, manual = true): boolean {
+    if (manual) {
+      this.interiorLightManualOverride = enabled;
+    }
+    this.interiorLightEnabled = enabled;
+    this.salonLight.intensity = enabled ? 2.6 : 0;
+    this.cabinLight.intensity = enabled ? 2.4 : this.headlightsEnabled ? 0.9 : 0.35;
+    return this.interiorLightEnabled;
+  }
+
+  public syncNightInteriorLight(isNight: boolean): boolean {
+    if (this.interiorLightManualOverride === null) {
+      this.setInteriorLightEnabled(isNight, false);
+    }
+    return this.interiorLightEnabled;
+  }
+
   public setHeadlightsEnabled(enabled: boolean): boolean {
     this.headlightsEnabled = enabled;
     for (let i = 0; i < this.headlightSpots.length; i++) {
       this.headlightSpots[i]!.intensity = enabled ? 85 : 0;
     }
     this.headlightFillLight.intensity = enabled ? 18 : 0;
-    this.cabinLight.intensity = enabled ? 2.2 : 0.45;
+    if (!this.interiorLightEnabled) {
+      this.cabinLight.intensity = enabled ? 0.9 : 0.35;
+    }
     this.applyHeadlightsEmissive(enabled);
     return this.headlightsEnabled;
   }

@@ -11,6 +11,12 @@ export interface CatenaryVisual {
 }
 
 interface WireInstanceTransform {
+  readonly startX: number;
+  readonly startY: number;
+  readonly startZ: number;
+  readonly endX: number;
+  readonly endY: number;
+  readonly endZ: number;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -271,9 +277,25 @@ function collectStraightWirePair(
   const shadowOffsetZ = -sunSlopeZ * Math.max(0, midY - groundY);
 
   if (allowedSides.includes('left')) {
+    const sx = start.x - rightX * halfSpacing;
+    const sz = start.z - rightZ * halfSpacing;
+    const ex = end.x - rightX * halfSpacing;
+    const ez = end.z - rightZ * halfSpacing;
     const lx = midX - rightX * halfSpacing;
     const lz = midZ - rightZ * halfSpacing;
-    leftWires.push({ x: lx, y: midY, z: lz, quat: wireQuat, len: segLen });
+    leftWires.push({
+      startX: sx,
+      startY: start.y,
+      startZ: sz,
+      endX: ex,
+      endY: end.y,
+      endZ: ez,
+      x: lx,
+      y: midY,
+      z: lz,
+      quat: wireQuat,
+      len: segLen
+    });
 
     shadowGeometries.push(
       createStraightShadowRibbonGeometry(
@@ -287,9 +309,25 @@ function collectStraightWirePair(
   }
 
   if (allowedSides.includes('right')) {
+    const sx = start.x + rightX * halfSpacing;
+    const sz = start.z + rightZ * halfSpacing;
+    const ex = end.x + rightX * halfSpacing;
+    const ez = end.z + rightZ * halfSpacing;
     const rx = midX + rightX * halfSpacing;
     const rz = midZ + rightZ * halfSpacing;
-    rightWires.push({ x: rx, y: midY, z: rz, quat: wireQuat, len: segLen });
+    rightWires.push({
+      startX: sx,
+      startY: start.y,
+      startZ: sz,
+      endX: ex,
+      endY: end.y,
+      endZ: ez,
+      x: rx,
+      y: midY,
+      z: rz,
+      quat: wireQuat,
+      len: segLen
+    });
 
     shadowGeometries.push(
       createStraightShadowRibbonGeometry(
@@ -610,30 +648,113 @@ export function createCatenaryMesh(
   const instQuat = new THREE.Quaternion();
   const instScale = new THREE.Vector3();
 
-  const buildInstancedWires = (
+  const buildSmoothSplineWires = (
     name: string,
     items: readonly WireInstanceTransform[],
     mat: THREE.Material
   ): void => {
     if (items.length === 0) return;
-    const unitWireGeo = disposer.track(new THREE.CylinderGeometry(0.025, 0.025, 1, 6));
-    const mesh = new THREE.InstancedMesh(unitWireGeo, mat, items.length);
-    mesh.name = name;
+
+    // Склеиваем соединённые сегменты в непрерывные цепочки для плавного скругления CatmullRomCurve3
+    const used = new Uint8Array(items.length);
+    const chains: THREE.Vector3[][] = [];
+    const snapRadiusSq = 0.85 * 0.85;
+
     for (let i = 0; i < items.length; i++) {
-      const w = items[i]!;
-      instPos.set(w.x, w.y, w.z);
-      instScale.set(1, w.len, 1);
-      instMatrix.compose(instPos, w.quat, instScale);
-      mesh.setMatrixAt(i, instMatrix);
+      if (used[i]) continue;
+      used[i] = 1;
+      const first = items[i]!;
+      const chain: THREE.Vector3[] = [
+        new THREE.Vector3(first.startX, first.startY, first.startZ),
+        new THREE.Vector3(first.endX, first.endY, first.endZ)
+      ];
+
+      // Наращиваем цепочку вперёд
+      let grew = true;
+      while (grew) {
+        grew = false;
+        const tail = chain[chain.length - 1]!;
+        let bestIdx = -1;
+        let bestDistSq = snapRadiusSq;
+        for (let j = 0; j < items.length; j++) {
+          if (used[j]) continue;
+          const cand = items[j]!;
+          const dx = cand.startX - tail.x;
+          const dy = cand.startY - tail.y;
+          const dz = cand.startZ - tail.z;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestIdx = j;
+          }
+        }
+        if (bestIdx >= 0) {
+          used[bestIdx] = 1;
+          const next = items[bestIdx]!;
+          // Усредняем точку стыка, чтобы исключить малейший разрыв
+          tail.set(
+            (tail.x + next.startX) * 0.5,
+            (tail.y + next.startY) * 0.5,
+            (tail.z + next.startZ) * 0.5
+          );
+          chain.push(new THREE.Vector3(next.endX, next.endY, next.endZ));
+          grew = true;
+        }
+      }
+      chains.push(chain);
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
+
+    const partGeos: THREE.BufferGeometry[] = [];
+    const tmpMat = new THREE.Matrix4();
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3(1, 1, 1);
+
+    for (const pts of chains) {
+      if (pts.length >= 3) {
+        const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.25);
+        const totalLen = curve.getLength();
+        const tubularSegs = Math.max(pts.length * 4, Math.min(220, Math.ceil(totalLen / 3.5)));
+        const tube = new THREE.TubeGeometry(curve, tubularSegs, 0.026, 5, false);
+        const nonIdx = tube.index ? tube.toNonIndexed() : tube;
+        if (nonIdx !== tube) tube.dispose();
+        nonIdx.deleteAttribute('uv');
+        partGeos.push(nonIdx);
+      } else {
+        const a = pts[0]!;
+        const b = pts[1]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const len = Math.hypot(dx, dy, dz);
+        if (len < 0.05) continue;
+        const cyl = new THREE.CylinderGeometry(0.026, 0.026, len + 0.08, 5);
+        tmpPos.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
+        const dirVec = new THREE.Vector3(dx / len, dy / len, dz / len);
+        tmpQuat.setFromUnitVectors(up, dirVec);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        cyl.applyMatrix4(tmpMat);
+        const nonIdx = cyl.index ? cyl.toNonIndexed() : cyl;
+        if (nonIdx !== cyl) cyl.dispose();
+        nonIdx.deleteAttribute('uv');
+        partGeos.push(nonIdx);
+      }
+    }
+
+    if (partGeos.length === 0) return;
+    const merged = mergeGeometries(partGeos, false);
+    for (const g of partGeos) g.dispose();
+    if (!merged) return;
+
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(disposer.track(merged), mat);
+    mesh.name = name;
     group.add(mesh);
   };
 
   if (isCityScale) {
-    buildInstancedWires('catenary-wires-left', leftWireTransforms, leftWireMat);
-    buildInstancedWires('catenary-wires-right', rightWireTransforms, rightWireMat);
+    buildSmoothSplineWires('catenary-wires-left', leftWireTransforms, leftWireMat);
+    buildSmoothSplineWires('catenary-wires-right', rightWireTransforms, rightWireMat);
   }
 
   let markersMesh: THREE.InstancedMesh | null = null;

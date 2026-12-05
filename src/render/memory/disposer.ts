@@ -1,6 +1,10 @@
 import type * as THREE from 'three';
 
-type DisposableResource = THREE.BufferGeometry | THREE.Material | THREE.Texture;
+type DisposableResource =
+  | THREE.BufferGeometry
+  | THREE.Material
+  | THREE.Texture
+  | THREE.WebGLRenderTarget;
 
 /**
  * Централизованный учёт и освобождение GPU-ресурсов под бюджет памяти iOS WebView.

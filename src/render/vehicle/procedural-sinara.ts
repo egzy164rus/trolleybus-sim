@@ -458,6 +458,12 @@ export function buildProceduralSinaraModel(
   // Наружные 3D-зеркала заднего вида на передних стойках
   const mirrorArmGeo = disposer.track(new THREE.BoxGeometry(0.24, 0.04, 0.05));
   const mirrorBoxGeo = disposer.track(new THREE.BoxGeometry(0.06, 0.28, 0.14));
+  const mirrorGlassGeo = disposer.track(new THREE.PlaneGeometry(0.13, 0.25));
+  const mirrorGlassMat = disposer.track(
+    new THREE.MeshBasicMaterial({ color: 0x94a3b8 })
+  );
+  let sinaraMirrorLeft: THREE.Mesh | null = null;
+  let sinaraMirrorRight: THREE.Mesh | null = null;
   for (const side of ['left', 'right'] as const) {
     const sign = side === 'left' ? -1 : 1;
     const arm = new THREE.Mesh(mirrorArmGeo, interiorMat);
@@ -466,7 +472,13 @@ export function buildProceduralSinaraModel(
     const housing = new THREE.Mesh(mirrorBoxGeo, interiorMat);
     housing.name = `sinara-mirror-${side}`;
     housing.position.set(sign * (dim.width * 0.5 + 0.22), roofY - 0.62, zFrontBumper + 0.18);
-    rootGroup.add(arm, housing);
+    const glass = new THREE.Mesh(mirrorGlassGeo, mirrorGlassMat);
+    glass.name = `sinara-mirror-glass-${side}`;
+    glass.position.set(sign * (dim.width * 0.5 + 0.19), roofY - 0.62, zFrontBumper + 0.23);
+    glass.rotation.y = sign * -0.35;
+    if (side === 'left') sinaraMirrorLeft = glass;
+    else sinaraMirrorRight = glass;
+    rootGroup.add(arm, housing, glass);
   }
 
   const meshNames: string[] = [];
@@ -486,6 +498,10 @@ export function buildProceduralSinaraModel(
     turnLeftMeshes,
     turnRightMeshes,
     brakeLightMeshes,
+    mirrorMeshes: {
+      left: sinaraMirrorLeft,
+      right: sinaraMirrorRight
+    },
     meshNames,
     spinAxis: 'x',
     spinSign: 1

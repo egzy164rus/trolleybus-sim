@@ -44,6 +44,10 @@ export interface LoadedVehicleModel {
   readonly turnLeftMeshes: readonly THREE.Mesh[];
   readonly turnRightMeshes: readonly THREE.Mesh[];
   readonly brakeLightMeshes: readonly THREE.Mesh[];
+  readonly mirrorMeshes?: {
+    readonly left: THREE.Mesh | null;
+    readonly right: THREE.Mesh | null;
+  };
   readonly liveryMaterials?: LiveryMaterialsTarget;
   readonly meshNames: readonly string[];
   readonly spinAxis: 'x' | 'z';
@@ -1535,10 +1539,51 @@ export function prepareLoadedVehicleScene(
   const steeringWheel = bindModelSteeringWheel(orientGroup, disposer);
   const lights = bindModelLights(orientGroup, orientedCenter.x, disposer);
 
+  // Поиск 3D-мешей зеркал (например Serkalo_Sad01_steklo_0 / Serkalo_Sad12_steklo_0 в ЗиУ-682Г)
+  const mirrorCandidates: Array<{ mesh: THREE.Mesh; centerX: number }> = [];
+  rootGroup.updateMatrixWorld(true);
+  orientGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const low = obj.name.toLowerCase();
+    if (!((low.includes('serkalo') || low.includes('mirror')) && low.includes('steklo'))) return;
+    const b = new THREE.Box3().setFromObject(obj);
+    const c = new THREE.Vector3();
+    b.getCenter(c);
+    mirrorCandidates.push({ mesh: obj, centerX: c.x });
+  });
+  const mirrorLeft: THREE.Mesh | null =
+    mirrorCandidates.find((m) => m.centerX < 0)?.mesh ?? null;
+  const mirrorRight: THREE.Mesh | null =
+    mirrorCandidates.find((m) => m.centerX >= 0)?.mesh ?? null;
+
+  for (const mMesh of [mirrorLeft, mirrorRight]) {
+    if (!mMesh || !mMesh.geometry) continue;
+    const posAttr = mMesh.geometry.getAttribute('position');
+    if (posAttr && posAttr.count > 0) {
+      const box = new THREE.Box3().setFromBufferAttribute(posAttr as THREE.BufferAttribute);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      const uvs = new Float32Array(posAttr.count * 2);
+      const spanU = Math.max(1e-4, Math.max(sz.x, sz.z));
+      const spanV = Math.max(1e-4, sz.y);
+      const useZ = sz.z >= sz.x;
+      const minU = useZ ? box.min.z : box.min.x;
+      for (let vi = 0; vi < posAttr.count; vi++) {
+        const uCoord = useZ ? posAttr.getZ(vi) : posAttr.getX(vi);
+        const vCoord = posAttr.getY(vi);
+        uvs[vi * 2] = 1 - (uCoord - minU) / spanU;
+        uvs[vi * 2 + 1] = (vCoord - box.min.y) / spanV;
+      }
+      mMesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    }
+  }
+
   const dynamicRoots = new Set<THREE.Object3D>();
   for (const w of bound.wheels) dynamicRoots.add(w.steerGroup);
   for (const d of boundDoors) dynamicRoots.add(d.group);
   if (steeringWheel) dynamicRoots.add(steeringWheel.pivot);
+  if (mirrorLeft) dynamicRoots.add(mirrorLeft);
+  if (mirrorRight) dynamicRoots.add(mirrorRight);
   for (const hm of lights.headlightMeshes) dynamicRoots.add(hm);
   for (const tl of lights.turnLeftMeshes) dynamicRoots.add(tl);
   for (const tr of lights.turnRightMeshes) dynamicRoots.add(tr);
@@ -1601,6 +1646,10 @@ export function prepareLoadedVehicleScene(
     turnLeftMeshes: lights.turnLeftMeshes,
     turnRightMeshes: lights.turnRightMeshes,
     brakeLightMeshes: lights.brakeLightMeshes,
+    mirrorMeshes: {
+      left: mirrorLeft,
+      right: mirrorRight
+    },
     liveryMaterials,
     meshNames,
     spinAxis: bound.spinAxis,

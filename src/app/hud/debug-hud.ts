@@ -37,6 +37,7 @@ export interface DebugHudCallbacks {
   readonly onMaxWear?: () => void;
   readonly onToggleMinimap?: () => void;
   readonly onToggleFreeRoam?: () => void;
+  readonly onToggleInteriorLight?: () => void;
 }
 
 export interface HudPerfInfo {
@@ -402,6 +403,7 @@ export class DebugHud {
   private readonly finishShiftBtn: HTMLButtonElement;
   private readonly minimapBtn: HTMLButtonElement;
   private readonly freeRoamBtn: HTMLButtonElement;
+  private readonly interiorLightBtn: HTMLButtonElement;
   private readonly mirrorsBtn: HTMLButtonElement;
   private moreMenuOpen = false;
   private freeRoamActive = false;
@@ -657,11 +659,19 @@ export class DebugHud {
 
     this.mirrorsBtn = this.makeIconButton(
       ICON_MIRRORS,
-      'Зеркала',
-      'Боковые зеркала заднего вида (M)',
+      'Зеркала (UI)',
+      'Экранные зеркала заднего вида (M)',
       () => callbacks.onToggleMirrors?.()
     );
     this.mirrorsBtn.dataset.hudControl = 'mirrors';
+
+    this.interiorLightBtn = this.makeIconButton(
+      ICON_HEADLIGHTS,
+      'Свет салона',
+      'Плафоны освещения салона',
+      () => callbacks.onToggleInteriorLight?.()
+    );
+    this.interiorLightBtn.dataset.hudControl = 'interior-light';
 
     this.fullscreenBtn = this.makeIconButton(ICON_FULLSCREEN, 'Экран', 'Во весь экран (F)', () =>
       callbacks.onToggleFullscreen?.()
@@ -724,6 +734,7 @@ export class DebugHud {
     this.moreMenuEl.append(
       this.freeRoamBtn,
       this.headlightsBtn,
+      this.interiorLightBtn,
       this.wipersBtn,
       this.mirrorsBtn,
       this.soundBtn,
@@ -992,6 +1003,10 @@ export class DebugHud {
 
   public setMirrorsState(enabled: boolean): void {
     this.mirrorsBtn.classList.toggle('active', enabled);
+  }
+
+  public setInteriorLightState(enabled: boolean): void {
+    this.interiorLightBtn.classList.toggle('active-warm', enabled);
   }
 
   public setMoneyState(rub: number): void {

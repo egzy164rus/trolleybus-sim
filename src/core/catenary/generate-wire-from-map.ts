@@ -423,6 +423,37 @@ export function buildCityWireNetwork(cityMap: CityMapConfig): CityWireNetworkRes
     });
   }
 
+  const buildTurnArcControlPoints = (
+    fromPos: Vec2,
+    inDirVec: Vec2,
+    toPos: Vec2
+  ): WorldVec3[] | undefined => {
+    const chord = { x: toPos.x - fromPos.x, z: toPos.z - fromPos.z };
+    const chordLen = Math.hypot(chord.x, chord.z);
+    if (chordLen < 6) return undefined;
+    const chordDir = { x: chord.x / chordLen, z: chord.z / chordLen };
+    const dot = dot2D(inDirVec, chordDir);
+    if (dot > 0.94) return undefined;
+
+    // Контрольная точка вдоль входного направления для плавной квадратичной дуги
+    const ctrlLen = Math.min(chordLen * 0.55, Math.max(4, chordLen * 0.45));
+    const ctrl: Vec2 = {
+      x: fromPos.x + inDirVec.x * ctrlLen,
+      z: fromPos.z + inDirVec.z * ctrlLen
+    };
+    const pts: WorldVec3[] = [];
+    for (const t of [0.33, 0.67]) {
+      const omt = 1 - t;
+      pts.push(
+        makePos({
+          x: omt * omt * fromPos.x + 2 * omt * t * ctrl.x + t * t * toPos.x,
+          z: omt * omt * fromPos.z + 2 * omt * t * ctrl.z + t * t * toPos.z
+        })
+      );
+    }
+    return pts;
+  };
+
   // Вспомогательная функция: каскадное разветвление со входа на список выходов [out0, out1, ...]
   const connectInToOutputs = (
     inNodeId: string,
@@ -434,7 +465,8 @@ export function buildCityWireNetwork(cityMap: CityMapConfig): CityWireNetworkRes
     prefix: string
   ): void => {
     if (outputs.length === 1) {
-      edges.push(makeEdge(`e_link_${edgeSeq++}`, inNodeId, outputs[0]!.nodeId, zoneId));
+      const arcCps = buildTurnArcControlPoints(inNodePos, inDir, outputs[0]!.pos);
+      edges.push(makeEdge(`e_link_${edgeSeq++}`, inNodeId, outputs[0]!.nodeId, zoneId, arcCps));
       return;
     }
 
@@ -625,11 +657,26 @@ export function buildCityWireNetwork(cityMap: CityMapConfig): CityWireNetworkRes
         }
       );
 
+      const arcMidPt = (a: Vec2, b: Vec2): WorldVec3[] => {
+        const angA = Math.atan2(a.z - center.z, a.x - center.x);
+        let angB = Math.atan2(b.z - center.z, b.x - center.x);
+        while (angB - angA > Math.PI) angB -= Math.PI * 2;
+        while (angB - angA < -Math.PI) angB += Math.PI * 2;
+        const midAng = (angA + angB) * 0.5;
+        return [
+          makePos({
+            x: center.x + Math.cos(midAng) * loopR,
+            z: center.z + Math.sin(midAng) * loopR
+          })
+        ];
+      };
+
       edges.push(
         makeEdge(eInsInOut, insInId, lp0Id, feedZoneDepotId),
-        makeEdge(`e_depot_${depot.id}_lp0_1`, lp0Id, lp1Id, feedZoneDepotId),
+        makeEdge(`e_depot_${depot.id}_lp0_1`, lp0Id, lp1Id, feedZoneDepotId, arcMidPt(lp0Pos, lp1Pos)),
+        // Выпускной стояночный участок lp1 -> lp2 в депо оставляем прямым ровно под getDepotStartPose
         makeEdge(`e_depot_${depot.id}_lp1_2`, lp1Id, lp2Id, feedZoneDepotId),
-        makeEdge(`e_depot_${depot.id}_lp2_3`, lp2Id, lp3Id, feedZoneDepotId),
+        makeEdge(`e_depot_${depot.id}_lp2_3`, lp2Id, lp3Id, feedZoneDepotId, arcMidPt(lp2Pos, lp3Pos)),
         makeEdge(`e_depot_${depot.id}_lp3_ins`, lp3Id, insOutId, feedZoneDepotId)
       );
 

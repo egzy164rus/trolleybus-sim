@@ -35,6 +35,7 @@ import {
 import { createCatenaryMesh, type CatenaryVisual } from './world/catenary-mesh';
 import { createCityRoadMesh } from './world/city-road-renderer';
 import { createCityZoneMesh } from './world/city-zone-renderer';
+import { DepotUpgradeRenderer } from './world/depot-renderer';
 import {
   type DayNightMode,
   EnvironmentSystem,
@@ -78,12 +79,15 @@ export class TrolleybusRenderer {
   private readonly trafficLightRenderer: TrafficLightRenderer;
   private readonly trafficVehicleRenderer: TrafficVehicleRenderer;
   private readonly wheelSplashSystem: WheelSplashSystem;
+  private readonly depotRenderer: DepotUpgradeRenderer;
   private readonly environmentSystem: EnvironmentSystem;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private readonly cameraController: CameraController | null = null;
   private readonly leftMirrorCamera: THREE.PerspectiveCamera;
   private readonly rightMirrorCamera: THREE.PerspectiveCamera;
+  private readonly leftMirrorRT: THREE.WebGLRenderTarget;
+  private readonly rightMirrorRT: THREE.WebGLRenderTarget;
   private readonly mirrorHalfW: number;
   private readonly mirrorFrontZ: number;
   private readonly mirrorRearZ: number;
@@ -231,11 +235,13 @@ export class TrolleybusRenderer {
     this.trafficLightRenderer = new TrafficLightRenderer(this.disposer);
     this.trafficVehicleRenderer = new TrafficVehicleRenderer(this.disposer);
     this.wheelSplashSystem = new WheelSplashSystem(this.disposer);
+    this.depotRenderer = new DepotUpgradeRenderer(this.disposer);
     this.scene.add(
       this.passengerRenderer.group,
       this.trafficLightRenderer.group,
       this.trafficVehicleRenderer.group,
-      this.wheelSplashSystem.points
+      this.wheelSplashSystem.points,
+      this.depotRenderer.group
     );
 
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
@@ -266,8 +272,24 @@ export class TrolleybusRenderer {
     });
 
     this.cameraRig = new CameraRig(this.camera, vehicleCfg, simSettings.groundY);
-    this.leftMirrorCamera = new THREE.PerspectiveCamera(48, 108 / 64, 0.25, 180);
-    this.rightMirrorCamera = new THREE.PerspectiveCamera(48, 108 / 64, 0.25, 180);
+    this.leftMirrorCamera = new THREE.PerspectiveCamera(48, 108 / 64, 0.25, 160);
+    this.rightMirrorCamera = new THREE.PerspectiveCamera(48, 108 / 64, 0.25, 160);
+    this.leftMirrorRT = this.disposer.track(
+      new THREE.WebGLRenderTarget(192, 128, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter
+      })
+    );
+    this.rightMirrorRT = this.disposer.track(
+      new THREE.WebGLRenderTarget(192, 128, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter
+      })
+    );
+    this.vehicleVisual.bindMirrorRenderTargets(
+      this.leftMirrorRT.texture,
+      this.rightMirrorRT.texture
+    );
     this.mirrorHalfW = vehicleCfg.dimensions.width * 0.5;
     this.mirrorFrontZ =
       vehicleCfg.dimensions.frontAxleZ - vehicleCfg.dimensions.frontOverhang;
@@ -368,7 +390,8 @@ export class TrolleybusRenderer {
 
   public initCityLife(
     stopsCfg?: StopsConfig,
-    trafficPosts?: readonly TrafficLightPostView[]
+    trafficPosts?: readonly TrafficLightPostView[],
+    cityMapCfg?: CityMapConfig
   ): void {
     if (stopsCfg) {
       this.passengerRenderer.initFromStops(stopsCfg);
@@ -376,6 +399,31 @@ export class TrolleybusRenderer {
     if (trafficPosts && trafficPosts.length > 0) {
       this.trafficLightRenderer.initPosts(trafficPosts);
     }
+    if (cityMapCfg) {
+      this.depotRenderer.initFromCityMap(cityMapCfg);
+    }
+  }
+
+  public getDepotRenderer(): DepotUpgradeRenderer {
+    return this.depotRenderer;
+  }
+
+  public toggleInteriorLight(): boolean {
+    return this.vehicleVisual.setInteriorLightEnabled(!this.vehicleVisual.isInteriorLightEnabled());
+  }
+
+  public isInteriorLightEnabled(): boolean {
+    return this.vehicleVisual.isInteriorLightEnabled();
+  }
+
+  public getMirrorRenderTargets(): {
+    readonly left: THREE.WebGLRenderTarget;
+    readonly right: THREE.WebGLRenderTarget;
+  } {
+    return {
+      left: this.leftMirrorRT,
+      right: this.rightMirrorRT
+    };
   }
 
   public updateCityLife(
@@ -506,6 +554,11 @@ export class TrolleybusRenderer {
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position
     );
+    this.depotRenderer.update(
+      this.environmentSystem.getDayFactor(),
+      this.vehicleVisual.chassisGroup.position
+    );
+    this.vehicleVisual.syncNightInteriorLight(this.environmentSystem.isNight());
     this.passengerRenderer.update(curr, envDtSec);
     this.wheelSplashSystem.update(
       envDtSec,
@@ -528,18 +581,17 @@ export class TrolleybusRenderer {
     this.sun.position.copy(this.vehicleVisual.chassisGroup.position).add(this.sunOffset);
     this.sun.target.updateMatrixWorld();
 
-    if (this.mirrorsEnabled) {
-      this.updateMirrorCamera(
-        this.leftMirrorCamera,
-        -this.mirrorHalfW - 0.24,
-        -this.mirrorHalfW + 0.1
-      );
-      this.updateMirrorCamera(
-        this.rightMirrorCamera,
-        this.mirrorHalfW + 0.24,
-        this.mirrorHalfW - 0.1
-      );
-    }
+    // Зеркальные камеры обновляем всегда (для настоящих 3D-зеркал на кузове и при вкл. UI)
+    this.updateMirrorCamera(
+      this.leftMirrorCamera,
+      -this.mirrorHalfW - 0.24,
+      -this.mirrorHalfW + 0.1
+    );
+    this.updateMirrorCamera(
+      this.rightMirrorCamera,
+      this.mirrorHalfW + 0.24,
+      this.mirrorHalfW - 0.1
+    );
   }
 
   private updateMirrorCamera(
@@ -585,6 +637,19 @@ export class TrolleybusRenderer {
 
   public render(): void {
     if (!this.renderer) return;
+
+    // 1. Обновление текстур настоящих 3D-зеркал (WebGLRenderTarget)
+    if (typeof this.renderer.setRenderTarget === 'function') {
+      const prevVis = this.vehicleVisual.root.visible;
+      this.vehicleVisual.root.visible = false;
+      this.renderer.setRenderTarget(this.leftMirrorRT);
+      this.renderer.render(this.scene, this.leftMirrorCamera);
+      this.renderer.setRenderTarget(this.rightMirrorRT);
+      this.renderer.render(this.scene, this.rightMirrorCamera);
+      this.renderer.setRenderTarget(null);
+      this.vehicleVisual.root.visible = prevVis;
+    }
+
     if (!this.mirrorsEnabled) {
       this.renderer.render(this.scene, this.camera);
       return;

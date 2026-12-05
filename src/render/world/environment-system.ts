@@ -18,9 +18,9 @@ export interface EnvironmentSystemDeps {
   readonly dynamicWeather?: boolean;
 }
 
-const DAY_CYCLE_SEC = 3.75; // При timeScale = 0.005 полный цикл день–ночь занимает 750 с (12.5 мин)
-const CLEAR_DURATION_SEC = 420; // 7 минут ясной погоды
-const RAIN_DURATION_SEC = 180; // 3 минуты дождя
+const DAY_CYCLE_SEC = 5.45; // При timeScale = 0.005 полный цикл день–ночь занимает 1090 с (~18.2 мин)
+const CLEAR_DURATION_SEC = 480; // 8 минут ясной погоды (смена погоды не чаще раза в 5 минут)
+const RAIN_DURATION_SEC = 300; // 5 минут дождя
 const AUTO_WEATHER_TRANSITION_SEC = 45; // 45 с плавный переход (в диапазоне 30–60 с)
 const MANUAL_WEATHER_TRANSITION_SEC = 2.0; // быстрый отклик при нажатии кнопки в ?debug=1
 const RAIN_COUNT = 900;
