@@ -76,21 +76,21 @@ const PEDAL_PRESSED_SHADOW =
   '0 3px 10px rgba(2, 6, 23, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.45)';
 
 const TOUCH_ICON_DOORS =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
 const TOUCH_ICON_POLES =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
 const TOUCH_ICON_HANDBRAKE =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 15V9h2.5a2 2 0 0 1 0 4H10"/></svg>';
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 15V9h2.5a2 2 0 0 1 0 4H10"/></svg>';
 const TOUCH_ICON_GEAR_D =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
 const TOUCH_ICON_GEAR_R =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
 const TOUCH_ICON_HORN =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
 const TOUCH_ICON_GAS =
-  '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
 const TOUCH_ICON_BRAKE =
-  '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>';
 
 /**
  * Мобильное тач-управление (ШАГ 12):
@@ -141,32 +141,32 @@ export class TouchControls {
       `display: ${this.visible ? 'block' : 'none'}`
     ].join(';');
 
-    // ================= 1. ВИРТУАЛЬНЫЙ РУЛЬ СИНАРА (СЛЕВА ВНИЗУ) =================
+    // ================= 1. КОМПАКТНЫЙ ВИРТУАЛЬНЫЙ РУЛЬ (СЛЕВА ВНИЗУ) =================
     this.wheelTouchZone = document.createElement('div');
     this.wheelTouchZone.dataset.uiControl = 'true';
+    this.wheelTouchZone.dataset.touchControl = 'wheel';
     this.wheelTouchZone.style.cssText = [
       'position: fixed',
-      'left: max(14px, env(safe-area-inset-left))',
-      'bottom: max(14px, env(safe-area-inset-bottom))',
-      'width: 158px',
-      'height: 158px',
+      'left: max(10px, env(safe-area-inset-left))',
+      'bottom: max(10px, env(safe-area-inset-bottom))',
+      'width: 104px',
+      'height: 104px',
       'border-radius: 50%',
       'pointer-events: auto',
       'touch-action: none',
       'display: flex',
       'align-items: center',
       'justify-content: center',
-      'background: rgba(15, 23, 42, 0.16)',
-      'backdrop-filter: blur(10px)',
-      '-webkit-backdrop-filter: blur(10px)',
-      'border: 1px solid rgba(255, 255, 255, 0.14)',
-      'filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.36))'
+      'background: rgba(0, 0, 0, 0.14)',
+      'backdrop-filter: blur(6px)',
+      '-webkit-backdrop-filter: blur(6px)',
+      'border: 1px solid rgba(255, 255, 255, 0.12)'
     ].join(';');
 
     this.wheelVisual = document.createElement('div');
     this.wheelVisual.style.cssText = [
-      'width: 154px',
-      'height: 154px',
+      'width: 100px',
+      'height: 100px',
       'border-radius: 50%',
       'transform: rotate(0deg)',
       `transition: ${WHEEL_RETURN_TRANSITION}`,
@@ -174,29 +174,28 @@ export class TouchControls {
       'position: relative'
     ].join(';');
 
-    // SVG полупрозрачного руля без лишних текстовых надписей
+    // SVG компактного полупрозрачного руля (без лишнего текста)
     this.wheelVisual.innerHTML = `
-      <svg viewBox="0 0 200 200" width="154" height="154" aria-hidden="true" style="display:block;pointer-events:none;opacity:0.88;">
+      <svg viewBox="0 0 200 200" width="100" height="100" aria-hidden="true" style="display:block;pointer-events:none;opacity:0.86;">
         <defs>
           <radialGradient id="sinaraHubGrad" cx="45%" cy="35%" r="65%">
-            <stop offset="0%" stop-color="rgba(51,65,85,0.85)"/>
-            <stop offset="100%" stop-color="rgba(15,23,42,0.88)"/>
+            <stop offset="0%" stop-color="rgba(51,65,85,0.78)"/>
+            <stop offset="100%" stop-color="rgba(15,23,42,0.82)"/>
           </radialGradient>
         </defs>
-        <circle cx="100" cy="100" r="84" fill="none" stroke="rgba(15,23,42,0.72)" stroke-width="20"/>
-        <circle cx="100" cy="100" r="84" fill="none" stroke="rgba(100,116,139,0.52)" stroke-width="12"/>
-        <circle cx="100" cy="100" r="89" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1.5"/>
-        <rect x="95" y="9" width="10" height="14" rx="2" fill="#38bdf8"/>
-        <path d="M 24 92 L 72 95 L 72 110 L 24 106 Z" fill="rgba(30,41,59,0.78)" stroke="rgba(148,163,184,0.35)" stroke-width="1.2"/>
-        <path d="M 176 92 L 128 95 L 128 110 L 176 106 Z" fill="rgba(30,41,59,0.78)" stroke="rgba(148,163,184,0.35)" stroke-width="1.2"/>
-        <path d="M 80 124 L 62 175 L 77 180 L 94 128 Z" fill="rgba(30,41,59,0.78)" stroke="rgba(148,163,184,0.35)" stroke-width="1.2"/>
-        <path d="M 120 124 L 138 175 L 123 180 L 106 128 Z" fill="rgba(30,41,59,0.78)" stroke="rgba(148,163,184,0.35)" stroke-width="1.2"/>
-        <circle cx="100" cy="103" r="34" fill="url(#sinaraHubGrad)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
-        <circle cx="100" cy="103" r="24" fill="none" stroke="rgba(56,189,248,0.32)" stroke-width="1.2"/>
+        <circle cx="100" cy="100" r="84" fill="none" stroke="rgba(15,23,42,0.68)" stroke-width="18"/>
+        <circle cx="100" cy="100" r="84" fill="none" stroke="rgba(148,163,184,0.45)" stroke-width="10"/>
+        <circle cx="100" cy="100" r="89" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+        <rect x="95" y="9" width="10" height="13" rx="2" fill="#38bdf8"/>
+        <path d="M 24 93 L 72 96 L 72 108 L 24 105 Z" fill="rgba(30,41,59,0.72)" stroke="rgba(148,163,184,0.3)" stroke-width="1.2"/>
+        <path d="M 176 93 L 128 96 L 128 108 L 176 105 Z" fill="rgba(30,41,59,0.72)" stroke="rgba(148,163,184,0.3)" stroke-width="1.2"/>
+        <path d="M 80 124 L 62 175 L 77 180 L 94 128 Z" fill="rgba(30,41,59,0.72)" stroke="rgba(148,163,184,0.3)" stroke-width="1.2"/>
+        <path d="M 120 124 L 138 175 L 123 180 L 106 128 Z" fill="rgba(30,41,59,0.72)" stroke="rgba(148,163,184,0.3)" stroke-width="1.2"/>
+        <circle cx="100" cy="103" r="32" fill="url(#sinaraHubGrad)" stroke="rgba(255,255,255,0.2)" stroke-width="2"/>
       </svg>
     `;
 
-    // Кнопка сигнала на ступице руля (только иконка)
+    // Компактная кнопка сигнала на ступице руля (только иконка)
     const hornBtn = document.createElement('button');
     hornBtn.type = 'button';
     hornBtn.dataset.uiControl = 'true';
@@ -208,11 +207,11 @@ export class TouchControls {
       'left: 50%',
       'top: 52%',
       'transform: translate(-50%, -50%)',
-      'width: 32px',
-      'height: 32px',
+      'width: 24px',
+      'height: 24px',
       'border-radius: 50%',
-      'border: 1px solid rgba(255, 255, 255, 0.22)',
-      'background: rgba(30, 41, 59, 0.56)',
+      'border: 1px solid rgba(255, 255, 255, 0.2)',
+      'background: rgba(0, 0, 0, 0.35)',
       'color: #f8fafc',
       'display: flex',
       'align-items: center',
@@ -230,46 +229,46 @@ export class TouchControls {
     this.wheelTouchZone.appendChild(this.wheelVisual);
     this.bindWheelEvents();
 
-    // ================= 2. ПРАВАЯ ПАНЕЛЬ: ВСПОМОГАТЕЛЬНЫЕ КНОПКИ + ПЕДАЛИ =================
+    // ================= 2. ПРАВАЯ ПАНЕЛЬ: КОМПАКТНЫЕ КНОПКИ + МАЛЕНЬКИЕ ПЕДАЛИ =================
     const rightDock = document.createElement('div');
     rightDock.style.cssText = [
       'position: fixed',
-      'right: max(14px, env(safe-area-inset-right))',
-      'bottom: max(14px, env(safe-area-inset-bottom))',
+      'right: max(10px, env(safe-area-inset-right))',
+      'bottom: max(10px, env(safe-area-inset-bottom))',
       'display: flex',
       'flex-direction: column',
       'align-items: flex-end',
-      'gap: 10px',
+      'gap: 6px',
       'pointer-events: none',
       'touch-action: none'
     ].join(';');
 
     const auxRow = document.createElement('div');
     auxRow.dataset.uiControl = 'true';
-    auxRow.style.cssText = 'display: flex; gap: 6px; pointer-events: auto;';
+    auxRow.style.cssText = 'display: flex; gap: 4px; pointer-events: auto;';
 
-    const doorsBtn = this.makeAuxButton('Двери', TOUCH_ICON_DOORS, 'rgba(2, 132, 199, 0.28)');
+    const doorsBtn = this.makeAuxButton('Двери', TOUCH_ICON_DOORS, 'rgba(2, 132, 199, 0.24)');
     doorsBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       callbacks.onToggleDoors();
     });
 
-    this.handbrakeBtn = this.makeAuxButton('Ручник', TOUCH_ICON_HANDBRAKE, 'rgba(15, 23, 42, 0.28)');
+    this.handbrakeBtn = this.makeAuxButton('Ручник', TOUCH_ICON_HANDBRAKE, 'rgba(0, 0, 0, 0.22)');
     this.handbrakeBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       callbacks.onToggleHandbrake();
     });
 
-    this.reverseBtn = this.makeAuxButton('Ход (D/R)', TOUCH_ICON_GEAR_D, 'rgba(15, 23, 42, 0.28)');
+    this.reverseBtn = this.makeAuxButton('Ход (D/R)', TOUCH_ICON_GEAR_D, 'rgba(0, 0, 0, 0.22)');
     this.reverseBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       callbacks.onToggleReverse();
     });
 
-    const polesBtn = this.makeAuxButton('Штанги', TOUCH_ICON_POLES, 'rgba(15, 23, 42, 0.28)');
+    const polesBtn = this.makeAuxButton('Штанги', TOUCH_ICON_POLES, 'rgba(0, 0, 0, 0.22)');
     polesBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -280,32 +279,34 @@ export class TouchControls {
 
     const pedalsRow = document.createElement('div');
     pedalsRow.dataset.uiControl = 'true';
-    pedalsRow.style.cssText = 'display: flex; align-items: flex-end; gap: 10px; pointer-events: none;';
+    pedalsRow.style.cssText = 'display: flex; align-items: flex-end; gap: 6px; pointer-events: none;';
 
-    // Левая педаль — ТОРМОЗ (glassmorphism, только иконка)
+    // Левая педаль — ТОРМОЗ (аккуратная компактная кнопка)
     const brakeCreated = this.makePedal(
       'Тормоз',
       TOUCH_ICON_BRAKE,
-      62,
-      88,
-      'linear-gradient(180deg, rgba(15, 23, 42, 0.26) 0%, rgba(127, 29, 29, 0.28) 100%)',
-      'rgba(248, 113, 113, 0.65)',
+      44,
+      54,
+      'rgba(0, 0, 0, 0.22)',
+      'rgba(248, 113, 113, 0.55)',
       '#f87171'
     );
     this.brakePedal = brakeCreated.pedal;
+    this.brakePedal.dataset.touchControl = 'brake';
     this.brakeFill = brakeCreated.fill;
 
-    // Правая педаль — ГАЗ (glassmorphism, только иконка)
+    // Правая педаль — ГАЗ (аккуратная компактная кнопка)
     const throttleCreated = this.makePedal(
       'Газ',
       TOUCH_ICON_GAS,
-      62,
-      108,
-      'linear-gradient(180deg, rgba(15, 23, 42, 0.26) 0%, rgba(20, 83, 45, 0.28) 100%)',
-      'rgba(74, 222, 128, 0.65)',
+      44,
+      66,
+      'rgba(0, 0, 0, 0.22)',
+      'rgba(74, 222, 128, 0.55)',
       '#4ade80'
     );
     this.throttlePedal = throttleCreated.pedal;
+    this.throttlePedal.dataset.touchControl = 'throttle';
     this.throttleFill = throttleCreated.fill;
 
     this.bindPedalEvents();
@@ -320,19 +321,19 @@ export class TouchControls {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.uiControl = 'true';
+    btn.dataset.touchAux = 'true';
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.innerHTML = iconSvg;
     btn.style.cssText = [
       `background: ${bg}`,
-      'backdrop-filter: blur(12px)',
-      '-webkit-backdrop-filter: blur(12px)',
+      'backdrop-filter: blur(6px)',
+      '-webkit-backdrop-filter: blur(6px)',
       'color: #f8fafc',
-      'border: 1px solid rgba(255, 255, 255, 0.16)',
-      'box-shadow: 0 4px 14px rgba(2, 6, 23, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
-      'border-radius: 10px',
-      'width: 36px',
-      'height: 36px',
+      'border: 1px solid rgba(255, 255, 255, 0.14)',
+      'border-radius: 5px',
+      'width: 26px',
+      'height: 26px',
       'padding: 0',
       'display: inline-flex',
       'align-items: center',
@@ -347,7 +348,7 @@ export class TouchControls {
     iconSvg: string,
     width: number,
     height: number,
-    gradient: string,
+    bg: string,
     borderColor: string,
     accent: string
   ): { pedal: HTMLDivElement; fill: HTMLDivElement } {
@@ -360,11 +361,11 @@ export class TouchControls {
       'overflow: hidden',
       `width: ${width}px`,
       `height: ${height}px`,
-      `background: ${gradient}`,
-      'backdrop-filter: blur(12px)',
-      '-webkit-backdrop-filter: blur(12px)',
+      `background: ${bg}`,
+      'backdrop-filter: blur(6px)',
+      '-webkit-backdrop-filter: blur(6px)',
       `border: 1px solid ${borderColor}`,
-      'border-radius: 14px 14px 10px 10px',
+      'border-radius: 8px',
       `box-shadow: ${PEDAL_BASE_SHADOW}`,
       'pointer-events: auto',
       'touch-action: none',
@@ -496,11 +497,11 @@ export class TouchControls {
 
   public syncStates(handbrakeActive: boolean, reverseGear: boolean): void {
     this.handbrakeBtn.style.background = handbrakeActive
-      ? 'rgba(185, 28, 28, 0.48)'
-      : 'rgba(15, 23, 42, 0.28)';
+      ? 'rgba(185, 28, 28, 0.45)'
+      : 'rgba(0, 0, 0, 0.22)';
     this.reverseBtn.style.background = reverseGear
-      ? 'rgba(217, 119, 6, 0.48)'
-      : 'rgba(15, 23, 42, 0.28)';
+      ? 'rgba(217, 119, 6, 0.45)'
+      : 'rgba(0, 0, 0, 0.22)';
     const nextGear = reverseGear ? 'R' : 'D';
     if (this.reverseBtn.dataset.gear !== nextGear) {
       this.reverseBtn.dataset.gear = nextGear;

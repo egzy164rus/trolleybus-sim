@@ -243,29 +243,31 @@ const CAMERA_MODE_LABELS: Record<CameraMode, string> = {
 };
 
 const ICON_TURN_LEFT =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>';
 const ICON_TURN_RIGHT =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>';
 const ICON_HEADLIGHTS =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h5a6 6 0 0 1 0 12H9V6z"/><path d="M4 9h3"/><path d="M3 12h4"/><path d="M4 15h3"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h5a6 6 0 0 1 0 12H9V6z"/><path d="M4 9h3"/><path d="M3 12h4"/><path d="M4 15h3"/></svg>';
 const ICON_WIPERS =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15a11 11 0 0 1 18 0"/><path d="M12 18 6 7"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15a11 11 0 0 1 18 0"/><path d="M12 18 6 7"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/></svg>';
 const ICON_DOORS =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><circle cx="9.5" cy="12" r="0.8" fill="currentColor"/><circle cx="14.5" cy="12" r="0.8" fill="currentColor"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
 const ICON_POLES =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
 const ICON_CAMERA =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
 const ICON_SOUND =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
 const ICON_FULLSCREEN =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
 const ICON_BUS =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M16 6v6"/><path d="M2 12h20"/><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2Z"/><circle cx="7" cy="18" r="1.5"/><circle cx="17" cy="18" r="1.5"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M16 6v6"/><path d="M2 12h20"/><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2Z"/></svg>';
 const ICON_RESET =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
 const ICON_MORE =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>';
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>';
+const ICON_GEAR =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
 function ensureHudStyles(): void {
   if (typeof document === 'undefined') return;
@@ -274,31 +276,29 @@ function ensureHudStyles(): void {
   style.id = 'trolley-hud-glass-styles';
   style.textContent = `
     .hud-glass-panel {
-      background: rgba(15, 23, 42, 0.34);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 6px 20px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      background: rgba(0, 0, 0, 0.2);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
       color: #f8fafc;
     }
     .hud-icon-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
-      min-width: 30px;
-      height: 30px;
-      padding: 0 7px;
-      border-radius: 9px;
-      background: rgba(15, 23, 42, 0.36);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 4px 12px rgba(2, 6, 23, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      gap: 3px;
+      min-width: 24px;
+      height: 24px;
+      padding: 0 5px;
+      border-radius: 3px;
+      background: rgba(0, 0, 0, 0.2);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
       color: #e2e8f0;
       font-family: inherit;
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 10px;
+      font-weight: 600;
       cursor: pointer;
       transition: transform 90ms ease, background 150ms ease, border-color 150ms ease, color 150ms ease;
     }
@@ -361,6 +361,9 @@ export class DebugHud {
 
   // Отладочные элементы — создаются ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
   private readonly debugPanelEl: HTMLDivElement | null = null;
+  private readonly debugToggleBtn: HTMLButtonElement | null = null;
+  private readonly debugMenuEl: HTMLDivElement | null = null;
+  private debugMenuOpen = false;
   private readonly toggleDetailsBtn: HTMLButtonElement | null = null;
   private readonly detailsEl: HTMLDivElement | null = null;
   private readonly topDownBtn: HTMLButtonElement | null = null;
@@ -394,13 +397,13 @@ export class DebugHud {
     this.root = document.createElement('div');
     this.root.dataset.uiControl = 'true';
     this.root.style.position = 'fixed';
-    this.root.style.top = '10px';
-    this.root.style.left = '10px';
-    this.root.style.right = '10px';
+    this.root.style.top = '4px';
+    this.root.style.left = '6px';
+    this.root.style.right = '6px';
     this.root.style.zIndex = '1000';
     this.root.style.display = 'flex';
     this.root.style.flexDirection = 'column';
-    this.root.style.gap = '6px';
+    this.root.style.gap = '4px';
     this.root.style.pointerEvents = 'none';
     this.root.style.fontFamily =
       '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif';
@@ -408,12 +411,12 @@ export class DebugHud {
     const topRow = document.createElement('div');
     topRow.style.display = 'flex';
     topRow.style.justifyContent = 'space-between';
-    topRow.style.alignItems = 'flex-start';
+    topRow.style.alignItems = 'center';
     topRow.style.flexWrap = 'wrap';
-    topRow.style.gap = '8px';
+    topRow.style.gap = '4px';
     this.root.appendChild(topRow);
 
-    // 1. Левая стеклянная панель телеметрии (компактная, полупрозрачная, БЕЗ pos!)
+    // 1. Левая ультракомпактная полупрозрачная панель телеметрии (БЕЗ pos и лишних отступов)
     this.telemetryBar = document.createElement('div');
     this.telemetryBar.className = 'hud-glass-panel';
     this.telemetryBar.dataset.uiControl = 'true';
@@ -421,21 +424,21 @@ export class DebugHud {
     this.telemetryBar.style.display = 'flex';
     this.telemetryBar.style.alignItems = 'center';
     this.telemetryBar.style.flexWrap = 'wrap';
-    this.telemetryBar.style.gap = '7px';
-    this.telemetryBar.style.padding = '4px 9px';
-    this.telemetryBar.style.borderRadius = '10px';
-    this.telemetryBar.style.fontSize = '11px';
+    this.telemetryBar.style.gap = '5px';
+    this.telemetryBar.style.padding = '2px 6px';
+    this.telemetryBar.style.borderRadius = '3px';
+    this.telemetryBar.style.fontSize = '10px';
 
     this.speedEl = document.createElement('span');
-    this.speedEl.style.fontSize = '14px';
+    this.speedEl.style.fontSize = '12px';
     this.speedEl.style.fontWeight = '800';
     this.speedEl.style.fontVariantNumeric = 'tabular-nums';
     this.speedEl.style.letterSpacing = '-0.02em';
     this.speedEl.textContent = '0 км/ч';
 
     this.gearEl = document.createElement('span');
-    this.gearEl.style.padding = '1px 6px';
-    this.gearEl.style.borderRadius = '5px';
+    this.gearEl.style.padding = '0 4px';
+    this.gearEl.style.borderRadius = '2px';
     this.gearEl.style.background = 'rgba(255,255,255,0.12)';
     this.gearEl.style.fontWeight = '700';
     this.gearEl.textContent = 'D';
@@ -492,7 +495,7 @@ export class DebugHud {
     controlsWrap.style.display = 'flex';
     controlsWrap.style.flexWrap = 'wrap';
     controlsWrap.style.justifyContent = 'flex-end';
-    controlsWrap.style.gap = '4px';
+    controlsWrap.style.gap = '3px';
 
     this.turnLeftBtn = this.makeIconButton(ICON_TURN_LEFT, '', 'Левый поворотник ([)', () =>
       callbacks.onToggleTurnSignalLeft?.()
@@ -550,9 +553,9 @@ export class DebugHud {
     this.moreMenuEl.style.display = 'none';
     this.moreMenuEl.style.flexWrap = 'wrap';
     this.moreMenuEl.style.justifyContent = 'flex-end';
-    this.moreMenuEl.style.gap = '4px';
-    this.moreMenuEl.style.padding = '5px';
-    this.moreMenuEl.style.borderRadius = '10px';
+    this.moreMenuEl.style.gap = '3px';
+    this.moreMenuEl.style.padding = '3px';
+    this.moreMenuEl.style.borderRadius = '3px';
 
     this.headlightsBtn = this.makeIconButton(
       ICON_HEADLIGHTS,
@@ -605,25 +608,49 @@ export class DebugHud {
     controlsAnchor.append(controlsWrap, this.moreMenuEl);
     topRow.appendChild(controlsAnchor);
 
-    // 3. Отладочный блок создаётся ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
+    // 3. Отладочный блок создаётся ТОЛЬКО при ?debug=1 (debugHudEnabled === true).
+    // По умолчанию видна только маленькая кнопка-шестерёнка «Настройки», раскрывающая меню.
     if (this.debugHudEnabled) {
       this.debugPanelEl = document.createElement('div');
       this.debugPanelEl.dataset.debugPanel = 'true';
       this.debugPanelEl.dataset.uiControl = 'true';
-      this.debugPanelEl.className = 'hud-glass-panel';
       this.debugPanelEl.style.pointerEvents = 'auto';
       this.debugPanelEl.style.alignSelf = 'flex-start';
-      this.debugPanelEl.style.padding = '8px 10px';
-      this.debugPanelEl.style.borderRadius = '12px';
-      this.debugPanelEl.style.fontSize = '11px';
       this.debugPanelEl.style.display = 'flex';
       this.debugPanelEl.style.flexDirection = 'column';
-      this.debugPanelEl.style.gap = '6px';
+      this.debugPanelEl.style.alignItems = 'flex-start';
+      this.debugPanelEl.style.gap = '4px';
+      this.debugPanelEl.style.fontSize = '10px';
+
+      this.debugToggleBtn = this.makeIconButton(
+        ICON_GEAR,
+        'Настройки',
+        'Меню отладки (?debug=1)',
+        () => {
+          this.debugMenuOpen = !this.debugMenuOpen;
+          if (this.debugMenuEl) {
+            this.debugMenuEl.style.display = this.debugMenuOpen ? 'flex' : 'none';
+          }
+          this.debugToggleBtn?.classList.toggle('active', this.debugMenuOpen);
+        }
+      );
+      this.debugToggleBtn.dataset.hudControl = 'debug-settings';
+
+      this.debugMenuEl = document.createElement('div');
+      this.debugMenuEl.className = 'hud-glass-panel';
+      this.debugMenuEl.dataset.uiControl = 'true';
+      this.debugMenuEl.dataset.hudMenu = 'debug-settings';
+      this.debugMenuEl.style.display = 'none';
+      this.debugMenuEl.style.flexDirection = 'column';
+      this.debugMenuEl.style.gap = '4px';
+      this.debugMenuEl.style.padding = '5px';
+      this.debugMenuEl.style.borderRadius = '3px';
+      this.debugMenuEl.style.maxWidth = 'min(92vw, 340px)';
 
       const debugBtnRow = document.createElement('div');
       debugBtnRow.style.display = 'flex';
       debugBtnRow.style.flexWrap = 'wrap';
-      debugBtnRow.style.gap = '5px';
+      debugBtnRow.style.gap = '3px';
 
       this.toggleDetailsBtn = this.makeDebugButton('Подробно', () => {
         this.detailsOpen = !this.detailsOpen;
@@ -724,7 +751,8 @@ export class DebugHud {
       this.roadsideMeasureEl.style.maxHeight = '220px';
       this.roadsideMeasureEl.style.overflowY = 'auto';
 
-      this.debugPanelEl.append(debugBtnRow, this.detailsEl, this.roadsideMeasureEl);
+      this.debugMenuEl.append(debugBtnRow, this.detailsEl, this.roadsideMeasureEl);
+      this.debugPanelEl.append(this.debugToggleBtn, this.debugMenuEl);
       this.root.appendChild(this.debugPanelEl);
     }
 
@@ -775,9 +803,9 @@ export class DebugHud {
     btn.type = 'button';
     btn.className = 'hud-icon-btn';
     btn.dataset.uiControl = 'true';
-    btn.style.height = '28px';
-    btn.style.padding = '0 8px';
-    btn.style.fontSize = '11px';
+    btn.style.height = '22px';
+    btn.style.padding = '0 6px';
+    btn.style.fontSize = '10px';
     btn.textContent = label;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
