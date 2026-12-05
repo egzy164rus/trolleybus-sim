@@ -471,6 +471,7 @@ export class SimulationCore {
     curr.vehicle.motorTorqueNm = driveOut.motorTorqueNm;
     curr.vehicle.regenBrakeTorqueNm = driveOut.regenBrakeTorqueNm;
     curr.vehicle.pneumaticBrakePressureBar = brakeOut.pneumaticPressureBar;
+    curr.vehicle.brakePedal = command.brake;
 
     this.routeTracker.step(
       dt,

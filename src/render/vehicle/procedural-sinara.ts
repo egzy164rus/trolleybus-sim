@@ -56,9 +56,10 @@ export function buildProceduralSinaraModel(
     new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       roughness: 0.12,
-      metalness: 0.55,
+      metalness: 0.35,
       transparent: true,
-      opacity: 0.42
+      opacity: 0.2,
+      depthWrite: false
     })
   );
   const interiorMat = disposer.track(
@@ -388,19 +389,22 @@ export function buildProceduralSinaraModel(
     ts.bucket.push(m);
   }
 
-  // Задние красные фонари
+  // Задние красные стоп-сигналы
+  const brakeLightMeshes: THREE.Mesh[] = [];
   const rearLampMat = disposer.track(
     new THREE.MeshStandardMaterial({
-      color: 0xdc2626,
-      emissive: 0x991b1b,
-      emissiveIntensity: 0.75,
+      color: 0x991b1b,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
       roughness: 0.25
     })
   );
-  for (const sx of [dim.leftSideX + 0.36, dim.rightSideX - 0.36]) {
+  for (const [idx, sx] of [dim.leftSideX + 0.36, dim.rightSideX - 0.36].entries()) {
     const rl = new THREE.Mesh(lensGeo, rearLampMat);
+    rl.name = idx === 0 ? 'sinara-brake-left' : 'sinara-brake-right';
     rl.position.set(sx, floorY + 0.42, zRearBumper + 0.07);
     rootGroup.add(rl);
+    brakeLightMeshes.push(rl);
   }
 
   // 7. Колёса Синары (4 узла с шинами и дисками)
@@ -467,6 +471,7 @@ export function buildProceduralSinaraModel(
     headlightPositions: { left: hlLeftPos, right: hlRightPos },
     turnLeftMeshes,
     turnRightMeshes,
+    brakeLightMeshes,
     meshNames,
     spinAxis: 'x',
     spinSign: 1

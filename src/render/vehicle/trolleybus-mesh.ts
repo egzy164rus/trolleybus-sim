@@ -89,6 +89,7 @@ export class TrolleybusVisual {
 
   // Световое оборудование и дворники (без примитивных наклеенных квадратиков!)
   private readonly headlightSpots: THREE.SpotLight[] = [];
+  private readonly headlightFillLight: THREE.PointLight;
   private readonly cabinLight: THREE.PointLight;
   private readonly wiperPivots: THREE.Group[] = [];
   private readonly wiperGroup: THREE.Group;
@@ -97,6 +98,7 @@ export class TrolleybusVisual {
   private readonly readyPromise: Promise<void>;
 
   private headlightsEnabled = true;
+  private brakeLightsActive = false;
   private turnSignalState: TurnSignalState = 'off';
   private wipersEnabled = false;
   private wiperAngleRad = 0.08;
@@ -245,16 +247,22 @@ export class TrolleybusVisual {
     const spotPositions = [this.defaultLeftHeadlightPos, this.defaultRightHeadlightPos];
     for (let i = 0; i < spotPositions.length; i++) {
       const sp = spotPositions[i]!;
-      const spot = new THREE.SpotLight(0xfffbeb, 4.5, 55, Math.PI / 5.2, 0.45, 1.3);
+      const spot = new THREE.SpotLight(0xfffbeb, 85, 95, Math.PI / 4.2, 0.48, 1.1);
       spot.name = i === 0 ? 'headlight-spot-left' : 'headlight-spot-right';
       spot.castShadow = false;
-      spot.position.copy(sp);
-      spot.target.position.set(sp.x * 0.85, 0, frontZ - 26);
+      spot.position.set(sp.x, sp.y, sp.z - 0.12);
+      spot.target.position.set(sp.x * 0.85, 0, frontZ - 32);
       this.chassisGroup.add(spot, spot.target);
       this.headlightSpots.push(spot);
     }
 
-    this.cabinLight = new THREE.PointLight(0xffe4b5, 1.4, 6.5, 1.6);
+    this.headlightFillLight = new THREE.PointLight(0xfffbeb, 18, 24, 1.15);
+    this.headlightFillLight.name = 'headlight-near-fill';
+    this.headlightFillLight.castShadow = false;
+    this.headlightFillLight.position.set(bodyCenterX, dim.floorHeight + 0.5, frontZ - 2.2);
+    this.chassisGroup.add(this.headlightFillLight);
+
+    this.cabinLight = new THREE.PointLight(0xffe4b5, 2.2, 7.5, 1.4);
     this.cabinLight.name = 'cabin-interior-light';
     this.cabinLight.castShadow = false;
     this.cabinLight.position.set(
@@ -539,12 +547,12 @@ export class TrolleybusVisual {
       const leftPos = hlPos ? hlPos.left : this.defaultLeftHeadlightPos;
       const rightPos = hlPos ? hlPos.right : this.defaultRightHeadlightPos;
       if (this.headlightSpots[0]) {
-        this.headlightSpots[0].position.copy(leftPos);
-        this.headlightSpots[0].target.position.set(leftPos.x * 0.85, 0, this.frontZ - 26);
+        this.headlightSpots[0].position.set(leftPos.x, leftPos.y, leftPos.z - 0.12);
+        this.headlightSpots[0].target.position.set(leftPos.x * 0.85, 0, this.frontZ - 32);
       }
       if (this.headlightSpots[1]) {
-        this.headlightSpots[1].position.copy(rightPos);
-        this.headlightSpots[1].target.position.set(rightPos.x * 0.85, 0, this.frontZ - 26);
+        this.headlightSpots[1].position.set(rightPos.x, rightPos.y, rightPos.z - 0.12);
+        this.headlightSpots[1].target.position.set(rightPos.x * 0.85, 0, this.frontZ - 32);
       }
 
       // Позиция и наклон дворников под лобовое стекло активной модели
@@ -563,6 +571,7 @@ export class TrolleybusVisual {
     }
 
     this.applyHeadlightsEmissive(this.headlightsEnabled);
+    this.applyBrakeLightsEmissive(this.brakeLightsActive);
     this.setTurnSignalState(this.turnSignalState);
   }
 
@@ -669,11 +678,31 @@ export class TrolleybusVisual {
   public setHeadlightsEnabled(enabled: boolean): boolean {
     this.headlightsEnabled = enabled;
     for (let i = 0; i < this.headlightSpots.length; i++) {
-      this.headlightSpots[i]!.intensity = enabled ? 4.5 : 0;
+      this.headlightSpots[i]!.intensity = enabled ? 85 : 0;
     }
-    this.cabinLight.intensity = enabled ? 1.4 : 0.45;
+    this.headlightFillLight.intensity = enabled ? 18 : 0;
+    this.cabinLight.intensity = enabled ? 2.2 : 0.45;
     this.applyHeadlightsEmissive(enabled);
     return this.headlightsEnabled;
+  }
+
+  public isBrakeLightsActive(): boolean {
+    return this.brakeLightsActive;
+  }
+
+  private applyBrakeLightsEmissive(active: boolean): void {
+    const models = [...Object.values(this.loadedModels), this.sinaraModel];
+    for (let mIdx = 0; mIdx < models.length; mIdx++) {
+      const m = models[mIdx];
+      if (!m) continue;
+      for (let i = 0; i < m.brakeLightMeshes.length; i++) {
+        const mat = m.brakeLightMeshes[i]!.material as THREE.MeshStandardMaterial;
+        if (mat && 'emissive' in mat && mat.emissive) {
+          mat.emissive.setHex(active ? 0xff1111 : 0x000000);
+          mat.emissiveIntensity = active ? 3.8 : 0;
+        }
+      }
+    }
   }
 
   public getTurnSignalState(): TurnSignalState {
@@ -777,6 +806,16 @@ export class TrolleybusVisual {
 
     this.chassisGroup.position.copy(this.interpPos);
     this.chassisGroup.quaternion.copy(this.interpQuat);
+
+    // Задние стоп-сигналы: загораются ярко-красным при нажатии педали тормоза (brake > 0)
+    const isBraking =
+      (cv.brakePedal ?? 0) > 0.01 ||
+      (cv.pneumaticBrakePressureBar > 0.25 && !cv.handbrakeActive) ||
+      cv.regenBrakeTorqueNm > 10;
+    if (isBraking !== this.brakeLightsActive) {
+      this.brakeLightsActive = isBraking;
+      this.applyBrakeLightsEmissive(isBraking);
+    }
 
     // Анимация поворотников (мигание 1.6 Гц) и дворников
     const nowMs = typeof performance !== 'undefined' ? performance.now() : curr.simTimeSec * 1000;

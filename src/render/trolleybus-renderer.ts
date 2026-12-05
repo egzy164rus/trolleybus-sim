@@ -37,6 +37,7 @@ import {
 import { createGroundMesh } from './world/ground-mesh';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
+import { StreetLightSystem } from './world/street-light-renderer';
 import { createWireGraphDebugMesh } from './world/wire-graph-debug-mesh';
 
 /**
@@ -62,6 +63,7 @@ export class TrolleybusRenderer {
   private readonly roadsideGroup: THREE.Group | null = null;
   private readonly cityRoadGroup: THREE.Group | null = null;
   private readonly cityZoneGroup: THREE.Group | null = null;
+  private readonly streetLightSystem: StreetLightSystem;
   private readonly environmentSystem: EnvironmentSystem;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
@@ -196,6 +198,13 @@ export class TrolleybusRenderer {
       this.scene.add(this.cityZoneGroup);
     }
 
+    this.streetLightSystem = new StreetLightSystem(
+      simSettings.graphics?.cityRoads === true,
+      this.disposer,
+      cityMapCfg
+    );
+    this.scene.add(this.streetLightSystem.group);
+
     // Мировое гизмо осей рядом с местом старта (+X восток/право, +Y вверх, -Z север/вперёд).
     const worldGizmo = createDirectionalAxesGizmo(2.2, this.disposer);
     worldGizmo.position.set(-3.5, simSettings.groundY + 0.04, 0);
@@ -254,6 +263,14 @@ export class TrolleybusRenderer {
 
   public toggleHeadlights(): boolean {
     return this.vehicleVisual.setHeadlightsEnabled(!this.vehicleVisual.isHeadlightsEnabled());
+  }
+
+  public isBrakeLightsActive(): boolean {
+    return this.vehicleVisual.isBrakeLightsActive();
+  }
+
+  public getStreetLightSystem(): StreetLightSystem {
+    return this.streetLightSystem;
   }
 
   public getTurnSignalState(): TurnSignalState {
@@ -404,6 +421,10 @@ export class TrolleybusRenderer {
     this.vehicleVisual.update(prev, curr, alpha);
     const envRes = this.environmentSystem.update(
       envDtSec,
+      this.vehicleVisual.chassisGroup.position
+    );
+    this.streetLightSystem.update(
+      this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position
     );
     if (envRes.autoEnableHeadlights && !this.vehicleVisual.isHeadlightsEnabled()) {

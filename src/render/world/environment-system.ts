@@ -186,6 +186,10 @@ export class EnvironmentSystem {
     return this.currentDayFactor < 0.3;
   }
 
+  public getDayFactor(): number {
+    return this.currentDayFactor;
+  }
+
   public getDayNightMode(): DayNightMode {
     return this.isNight() ? 'night' : 'day';
   }

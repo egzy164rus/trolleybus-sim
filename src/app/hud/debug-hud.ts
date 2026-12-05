@@ -261,9 +261,11 @@ const ICON_SOUND =
 const ICON_FULLSCREEN =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
 const ICON_BUS =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M16 6v6"/><path d="M2 12h20"/><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2Z"/><circle cx="7" cy="18" r="1.5"/><circle cx="17" cy="18" r="1.5"/></svg>';
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M16 6v6"/><path d="M2 12h20"/><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2Z"/><circle cx="7" cy="18" r="1.5"/><circle cx="17" cy="18" r="1.5"/></svg>';
 const ICON_RESET =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+const ICON_MORE =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>';
 
 function ensureHudStyles(): void {
   if (typeof document === 'undefined') return;
@@ -272,11 +274,11 @@ function ensureHudStyles(): void {
   style.id = 'trolley-hud-glass-styles';
   style.textContent = `
     .hud-glass-panel {
-      background: rgba(15, 23, 42, 0.46);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 8px 28px rgba(2, 6, 23, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      background: rgba(15, 23, 42, 0.34);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 6px 20px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
       color: #f8fafc;
     }
     .hud-icon-btn {
@@ -284,15 +286,15 @@ function ensureHudStyles(): void {
       align-items: center;
       justify-content: center;
       gap: 4px;
-      min-width: 36px;
-      height: 36px;
-      padding: 0 9px;
-      border-radius: 10px;
-      background: rgba(15, 23, 42, 0.48);
+      min-width: 30px;
+      height: 30px;
+      padding: 0 7px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.36);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 4px 14px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 4px 12px rgba(2, 6, 23, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
       color: #e2e8f0;
       font-family: inherit;
       font-size: 11px;
@@ -350,9 +352,12 @@ export class DebugHud {
   private readonly polesBtn: HTMLButtonElement;
   private readonly modelBtn: HTMLButtonElement;
   private readonly cameraBtn: HTMLButtonElement;
+  private readonly moreBtn: HTMLButtonElement;
+  private readonly moreMenuEl: HTMLDivElement;
   private readonly soundBtn: HTMLButtonElement;
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
+  private moreMenuOpen = false;
 
   // Отладочные элементы — создаются ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
   private readonly debugPanelEl: HTMLDivElement | null = null;
@@ -408,7 +413,7 @@ export class DebugHud {
     topRow.style.gap = '8px';
     this.root.appendChild(topRow);
 
-    // 1. Левая стеклянная панель телеметрии (только скорость, передача, тяга/заряд, штанги, маршрут — БЕЗ pos!)
+    // 1. Левая стеклянная панель телеметрии (компактная, полупрозрачная, БЕЗ pos!)
     this.telemetryBar = document.createElement('div');
     this.telemetryBar.className = 'hud-glass-panel';
     this.telemetryBar.dataset.uiControl = 'true';
@@ -416,21 +421,21 @@ export class DebugHud {
     this.telemetryBar.style.display = 'flex';
     this.telemetryBar.style.alignItems = 'center';
     this.telemetryBar.style.flexWrap = 'wrap';
-    this.telemetryBar.style.gap = '10px';
-    this.telemetryBar.style.padding = '7px 12px';
-    this.telemetryBar.style.borderRadius = '13px';
-    this.telemetryBar.style.fontSize = '12px';
+    this.telemetryBar.style.gap = '7px';
+    this.telemetryBar.style.padding = '4px 9px';
+    this.telemetryBar.style.borderRadius = '10px';
+    this.telemetryBar.style.fontSize = '11px';
 
     this.speedEl = document.createElement('span');
-    this.speedEl.style.fontSize = '17px';
+    this.speedEl.style.fontSize = '14px';
     this.speedEl.style.fontWeight = '800';
     this.speedEl.style.fontVariantNumeric = 'tabular-nums';
     this.speedEl.style.letterSpacing = '-0.02em';
     this.speedEl.textContent = '0 км/ч';
 
     this.gearEl = document.createElement('span');
-    this.gearEl.style.padding = '2px 7px';
-    this.gearEl.style.borderRadius = '6px';
+    this.gearEl.style.padding = '1px 6px';
+    this.gearEl.style.borderRadius = '5px';
     this.gearEl.style.background = 'rgba(255,255,255,0.12)';
     this.gearEl.style.fontWeight = '700';
     this.gearEl.textContent = 'D';
@@ -458,7 +463,7 @@ export class DebugHud {
 
     this.routeEl = document.createElement('span');
     this.routeEl.style.color = '#bae6fd';
-    this.routeEl.style.fontSize = '11px';
+    this.routeEl.style.fontSize = '10px';
     this.routeEl.textContent = '';
 
     this.telemetryBar.append(
@@ -472,14 +477,22 @@ export class DebugHud {
     );
     topRow.appendChild(this.telemetryBar);
 
-    // 2. Правая стеклянная панель кнопок оборудования и камеры
+    // 2. Правая стеклянная панель: основные кнопки + сворачиваемое меню «Ещё»
+    const controlsAnchor = document.createElement('div');
+    controlsAnchor.dataset.uiControl = 'true';
+    controlsAnchor.style.pointerEvents = 'auto';
+    controlsAnchor.style.position = 'relative';
+    controlsAnchor.style.display = 'flex';
+    controlsAnchor.style.flexDirection = 'column';
+    controlsAnchor.style.alignItems = 'flex-end';
+    controlsAnchor.style.gap = '4px';
+
     const controlsWrap = document.createElement('div');
     controlsWrap.dataset.uiControl = 'true';
-    controlsWrap.style.pointerEvents = 'auto';
     controlsWrap.style.display = 'flex';
     controlsWrap.style.flexWrap = 'wrap';
     controlsWrap.style.justifyContent = 'flex-end';
-    controlsWrap.style.gap = '6px';
+    controlsWrap.style.gap = '4px';
 
     this.turnLeftBtn = this.makeIconButton(ICON_TURN_LEFT, '', 'Левый поворотник ([)', () =>
       callbacks.onToggleTurnSignalLeft?.()
@@ -491,17 +504,6 @@ export class DebugHud {
     );
     this.turnRightBtn.dataset.hudControl = 'turn-right';
 
-    this.headlightsBtn = this.makeIconButton(ICON_HEADLIGHTS, '', 'Фары и свет кабины (L)', () =>
-      callbacks.onToggleHeadlights?.()
-    );
-    this.headlightsBtn.dataset.hudControl = 'headlights';
-    this.headlightsBtn.classList.add('active-warm');
-
-    this.wipersBtn = this.makeIconButton(ICON_WIPERS, '', 'Дворники (V)', () =>
-      callbacks.onToggleWipers?.()
-    );
-    this.wipersBtn.dataset.hudControl = 'wipers';
-
     this.doorsBtn = this.makeIconButton(ICON_DOORS, '', 'Двери (E)', callbacks.onToggleDoors);
     this.doorsBtn.dataset.hudControl = 'doors';
 
@@ -512,6 +514,14 @@ export class DebugHud {
       callbacks.onReattachPoles
     );
     this.polesBtn.dataset.hudControl = 'poles';
+
+    this.cameraBtn = this.makeIconButton(
+      ICON_CAMERA,
+      'Chase',
+      'Режим камеры (C)',
+      callbacks.onCycleCamera
+    );
+    this.cameraBtn.dataset.hudControl = 'camera';
 
     this.modelBtn = this.makeIconButton(
       ICON_BUS,
@@ -526,25 +536,51 @@ export class DebugHud {
     );
     this.modelBtn.dataset.hudControl = 'cycle-model';
 
-    this.cameraBtn = this.makeIconButton(
-      ICON_CAMERA,
-      'Chase',
-      'Режим камеры (C)',
-      callbacks.onCycleCamera
-    );
-    this.cameraBtn.dataset.hudControl = 'camera';
+    this.moreBtn = this.makeIconButton(ICON_MORE, 'Ещё', 'Дополнительные функции', () => {
+      this.moreMenuOpen = !this.moreMenuOpen;
+      this.moreMenuEl.style.display = this.moreMenuOpen ? 'flex' : 'none';
+      this.moreBtn.classList.toggle('active', this.moreMenuOpen);
+    });
+    this.moreBtn.dataset.hudControl = 'more';
 
-    this.soundBtn = this.makeIconButton(ICON_SOUND, '', 'Звук', () => callbacks.onToggleSound?.());
+    this.moreMenuEl = document.createElement('div');
+    this.moreMenuEl.className = 'hud-glass-panel';
+    this.moreMenuEl.dataset.uiControl = 'true';
+    this.moreMenuEl.dataset.hudMenu = 'more';
+    this.moreMenuEl.style.display = 'none';
+    this.moreMenuEl.style.flexWrap = 'wrap';
+    this.moreMenuEl.style.justifyContent = 'flex-end';
+    this.moreMenuEl.style.gap = '4px';
+    this.moreMenuEl.style.padding = '5px';
+    this.moreMenuEl.style.borderRadius = '10px';
+
+    this.headlightsBtn = this.makeIconButton(
+      ICON_HEADLIGHTS,
+      'Свет',
+      'Фары и свет кабины (L)',
+      () => callbacks.onToggleHeadlights?.()
+    );
+    this.headlightsBtn.dataset.hudControl = 'headlights';
+    this.headlightsBtn.classList.add('active-warm');
+
+    this.wipersBtn = this.makeIconButton(ICON_WIPERS, 'Щётки', 'Дворники (V)', () =>
+      callbacks.onToggleWipers?.()
+    );
+    this.wipersBtn.dataset.hudControl = 'wipers';
+
+    this.soundBtn = this.makeIconButton(ICON_SOUND, 'Звук', 'Звук', () =>
+      callbacks.onToggleSound?.()
+    );
     this.soundBtn.dataset.hudControl = 'sound';
 
-    this.fullscreenBtn = this.makeIconButton(ICON_FULLSCREEN, '', 'Во весь экран (F)', () =>
+    this.fullscreenBtn = this.makeIconButton(ICON_FULLSCREEN, 'Экран', 'Во весь экран (F)', () =>
       callbacks.onToggleFullscreen?.()
     );
     this.fullscreenBtn.dataset.hudControl = 'fullscreen';
 
     this.resetBtn = this.makeIconButton(
       ICON_RESET,
-      '',
+      'Сброс',
       'Сброс (Backspace)',
       callbacks.onResetVehicle
     );
@@ -553,17 +589,21 @@ export class DebugHud {
     controlsWrap.append(
       this.turnLeftBtn,
       this.turnRightBtn,
-      this.headlightsBtn,
-      this.wipersBtn,
       this.doorsBtn,
       this.polesBtn,
-      this.modelBtn,
       this.cameraBtn,
+      this.modelBtn,
+      this.moreBtn
+    );
+    this.moreMenuEl.append(
+      this.headlightsBtn,
+      this.wipersBtn,
       this.soundBtn,
       this.fullscreenBtn,
       this.resetBtn
     );
-    topRow.appendChild(controlsWrap);
+    controlsAnchor.append(controlsWrap, this.moreMenuEl);
+    topRow.appendChild(controlsAnchor);
 
     // 3. Отладочный блок создаётся ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
     if (this.debugHudEnabled) {

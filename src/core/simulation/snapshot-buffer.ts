@@ -127,6 +127,7 @@ export interface MutableVehicleStateSnapshot {
   motorTorqueNm: number;
   regenBrakeTorqueNm: number;
   pneumaticBrakePressureBar: number;
+  brakePedal: number;
   yawRad: number;
   pitchRad: number;
   rollRad: number;
@@ -220,6 +221,7 @@ function createEmptySnapshot(
       motorTorqueNm: 0,
       regenBrakeTorqueNm: 0,
       pneumaticBrakePressureBar: 0,
+      brakePedal: 0,
       yawRad: 0,
       pitchRad: 0,
       rollRad: 0,
@@ -310,6 +312,7 @@ function copySnapshotInto(dst: MutableSimSnapshot, src: MutableSimSnapshot): voi
   dv.motorTorqueNm = sv.motorTorqueNm;
   dv.regenBrakeTorqueNm = sv.regenBrakeTorqueNm;
   dv.pneumaticBrakePressureBar = sv.pneumaticBrakePressureBar;
+  dv.brakePedal = sv.brakePedal;
   dv.yawRad = sv.yawRad;
   dv.pitchRad = sv.pitchRad;
   dv.rollRad = sv.rollRad;

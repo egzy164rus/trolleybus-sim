@@ -228,6 +228,8 @@ export interface VehicleStateSnapshot {
   readonly motorTorqueNm: number;
   readonly regenBrakeTorqueNm: number;
   readonly pneumaticBrakePressureBar: number;
+  /** Текущее нажатие педали тормоза [0..1] для мгновенной индикации стоп-сигналов. */
+  readonly brakePedal?: number;
   /** Углы Эйлера для HUD/отладки: yaw (+ влево), pitch, roll (+ крен вправо). */
   readonly yawRad: number;
   readonly pitchRad: number;

@@ -43,6 +43,7 @@ export interface LoadedVehicleModel {
   readonly headlightPositions: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 } | null;
   readonly turnLeftMeshes: readonly THREE.Mesh[];
   readonly turnRightMeshes: readonly THREE.Mesh[];
+  readonly brakeLightMeshes: readonly THREE.Mesh[];
   readonly liveryMaterials?: LiveryMaterialsTarget;
   readonly meshNames: readonly string[];
   readonly spinAxis: 'x' | 'z';
@@ -1013,6 +1014,8 @@ function bindModelLights(
   headlightPositions: { left: THREE.Vector3; right: THREE.Vector3 } | null;
   turnLeftMeshes: THREE.Mesh[];
   turnRightMeshes: THREE.Mesh[];
+  brakeLightMeshes: THREE.Mesh[];
+  hasBtzUpperBrakeOnly: boolean;
 } {
   orientGroup.updateMatrixWorld(true);
   const invOrientWorld = orientGroup.matrixWorld.clone().invert();
@@ -1020,8 +1023,11 @@ function bindModelLights(
   const headlightMeshes: THREE.Mesh[] = [];
   const turnLeftMeshes: THREE.Mesh[] = [];
   const turnRightMeshes: THREE.Mesh[] = [];
+  const brakeLightMeshes: THREE.Mesh[] = [];
+  let hasBtzUpperBrakeOnly = false;
 
   const toProcess: Array<{ mesh: THREE.Mesh; kind: 'headlight' | 'turn_front' | 'turn_rear' }> = [];
+  const brakeCandidates: THREE.Mesh[] = [];
   orientGroup.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
     const matNames = getMaterialNames(obj);
@@ -1040,6 +1046,21 @@ function bindModelLights(
       toProcess.push({ mesh: obj, kind: 'turn_front' });
     } else if (matNames.includes('.006') || lowerName === 'object_46') {
       toProcess.push({ mesh: obj, kind: 'turn_rear' });
+    } else if (
+      matNames.includes('.005') ||
+      lowerName === 'object_45' ||
+      matNames.includes('glass04') ||
+      matNames.includes('material_1337') ||
+      matNames.includes('material_1338') ||
+      lowerName.includes('brakelight') ||
+      lowerName.includes('brake_light') ||
+      lowerName.includes('stoplight') ||
+      lowerName.includes('stop_light')
+    ) {
+      if (matNames.includes('material_1337') || matNames.includes('material_1338')) {
+        hasBtzUpperBrakeOnly = true;
+      }
+      brakeCandidates.push(obj);
     } else if (lowerName.includes('turn_left')) {
       turnLeftMeshes.push(obj);
     } else if (lowerName.includes('turn_right')) {
@@ -1048,6 +1069,21 @@ function bindModelLights(
       headlightMeshes.push(obj);
     }
   });
+
+  for (let i = 0; i < brakeCandidates.length; i++) {
+    const bm = brakeCandidates[i]!;
+    const baseMat = Array.isArray(bm.material) ? bm.material[0] : bm.material;
+    if (baseMat) {
+      const clonedMat = disposer.track(baseMat.clone());
+      clonedMat.name = `${baseMat.name || 'brake'}_cloned_${i}`;
+      if (clonedMat instanceof THREE.MeshStandardMaterial) {
+        clonedMat.emissive.setHex(0x000000);
+        clonedMat.emissiveIntensity = 0;
+      }
+      bm.material = clonedMat;
+    }
+    brakeLightMeshes.push(bm);
+  }
 
   let leftHeadlightPos: THREE.Vector3 | null = null;
   let rightHeadlightPos: THREE.Vector3 | null = null;
@@ -1107,8 +1143,47 @@ function bindModelLights(
         ? { left: leftHeadlightPos, right: rightHeadlightPos }
         : null,
     turnLeftMeshes,
-    turnRightMeshes
+    turnRightMeshes,
+    brakeLightMeshes,
+    hasBtzUpperBrakeOnly
   };
+}
+
+function tuneVehicleGlazingMaterials(rootGroup: THREE.Group): void {
+  const tuned = new Set<string>();
+  rootGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const lowerName = obj.name.toLowerCase();
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!(mat instanceof THREE.MeshStandardMaterial) || tuned.has(mat.uuid)) continue;
+      const matLower = (mat.name ?? '').toLowerCase();
+      if (
+        matLower === 'glass04' ||
+        matLower.includes('fari') ||
+        matLower.includes('opange') ||
+        matLower.includes('brake')
+      ) {
+        continue;
+      }
+      const isGlazingMat =
+        matLower === 'material_13' ||
+        matLower === 'steklo' ||
+        matLower === 'material_51' ||
+        matLower.includes('glass') ||
+        matLower.includes('windshield') ||
+        matLower.includes('window') ||
+        (mat.transparent && (lowerName.includes('steklo') || lowerName.includes('glass')));
+      if (!isGlazingMat) continue;
+
+      mat.transparent = true;
+      mat.opacity = 0.2;
+      mat.depthWrite = false;
+      mat.roughness = Math.min(mat.roughness, 0.14);
+      mat.needsUpdate = true;
+      tuned.add(mat.uuid);
+    }
+  });
 }
 
 function isStaticShadowCaster(
@@ -1467,8 +1542,35 @@ export function prepareLoadedVehicleScene(
   for (const hm of lights.headlightMeshes) dynamicRoots.add(hm);
   for (const tl of lights.turnLeftMeshes) dynamicRoots.add(tl);
   for (const tr of lights.turnRightMeshes) dynamicRoots.add(tr);
+  for (const bl of lights.brakeLightMeshes) dynamicRoots.add(bl);
 
   mergeStaticBodyMeshes(orientGroup, dynamicRoots, disposer);
+
+  if (lights.hasBtzUpperBrakeOnly) {
+    rootGroup.updateMatrixWorld(true);
+    const btzBox = new THREE.Box3().setFromObject(rootGroup);
+    const lensGeo = disposer.track(new THREE.BoxGeometry(0.24, 0.09, 0.03));
+    const lensY = dim.floorHeight + 0.34;
+    const lensZ = btzBox.max.z - 0.03;
+    for (const [idx, sx] of [-0.88, 0.88].entries()) {
+      const lensMat = disposer.track(
+        new THREE.MeshStandardMaterial({
+          color: 0x991b1b,
+          emissive: 0x000000,
+          emissiveIntensity: 0,
+          roughness: 0.25
+        })
+      );
+      const lens = new THREE.Mesh(lensGeo, lensMat);
+      lens.name = idx === 0 ? 'btz-brake-lens-left' : 'btz-brake-lens-right';
+      lens.position.set(sx, lensY, lensZ);
+      rootGroup.add(lens);
+      lights.brakeLightMeshes.push(lens);
+      dynamicRoots.add(lens);
+    }
+  }
+
+  tuneVehicleGlazingMaterials(rootGroup);
 
   let hasChassisMaterial = false;
   rootGroup.traverse((obj) => {
@@ -1498,6 +1600,7 @@ export function prepareLoadedVehicleScene(
     headlightPositions: lights.headlightPositions,
     turnLeftMeshes: lights.turnLeftMeshes,
     turnRightMeshes: lights.turnRightMeshes,
+    brakeLightMeshes: lights.brakeLightMeshes,
     liveryMaterials,
     meshNames,
     spinAxis: bound.spinAxis,

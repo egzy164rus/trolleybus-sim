@@ -73,4 +73,5 @@ export {
   generateCityZoneDetails
 } from './world/city-zone-details';
 export { createCityZoneMesh } from './world/city-zone-renderer';
+export { StreetLightSystem } from './world/street-light-renderer';
 export { TrolleybusRenderer } from './trolleybus-renderer';
