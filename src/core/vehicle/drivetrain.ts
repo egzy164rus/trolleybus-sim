@@ -24,10 +24,15 @@ export class DrivetrainSubsystem {
   private effectiveThrottle = 0;
   private hasTractionPower = true;
   private doorInterlock = false;
+  private maxSpeedMultiplier = 1;
 
   public constructor(cfg: DrivetrainConfig, drivenWheelRadiusM: number) {
     this.cfg = cfg;
     this.drivenWheelRadiusM = drivenWheelRadiusM;
+  }
+
+  public setMaxSpeedMultiplier(mult: number): void {
+    this.maxSpeedMultiplier = clamp(mult, 0.5, 1.2);
   }
 
   public setTractionPower(hasPower: boolean): void {
@@ -81,7 +86,10 @@ export class DrivetrainSubsystem {
       );
     }
 
-    const maxSpeedMps = (reverseGear ? this.cfg.maxReverseSpeedKmh : this.cfg.maxSpeedKmh) / 3.6;
+    const maxSpeedMps =
+      ((reverseGear ? this.cfg.maxReverseSpeedKmh : this.cfg.maxSpeedKmh) *
+        this.maxSpeedMultiplier) /
+      3.6;
     const absSpeed = Math.abs(forwardSpeedMps);
     const dirSign = reverseGear ? -1 : 1;
     const speedAlongGear = forwardSpeedMps * dirSign;

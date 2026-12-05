@@ -20,6 +20,7 @@ import { BrakesSubsystem } from '../vehicle/brakes';
 import { ComfortMonitor } from '../vehicle/comfort-monitor';
 import { DrivetrainSubsystem } from '../vehicle/drivetrain';
 import { SteeringSubsystem } from '../vehicle/steering';
+import { WearSystem } from '../vehicle/wear-system';
 import { DoubleSnapshotBuffer, type SnapshotPair } from './snapshot-buffer';
 
 export interface InitialVehiclePose {
@@ -50,6 +51,7 @@ export class SimulationCore {
   private readonly comfortMonitor: ComfortMonitor;
   private readonly poleDewirePenalty: number;
   private readonly routeTracker: RouteTracker;
+  private readonly wearSystem: WearSystem;
   private readonly snapshots: DoubleSnapshotBuffer;
 
   private tick = 0;
@@ -83,6 +85,7 @@ export class SimulationCore {
     this.comfortMonitor = new ComfortMonitor(simSettings.comfort, simSettings.scoring);
     this.poleDewirePenalty = simSettings.scoring.poleDewirePenalty;
     this.routeTracker = new RouteTracker(vehicleCfg, routeCfg, stopsCfg);
+    this.wearSystem = new WearSystem();
     this.currentPassengerMassKg = this.hasStopsSubsystem
       ? this.stopsDoors.getPassengerMassKg()
       : Math.max(0, passengerMassKg);
@@ -212,6 +215,10 @@ export class SimulationCore {
     return this.lastDerailAtS;
   }
 
+  public getWearSystem(): WearSystem {
+    return this.wearSystem;
+  }
+
   /**
    * Применяет физический эффект схода токоприёмников на стрелке WireGraph:
    * - переводит обе штанги в contactState = 'dewired' (идемпотентно);
@@ -237,6 +244,16 @@ export class SimulationCore {
     this.lastDerailAtS = event.simTimeSec;
     curr.lastDerailReason = event.reason;
     curr.lastDerailAtS = event.simTimeSec;
+
+    this.wearSystem.step({
+      dtSec: 0,
+      forwardSpeedMps: 0,
+      brakePedal: 0,
+      longitudinalAccelMps2: 0,
+      hasTractionPower: false,
+      poleDewiredCountDelta: 1,
+      joltCountDelta: 0
+    });
   }
 
   public step(
@@ -253,6 +270,13 @@ export class SimulationCore {
 
     const dt = this.fixedDtSec;
     const curr = this.snapshots.beginStep();
+
+    const wearMods = this.wearSystem.getModifiers();
+    this.drivetrain.setMaxSpeedMultiplier(wearMods.maxSpeedScale);
+    this.brakes.setEfficiencyMultiplier(wearMods.brakeEfficiencyScale);
+    this.steering.setSpeedMultiplier(wearMods.steeringSpeedMultiplier);
+    this.leftPole.setLateralToleranceMultiplier(wearMods.poleLateralToleranceMultiplier);
+    this.rightPole.setLateralToleranceMultiplier(wearMods.poleLateralToleranceMultiplier);
 
     const steerAngleRad = this.steering.step(
       dt,
@@ -271,7 +295,10 @@ export class SimulationCore {
     const brakeOut = this.brakes.step(dt, command.brake, command.handbrake);
 
     const pneumaticBrakeForceN = brakeOut.totalBrakeTorqueNm / this.avgWheelRadiusM;
-    const totalBrakeForceN = pneumaticBrakeForceN + driveOut.regenBrakeForceN;
+    const bearingDragForceN =
+      Math.abs(this.prevForwardSpeedMps) > 0.08 ? wearMods.rollingResistanceForceN : 0;
+    const totalBrakeForceN =
+      pneumaticBrakeForceN + driveOut.regenBrakeForceN + bearingDragForceN;
 
     this.physics.step(dt, driveOut.driveForceN, totalBrakeForceN, steerAngleRad);
     this.physics.readState(curr.vehicle, curr.wheels);
@@ -496,6 +523,23 @@ export class SimulationCore {
       curr.events,
       curr.route
     );
+
+    let dewiredDelta = 0;
+    let joltDelta = 0;
+    for (let i = 0; i < curr.events.length; i++) {
+      const ev = curr.events[i]!;
+      if (ev.type === 'pole_dewired') dewiredDelta += 1;
+      else if (ev.type === 'passenger_jolt') joltDelta += 1;
+    }
+    this.wearSystem.step({
+      dtSec: dt,
+      forwardSpeedMps: curr.vehicle.forwardSpeedMps,
+      brakePedal: command.brake,
+      longitudinalAccelMps2: longitudinalAccel,
+      hasTractionPower: curr.vehicle.hasTractionPower,
+      poleDewiredCountDelta: dewiredDelta,
+      joltCountDelta: joltDelta
+    });
 
     return this.snapshots.getSnapshots();
   }

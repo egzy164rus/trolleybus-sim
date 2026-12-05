@@ -23,9 +23,14 @@ function clamp(v: number, min: number, max: number): number {
 export class BrakesSubsystem {
   private readonly cfg: BrakesConfig;
   private normalizedPressure = 0;
+  private efficiencyMultiplier = 1;
 
   public constructor(cfg: BrakesConfig) {
     this.cfg = cfg;
+  }
+
+  public setEfficiencyMultiplier(mult: number): void {
+    this.efficiencyMultiplier = clamp(mult, 0.5, 1.1);
   }
 
   public reset(): void {
@@ -45,7 +50,8 @@ export class BrakesSubsystem {
 
     const effectiveBrake = this.normalizedPressure;
     const pneumaticPressureBar = effectiveBrake * this.cfg.maxPressureBar;
-    const pneumaticTorqueNm = effectiveBrake * this.cfg.maxPneumaticTorqueNm;
+    const pneumaticTorqueNm =
+      effectiveBrake * this.cfg.maxPneumaticTorqueNm * this.efficiencyMultiplier;
     const handbrakeTorqueNm = handbrake ? this.cfg.handbrakeTorqueNm : 0;
 
     return {

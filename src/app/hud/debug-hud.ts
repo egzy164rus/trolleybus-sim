@@ -32,6 +32,9 @@ export interface DebugHudCallbacks {
   readonly onResetVehicle: () => void;
   readonly onToggleTutorial?: () => void;
   readonly onToggleMirrors?: () => void;
+  readonly onOpenGarage?: () => void;
+  readonly onFinishShift?: () => void;
+  readonly onMaxWear?: () => void;
 }
 
 export interface HudPerfInfo {
@@ -272,6 +275,10 @@ const ICON_TUTORIAL =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>';
 const ICON_MIRRORS =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="7" height="14" rx="2"/><rect x="14" y="5" width="7" height="14" rx="2"/></svg>';
+const ICON_GARAGE =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-6 9 6v11a1 1 0 0 1-1 1h-3v-7H7v7H4a1 1 0 0 1-1-1z"/></svg>';
+const ICON_SHIFT =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>';
 const ICON_GEAR =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
@@ -348,6 +355,7 @@ export class DebugHud {
   private readonly polesEl: HTMLSpanElement;
   private readonly passengersEl: HTMLSpanElement;
   private readonly ratingEl: HTMLSpanElement;
+  private readonly moneyEl: HTMLSpanElement;
   private readonly routeEl: HTMLSpanElement;
 
   private readonly turnLeftBtn: HTMLButtonElement;
@@ -364,6 +372,8 @@ export class DebugHud {
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly tutorialBtn: HTMLButtonElement;
+  private readonly garageBtn: HTMLButtonElement;
+  private readonly finishShiftBtn: HTMLButtonElement;
   private readonly mirrorsBtn: HTMLButtonElement;
   private moreMenuOpen = false;
 
@@ -383,6 +393,7 @@ export class DebugHud {
   private readonly toggleWeatherBtn: HTMLButtonElement | null = null;
   private readonly inspectMeshesBtn: HTMLButtonElement | null = null;
   private readonly testSoundBtn: HTMLButtonElement | null = null;
+  private readonly maxWearBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureBtn: HTMLButtonElement | null = null;
   private readonly roadsideMeasureEl: HTMLDivElement | null = null;
 
@@ -472,6 +483,13 @@ export class DebugHud {
     this.ratingEl.style.fontVariantNumeric = 'tabular-nums';
     this.ratingEl.textContent = 'Рейт: 100%';
 
+    this.moneyEl = document.createElement('span');
+    this.moneyEl.dataset.hudMetric = 'money';
+    this.moneyEl.style.color = '#fde047';
+    this.moneyEl.style.fontWeight = '700';
+    this.moneyEl.style.fontVariantNumeric = 'tabular-nums';
+    this.moneyEl.textContent = '0 ₽';
+
     this.routeEl = document.createElement('span');
     this.routeEl.style.color = '#bae6fd';
     this.routeEl.style.fontSize = '10px';
@@ -484,6 +502,7 @@ export class DebugHud {
       this.polesEl,
       this.passengersEl,
       this.ratingEl,
+      this.moneyEl,
       this.routeEl
     );
     topRow.appendChild(this.telemetryBar);
@@ -613,6 +632,22 @@ export class DebugHud {
     );
     this.resetBtn.dataset.hudControl = 'reset';
 
+    this.garageBtn = this.makeIconButton(
+      ICON_GARAGE,
+      'Гараж',
+      'Гараж и улучшения (G)',
+      () => callbacks.onOpenGarage?.()
+    );
+    this.garageBtn.dataset.hudControl = 'garage';
+
+    this.finishShiftBtn = this.makeIconButton(
+      ICON_SHIFT,
+      'Завершить смену',
+      'Завершить смену и подсчитать доход',
+      () => callbacks.onFinishShift?.()
+    );
+    this.finishShiftBtn.dataset.hudControl = 'finish-shift';
+
     controlsWrap.append(
       this.turnLeftBtn,
       this.turnRightBtn,
@@ -621,6 +656,8 @@ export class DebugHud {
       this.cameraBtn,
       this.modelBtn,
       this.tutorialBtn,
+      this.garageBtn,
+      this.finishShiftBtn,
       this.moreBtn
     );
     this.moreMenuEl.append(
@@ -733,6 +770,15 @@ export class DebugHud {
         callbacks.onTestSound?.()
       );
       this.testSoundBtn.dataset.hudControl = 'test-sound';
+      this.maxWearBtn = this.makeDebugButton('Max Износ', () => {
+        callbacks.onMaxWear?.();
+        if (this.roadsideMeasureEl) {
+          this.roadsideMeasureEl.style.display = 'block';
+          this.roadsideMeasureEl.textContent =
+            'Отладка: износ подшипников и колодок установлен на 100%.';
+        }
+      });
+      this.maxWearBtn.dataset.hudControl = 'max-wear';
       this.roadsideMeasureBtn = this.makeDebugButton('Замер 60 сек', () => {
         if (this.roadsideTracker.getState() !== 'running') {
           this.roadsideTracker.startMeasurement(performance.now());
@@ -754,6 +800,7 @@ export class DebugHud {
         this.toggleWeatherBtn,
         this.inspectMeshesBtn,
         this.testSoundBtn,
+        this.maxWearBtn,
         this.roadsideMeasureBtn
       );
 
@@ -883,6 +930,16 @@ export class DebugHud {
 
   public setMirrorsState(enabled: boolean): void {
     this.mirrorsBtn.classList.toggle('active', enabled);
+  }
+
+  public setMoneyState(rub: number): void {
+    const rounded = Math.round(rub);
+    this.moneyEl.textContent = `${rounded} ₽`;
+    this.moneyEl.style.color = rounded >= 0 ? '#fde047' : '#f87171';
+  }
+
+  public setCanFinishShift(readyInDepotOrTerminal: boolean): void {
+    this.finishShiftBtn.classList.toggle('active', readyInDepotOrTerminal);
   }
 
   public setVehicleModelState(model: VehicleModelType): void {

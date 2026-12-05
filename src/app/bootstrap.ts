@@ -13,11 +13,17 @@ import {
   generateWireFromMap,
   getDepotStartPose,
   type InitialVehiclePose,
+  ShiftEconomySystem,
   SimulationCore,
   wireGraphToCatenaryConfig
 } from '@core/index';
 import { InputSmoother, KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
-import { DerailSoundPlayer, DerailToast, TrolleybusRenderer } from '@render/index';
+import {
+  DerailSoundPlayer,
+  DerailToast,
+  TrolleybusRenderer,
+  WearAudioPlayer
+} from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
 import roadsideRaw from '../../configs/roadside.json';
@@ -34,10 +40,12 @@ import { TractionMotorSound } from './audio/traction-motor-sound';
 import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
 import { DebugHud, isDebugHudQueryEnabled } from './hud/debug-hud';
+import { GarageOverlay } from './hud/garage-overlay';
 import { MirrorsOverlay } from './hud/mirrors-overlay';
 import { PreflightChecklistHud } from './hud/preflight-checklist';
 import { RouteLedHud } from './hud/route-hud';
 import { RouteSummaryOverlay } from './hud/route-summary';
+import { ShiftSummaryOverlay } from './hud/shift-summary';
 import { TouchControls } from './input/touch-controls';
 import {
   forwardXZFromQuat,
@@ -157,12 +165,27 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   );
   const poleSound = new PoleSoundPlayer();
   const motorSound = new TractionMotorSound();
+  const wearAudio = new WearAudioPlayer({
+    enabled: simSettings.sound?.enabled ?? true
+  });
   const derailSound = new DerailSoundPlayer(
     simSettings.sound ? { sound: simSettings.sound } : undefined
   );
   const announcerSound = new RouteAnnouncerSound({
     enabled: simSettings.sound?.enabled ?? true
   });
+  const shiftEconomy = new ShiftEconomySystem(0);
+  const avgWheelRadiusM =
+    vehicleCfg.wheels.reduce((acc, w) => acc + w.radius, 0) /
+    Math.max(1, vehicleCfg.wheels.length);
+  const isPositionInAnyDepot = (x: number, z: number): boolean => {
+    for (const d of cityMapCfg.depots) {
+      if (Math.hypot(x - d.position.x, z - d.position.z) <= d.radius + 10) {
+        return true;
+      }
+    }
+    return false;
+  };
   const routeAnnouncer = new RouteAnnouncer();
   const announcerStops = stopsFromStopsConfig(stopsCfg);
   const routeHud = new RouteLedHud();
@@ -171,6 +194,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
+  let shiftSummary: ShiftSummaryOverlay | null = null;
+  let garageOverlay: GarageOverlay | null = null;
   let touchControls: TouchControls | null = null;
   let preflight: PreflightChecklistHud | null = null;
   let tutorial: TutorialManager | null = null;
@@ -178,6 +203,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const unlockAudioOnFirstGesture = (): void => {
     poleSound.unlock();
     motorSound.unlock();
+    wearAudio.unlock();
     derailSound.unlock();
     announcerSound.unlock();
   };
@@ -198,7 +224,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   });
 
   const resetVehicle = (): void => {
+    const prevWear = core.getWearSystem().getSnapshot();
     summary?.hide();
+    shiftSummary?.hide();
     derailToast.hide();
     core.dispose();
     core = new SimulationCore(
@@ -210,6 +238,17 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       routeCfg,
       initialPose
     );
+    const nextWear = core.getWearSystem();
+    nextWear.setWearLevels({
+      bearings: prevWear.bearingsWearPct,
+      brakePads: prevWear.brakePadsWearPct,
+      poleInserts: prevWear.poleInsertsWearPct
+    });
+    if (prevWear.upgrades.poleInserts) nextWear.applyUpgrade('poleInserts');
+    if (prevWear.upgrades.powerSteering) nextWear.applyUpgrade('powerSteering');
+    if (prevWear.upgrades.soundproofing) nextWear.applyUpgrade('soundproofing');
+
+    shiftEconomy.startNewShift(0);
     simClock.reset();
     switchTraversalSystem?.reset();
     routeAnnouncer.reset();
@@ -220,10 +259,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     inputSmoother.reset();
     touchControls?.reset();
     touchControls?.setThrottleDisabled(true);
+    touchControls?.setSteeringReturnBoost(nextWear.hasUpgrade('powerSteering'));
     preflight?.reset();
     tutorial?.stop();
     loop?.resetAccumulator();
     hud?.reset();
+    hud?.setMoneyState(shiftEconomy.getSnapshot().availableTotalRub);
     if (hud) {
       const { prev, curr } = core.getSnapshots();
       renderer.update(prev, curr, 1.0);
@@ -234,6 +275,41 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   summary = new RouteSummaryOverlay(() => {
     poleSound.unlock();
     resetVehicle();
+  });
+
+  garageOverlay = new GarageOverlay({
+    onBuyUpgrade: (id, priceRub) => {
+      poleSound.unlock();
+      if (!shiftEconomy.spendFromWallet(priceRub)) return false;
+      core.getWearSystem().applyUpgrade(id);
+      touchControls?.setSteeringReturnBoost(core.getWearSystem().hasUpgrade('powerSteering'));
+      poleSound.playReattachClick();
+      const econ = shiftEconomy.getSnapshot();
+      hud?.setMoneyState(econ.availableTotalRub);
+      garageOverlay?.sync(econ, core.getWearSystem().getSnapshot());
+      return true;
+    },
+    onRepair: (component, priceRub) => {
+      poleSound.unlock();
+      if (!shiftEconomy.spendFromWallet(priceRub)) return false;
+      core.getWearSystem().repair(component);
+      poleSound.playUiClick();
+      const econ = shiftEconomy.getSnapshot();
+      hud?.setMoneyState(econ.availableTotalRub);
+      garageOverlay?.sync(econ, core.getWearSystem().getSnapshot());
+      return true;
+    }
+  });
+
+  shiftSummary = new ShiftSummaryOverlay({
+    onOpenGarage: () => {
+      poleSound.unlock();
+      garageOverlay?.show(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
+    },
+    onStartNewShift: () => {
+      poleSound.unlock();
+      resetVehicle();
+    }
   });
 
   const toggleFullscreen = (): void => {
@@ -398,9 +474,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         const next = derailSound.setEnabled(!derailSound.isEnabled());
         announcerSound.setEnabled(next);
         motorSound.setMuted(!next);
+        wearAudio.setEnabled(next);
         if (next) {
           poleSound.unlock();
           motorSound.unlock();
+          wearAudio.unlock();
           derailSound.unlock();
           announcerSound.unlock();
         }
@@ -462,6 +540,25 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       onToggleMirrors: () => {
         poleSound.unlock();
         toggleMirrors();
+      },
+      onOpenGarage: () => {
+        poleSound.unlock();
+        garageOverlay?.toggle(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
+      },
+      onFinishShift: () => {
+        poleSound.unlock();
+        const econSnap = shiftEconomy.finishShift();
+        hud?.setMoneyState(econSnap.availableTotalRub);
+        shiftSummary?.show(econSnap);
+      },
+      onMaxWear: () => {
+        poleSound.unlock();
+        wearAudio.unlock();
+        core.getWearSystem().setWearLevels({ bearings: 100, brakePads: 100 });
+        poleSound.playUiClick();
+        if (garageOverlay?.isVisible()) {
+          garageOverlay.sync(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
+        }
       }
     },
     { debugHudEnabled: isDebugMode }
@@ -521,12 +618,32 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       if (switchTraversalSystem && core) {
         const applied = bridgeDerailEvents(switchTraversalSystem, core);
         if (applied > 0) {
+          shiftEconomy.recordDerailPenalty();
           const reason = core.getLastDerailReason();
           if (reason) {
             derailToast.show(reason, simClock.nowS);
           }
           derailSound.play();
         }
+      }
+      shiftEconomy.step({
+        dtSec: core.getFixedDtSec(),
+        totalPassengersServed: curr.route.totalPassengersServed,
+        forwardSpeedMps: curr.vehicle.forwardSpeedMps,
+        motorTorqueNm: curr.vehicle.motorTorqueNm,
+        hasTractionPower: curr.vehicle.hasTractionPower,
+        wheelRadiusM: avgWheelRadiusM,
+        gearRatio: vehicleCfg.drivetrain.gearRatio,
+        events: curr.events
+      });
+      const econSnapshot = shiftEconomy.getSnapshot();
+      hud?.setMoneyState(econSnapshot.availableTotalRub);
+      hud?.setCanFinishShift(
+        isPositionInAnyDepot(curr.vehicle.position.x, curr.vehicle.position.z) ||
+          curr.route.status === 'completed'
+      );
+      if (garageOverlay?.isVisible()) {
+        garageOverlay.sync(econSnapshot, core.getWearSystem().getSnapshot());
       }
       derailToast.update(simClock.nowS);
       const announcerState = routeAnnouncer.step({
@@ -606,14 +723,28 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         curr.vehicle.regenBrakeTorqueNm,
         tractionActive
       );
+      const wearSnap = core.getWearSystem().getSnapshot();
+      const wearMods = core.getWearSystem().getModifiers();
+      wearAudio.update({
+        bearingsWearPct: wearSnap.bearingsWearPct,
+        brakePadsWearPct: wearSnap.brakePadsWearPct,
+        speedKmh: curr.vehicle.forwardSpeedMps * 3.6,
+        brakePedal: curr.vehicle.brakePedal ?? 0,
+        soundproofingMultiplier: wearMods.wearAudioMultiplier
+      });
     }
   });
 
   const onKeyDown = (e: KeyboardEvent): void => {
     poleSound.unlock();
     motorSound.unlock();
+    wearAudio.unlock();
     if (e.code === 'Space' || e.code === 'F1' || e.code.startsWith('Arrow')) {
       e.preventDefault();
+    }
+    if (!e.repeat && e.code === 'KeyG') {
+      garageOverlay?.toggle(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
+      return;
     }
     if (!e.repeat && e.code === 'Space') {
       poleSound.playPneumaticRelease();
@@ -769,6 +900,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     touchControls?.dispose();
     tutorial?.dispose();
     preflight?.dispose();
+    garageOverlay?.dispose();
+    shiftSummary?.dispose();
     mirrorsOverlay.dispose();
     summary?.dispose();
     derailToast.dispose();
@@ -776,6 +909,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     hud?.dispose();
     announcerSound.dispose();
     derailSound.dispose();
+    wearAudio.dispose();
     motorSound.dispose();
     poleSound.dispose();
     renderer.dispose();

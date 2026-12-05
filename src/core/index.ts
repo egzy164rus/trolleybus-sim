@@ -17,6 +17,26 @@ export {
   resetSwitchDerailCooldowns,
   SwitchTraversalEvaluator
 } from './catenary/switch-traversal';
+export {
+  computeShiftNetEarningsRub,
+  ENERGY_PRICE_PER_KWH_RUB,
+  FINE_DOOR_PINCH_RUB,
+  FINE_DOOR_VIOLATION_RUB,
+  FINE_POLE_DEWIRE_RUB,
+  FINE_STOP_MISSED_RUB,
+  ShiftEconomySystem,
+  type ShiftEconomySnapshot,
+  type ShiftStepInput,
+  TICKET_PRICE_RUB
+} from './economy/shift-economy';
+export {
+  WearSystem,
+  type UpgradeId,
+  type WearComponent,
+  type WearPhysicsModifiers,
+  type WearStateSnapshot,
+  type WearStepInput
+} from './vehicle/wear-system';
 export type {
   EvaluateSwitchTraversalFn,
   PantographDerailEvent,

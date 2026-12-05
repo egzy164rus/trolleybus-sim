@@ -16,10 +16,15 @@ export class SteeringSubsystem {
   private readonly cfg: SteeringConfig;
   private readonly maxSpeedMps: number;
   private currentSteerAngleRad = 0;
+  private speedMultiplier = 1;
 
   public constructor(cfg: SteeringConfig, maxSpeedKmh: number) {
     this.cfg = cfg;
     this.maxSpeedMps = Math.max(1, maxSpeedKmh / 3.6);
+  }
+
+  public setSpeedMultiplier(mult: number): void {
+    this.speedMultiplier = clamp(mult, 0.5, 3.0);
   }
 
   public reset(): void {
@@ -39,7 +44,7 @@ export class SteeringSubsystem {
     const speedFactor = 1 - this.cfg.highSpeedReductionFactor * speedRatio;
     const targetAngleRad = shaped * this.cfg.maxSteerAngleRad * speedFactor;
 
-    const maxDelta = this.cfg.steerSpeedRadPerSec * dt;
+    const maxDelta = this.cfg.steerSpeedRadPerSec * this.speedMultiplier * dt;
     const diff = targetAngleRad - this.currentSteerAngleRad;
     if (Math.abs(diff) <= maxDelta) {
       this.currentSteerAngleRad = targetAngleRad;

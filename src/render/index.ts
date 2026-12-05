@@ -4,6 +4,13 @@ export {
   DerailSoundPlayer
 } from './audio/derail-sound';
 export {
+  computeWearDiagnosticLevels,
+  type WearAudioOptions,
+  WearAudioPlayer,
+  type WearAudioUpdateInput,
+  type WearDiagnosticLevels
+} from './audio/wear-audio';
+export {
   CameraController,
   type CameraControllerOptions,
   isUiControlEventTarget

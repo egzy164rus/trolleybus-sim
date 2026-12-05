@@ -96,6 +96,11 @@ export class PoleSimulation {
   private activeSwitchBranch: 'main' | 'branch' | null = null;
   private lastShoeWorld: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
   private hasLastShoeWorld = false;
+  private lateralToleranceMultiplier = 1.0;
+
+  public setLateralToleranceMultiplier(mult: number): void {
+    this.lateralToleranceMultiplier = clamp(mult, 0.7, 1.6);
+  }
 
   public constructor(
     side: Side,
@@ -344,8 +349,10 @@ export class PoleSimulation {
         ) {
           result = this.dewire('reverse_with_poles_up', null);
         } else if (
-          Math.abs(this.yawOffsetRad) > this.cfg.maxYawDeviationRad ||
-          Math.abs(this.lateralDeviationM) > this.cfg.maxLateralDisplacementM
+          Math.abs(this.yawOffsetRad) >
+            this.cfg.maxYawDeviationRad * this.lateralToleranceMultiplier ||
+          Math.abs(this.lateralDeviationM) >
+            this.cfg.maxLateralDisplacementM * this.lateralToleranceMultiplier
         ) {
           if (
             this.activeSwitchId !== null &&

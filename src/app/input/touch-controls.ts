@@ -65,6 +65,7 @@ export function stepAnalogPedal(
 const MAX_WHEEL_ANGLE_DEG = 120;
 const WHEEL_DEADZONE_DEG = 6;
 const WHEEL_RETURN_TRANSITION = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+const WHEEL_RETURN_BOOST_TRANSITION = 'transform 95ms cubic-bezier(0.22, 1, 0.36, 1)';
 const THROTTLE_RISE_SEC = 0.8;
 const THROTTLE_FALL_SEC = 0.3;
 const BRAKE_RISE_SEC = 0.65;
@@ -120,6 +121,7 @@ export class TouchControls {
   private brakePressed = false;
   private throttlePressed = false;
   private throttleDisabled = false;
+  private steeringReturnBoost = false;
   private brakeValue = 0;
   private throttleValue = 0;
 
@@ -439,7 +441,7 @@ export class TouchControls {
       if (e.pointerId !== this.steerPointerId) return;
       this.steerPointerId = null;
       this.wheelAngleDeg = 0;
-      this.wheelVisual.style.transition = WHEEL_RETURN_TRANSITION;
+      this.wheelVisual.style.transition = this.getWheelReturnTransition();
       this.wheelVisual.style.transform = 'rotate(0deg)';
     };
 
@@ -515,6 +517,16 @@ export class TouchControls {
     this.throttleFill.style.height = `${Math.round(this.throttleValue * 100)}%`;
   }
 
+  public setSteeringReturnBoost(enabled: boolean): void {
+    this.steeringReturnBoost = enabled;
+  }
+
+  public getWheelReturnTransition(): string {
+    return this.steeringReturnBoost
+      ? WHEEL_RETURN_BOOST_TRANSITION
+      : WHEEL_RETURN_TRANSITION;
+  }
+
   public setThrottleDisabled(disabled: boolean): void {
     this.throttleDisabled = disabled;
     this.throttlePedal.dataset.disabled = disabled ? 'true' : 'false';
@@ -586,7 +598,7 @@ export class TouchControls {
     this.throttleValue = 0;
     this.brakeFill.style.height = '0%';
     this.throttleFill.style.height = '0%';
-    this.wheelVisual.style.transition = WHEEL_RETURN_TRANSITION;
+    this.wheelVisual.style.transition = this.getWheelReturnTransition();
     this.wheelVisual.style.transform = 'rotate(0deg)';
     this.brakePedal.style.transform = 'translateY(0) scale(1)';
     this.brakePedal.style.boxShadow = PEDAL_BASE_SHADOW;
