@@ -124,3 +124,21 @@ export function createGroundMesh(
 
   return group;
 }
+
+/**
+ * Сдвигает UV текстуры земли при Origin Shifting, чтобы сетка/покрытие земли
+ * визуально оставались неподвижными в мире, пока сам ground-plane остаётся около (0, 0).
+ */
+export function syncGroundOriginOffset(
+  groundGroup: THREE.Group,
+  originX: number,
+  originZ: number
+): void {
+  const plane = groundGroup.getObjectByName('ground-plane');
+  if (!(plane instanceof THREE.Mesh)) return;
+  const mat = plane.material as THREE.MeshStandardMaterial;
+  if (!mat.map) return;
+  // Плоскость 1200x1200 м с repeat 120x120 => 1 тайл = 10 м.
+  const tileM = 10;
+  mat.map.offset.set((originX / tileM) % 1, -(originZ / tileM) % 1);
+}

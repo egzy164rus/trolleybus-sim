@@ -66,6 +66,8 @@
         "roadside": { "type": "boolean" },
         "cityRoads": { "type": "boolean" },
         "cityDetails": { "type": "boolean" },
+        "staticCity": { "type": "boolean" },
+        "chunkRadius": { "type": "integer", "minimum": 1, "maximum": 5 },
         "roadsideBudget": {
           "type": "object",
           "additionalProperties": false,

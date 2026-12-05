@@ -11,6 +11,7 @@ import {
 } from '@config/index';
 import {
   AITrafficSystem,
+  buildStaticCityData,
   generateWireFromMap,
   getDepotStartPose,
   type InitialVehiclePose,
@@ -20,6 +21,7 @@ import {
   TrafficLightSystem,
   wireGraphToCatenaryConfig
 } from '@core/index';
+import type { StaticCityJson, StaticCityWorldData } from '@shared/index';
 import { InputSmoother, KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import {
   CrowdAudioPlayer,
@@ -102,33 +104,66 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         ? simSettingsDebugRoadsideRaw
         : simSettingsRaw
   );
-  const stopsCfg = validateStopsConfig(stopsRaw);
-  const routeCfg = validateRouteConfig(route1Raw, stopsCfg);
+  const useLegacyCity = searchParams?.get('legacyCity') === '1' || useDebugCity;
+  const isStaticCityMode =
+    !useLegacyCity && !useDebugRoadside && simSettings.graphics?.staticCity === true;
+
+  let stopsCfg = validateStopsConfig(stopsRaw);
+  let routeCfg = validateRouteConfig(route1Raw, stopsCfg);
   const roadsideCfg = validateRoadsideConfig(roadsideRaw);
-  const cityMapCfg = validateCityMapConfig(cityMapRaw);
+  let cityMapCfg = validateCityMapConfig(cityMapRaw);
   const isCityMode = useDebugCity || simSettings.graphics?.cityRoads === true;
-  const wireGraphCfg = isCityMode
+  let wireGraphCfg = isCityMode
     ? generateWireFromMap(cityMapCfg)
     : validateWireGraphConfig(demoWireGraphRaw);
-  const catenaryCfg = isCityMode
+  let catenaryCfg = isCityMode
     ? wireGraphToCatenaryConfig(wireGraphCfg)
     : validateCatenaryConfig(catenaryRaw);
-  const depotPose = isCityMode ? getDepotStartPose(cityMapCfg, 'depot_4_amz') : null;
-  const initialPose: InitialVehiclePose = depotPose
-    ? {
-        x: depotPose.x,
-        z: depotPose.z,
-        yawRad: depotPose.yawRad,
-        polesStowed: true,
-        initialDoorsOpen: true
-      }
-    : {
-        x: 0,
-        z: 0,
-        yawRad: 0,
-        polesStowed: true,
-        initialDoorsOpen: true
-      };
+  let staticCityWorld: StaticCityWorldData | undefined;
+  let startDepotLabel = 'Стартовая площадка';
+  let initialPose: InitialVehiclePose;
+
+  if (isStaticCityMode) {
+    updateLoadingOverlay(28, 'Загрузка статичной карты города 1:1...');
+    const staticMod = await import('../../configs/static-city.json');
+    const built = buildStaticCityData(staticMod.default as unknown as StaticCityJson);
+    staticCityWorld = built.world;
+    wireGraphCfg = built.wireGraph;
+    catenaryCfg = built.catenary;
+    stopsCfg = built.stops;
+    cityMapCfg = built.cityMapCompat;
+    startDepotLabel = built.startPose.depotName;
+    const requestedRoute = searchParams?.get('route') ?? '7_forward';
+    routeCfg =
+      built.routes[requestedRoute] ??
+      built.routes['7_forward'] ??
+      Object.values(built.routes)[0]!;
+    initialPose = {
+      x: built.startPose.x,
+      z: built.startPose.z,
+      yawRad: built.startPose.yawRad,
+      polesStowed: true,
+      initialDoorsOpen: true
+    };
+  } else {
+    const depotPose = isCityMode ? getDepotStartPose(cityMapCfg, 'depot_4_amz') : null;
+    if (depotPose) startDepotLabel = depotPose.depotName;
+    initialPose = depotPose
+      ? {
+          x: depotPose.x,
+          z: depotPose.z,
+          yawRad: depotPose.yawRad,
+          polesStowed: true,
+          initialDoorsOpen: true
+        }
+      : {
+          x: 0,
+          z: 0,
+          yawRad: 0,
+          polesStowed: true,
+          initialDoorsOpen: true
+        };
+  }
 
   updateLoadingOverlay(40, 'Инициализация физического движка...');
 
@@ -161,13 +196,21 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     canvas,
     vehicleCfg,
     simSettings,
-    catenaryCfg,
-    stopsCfg,
+    isStaticCityMode ? undefined : catenaryCfg,
+    isStaticCityMode ? undefined : stopsCfg,
     wireGraphCfg,
     roadsideCfg,
-    cityMapCfg,
+    isStaticCityMode ? undefined : cityMapCfg,
     queryModelUrl
   );
+  if (staticCityWorld) {
+    renderer.initStaticCity(
+      staticCityWorld,
+      simSettings.graphics?.chunkRadius ?? 2,
+      initialPose.x,
+      initialPose.z
+    );
+  }
   const poleSound = new PoleSoundPlayer();
   const motorSound = new TractionMotorSound();
   const wearAudio = new WearAudioPlayer({
@@ -181,13 +224,19 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     enabled: simSettings.sound?.enabled ?? true
   });
   const shiftEconomy = new ShiftEconomySystem(0);
-  const trafficLights = isCityMode ? new TrafficLightSystem(cityMapCfg) : null;
-  const aiTraffic = isCityMode
-    ? new AITrafficSystem(cityMapCfg, { x: initialPose.x, z: initialPose.z })
-    : null;
+  const trafficLights =
+    isCityMode && cityMapCfg.roads.length > 0 ? new TrafficLightSystem(cityMapCfg) : null;
+  const aiTraffic =
+    isCityMode && cityMapCfg.roads.length > 0
+      ? new AITrafficSystem(cityMapCfg, { x: initialPose.x, z: initialPose.z })
+      : null;
   const scheduleSystem = new ScheduleSystem();
   let freeRoamMode = false;
-  renderer.initCityLife(stopsCfg, trafficLights?.getPosts(), isCityMode ? cityMapCfg : undefined);
+  renderer.initCityLife(
+    stopsCfg,
+    trafficLights?.getPosts(),
+    isCityMode && !isStaticCityMode ? cityMapCfg : undefined
+  );
   const avgWheelRadiusM =
     vehicleCfg.wheels.reduce((acc, w) => acc + w.radius, 0) /
     Math.max(1, vehicleCfg.wheels.length);
@@ -204,7 +253,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const routeHud = new RouteLedHud();
   const derailToast = new DerailToast();
   const mirrorsOverlay = new MirrorsOverlay();
-  const minimapOverlay = new MinimapOverlay(cityMapCfg, stopsCfg);
+  const minimapOverlay = new MinimapOverlay(cityMapCfg, stopsCfg, staticCityWorld);
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
@@ -427,7 +476,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         touchControls?.setThrottleDisabled(false);
       }
     },
-    depotPose ? depotPose.depotName : 'Стартовая площадка'
+    startDepotLabel
   );
   touchControls.setThrottleDisabled(true);
 
@@ -469,7 +518,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       },
       onTopDownCamera: () => {
         poleSound.unlock();
-        renderer.setCameraMode('top-down');
+        renderer.setCameraMode(renderer.getCameraMode() === 'top-down' ? 'chase' : 'top-down');
       },
       onToggleDoors: () => {
         poleSound.unlock();

@@ -12,6 +12,7 @@ import type {
 import type {
   Side,
   SimSnapshot,
+  StaticCityWorldData,
   TrafficLightPostView,
   TrafficLightProvider,
   TrafficVehicleView
@@ -41,7 +42,9 @@ import {
   EnvironmentSystem,
   type WeatherMode
 } from './world/environment-system';
-import { createGroundMesh } from './world/ground-mesh';
+import { createGroundMesh, syncGroundOriginOffset } from './world/ground-mesh';
+import { OriginShiftManager } from './world/origin-shift';
+import { StaticCityChunkStreamer } from './world/static-city-chunks';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
 import { PassengerRenderer } from './world/passenger-renderer';
@@ -81,6 +84,10 @@ export class TrolleybusRenderer {
   private readonly wheelSplashSystem: WheelSplashSystem;
   private readonly depotRenderer: DepotUpgradeRenderer;
   private readonly environmentSystem: EnvironmentSystem;
+  private readonly originShift = new OriginShiftManager(400, 200);
+  private chunkStreamer: StaticCityChunkStreamer | null = null;
+  private readonly groundY: number;
+  private lastCamFar = 500;
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private readonly cameraController: CameraController | null = null;
@@ -131,6 +138,7 @@ export class TrolleybusRenderer {
       this.shadowProfile = resolveShadowProfile(simSettings.graphics, false);
     }
     this.shadowsEnabled = this.shadowProfile.enabled;
+    this.groundY = simSettings.groundY;
 
     // Процедурное дневное небо (Sky) в пределах camera.far
     this.sky = new Sky();
@@ -404,6 +412,35 @@ export class TrolleybusRenderer {
     }
   }
 
+  public initStaticCity(
+    worldData: StaticCityWorldData,
+    chunkRadius = 2,
+    initialWorldX = 0,
+    initialWorldZ = 0
+  ): void {
+    if (this.chunkStreamer) {
+      this.scene.remove(this.chunkStreamer.group);
+      this.chunkStreamer.dispose();
+      this.chunkStreamer = null;
+    }
+    this.chunkStreamer = new StaticCityChunkStreamer(worldData, this.groundY, chunkRadius);
+    this.scene.add(this.chunkStreamer.group);
+    this.cameraRig.setTopDownHeightM(560);
+
+    const shiftRes = this.originShift.snapTo(initialWorldX, initialWorldZ);
+    this.vehicleVisual.setWorldOriginOffset(shiftRes.originX, shiftRes.originZ);
+    this.chunkStreamer.update(initialWorldX, initialWorldZ, shiftRes.originX, shiftRes.originZ);
+    syncGroundOriginOffset(this.groundGroup, shiftRes.originX, shiftRes.originZ);
+  }
+
+  public getChunkStreamer(): StaticCityChunkStreamer | null {
+    return this.chunkStreamer;
+  }
+
+  public getOriginShiftManager(): OriginShiftManager {
+    return this.originShift;
+  }
+
   public getDepotRenderer(): DepotUpgradeRenderer {
     return this.depotRenderer;
   }
@@ -545,11 +582,43 @@ export class TrolleybusRenderer {
     this.lastEnvSimS = interpSimS;
     const envDtSec = Math.max(wallDtSec, simDtSec);
 
+    if (this.chunkStreamer !== null) {
+      const wx = prev.vehicle.position.x + (curr.vehicle.position.x - prev.vehicle.position.x) * alpha;
+      const wz = prev.vehicle.position.z + (curr.vehicle.position.z - prev.vehicle.position.z) * alpha;
+      const shiftRes = this.originShift.update(wx, wz);
+      const ox = shiftRes.originX;
+      const oz = shiftRes.originZ;
+      this.vehicleVisual.setWorldOriginOffset(ox, oz);
+      this.chunkStreamer.update(wx, wz, ox, oz);
+      if (shiftRes.shifted) {
+        syncGroundOriginOffset(this.groundGroup, ox, oz);
+      }
+      this.passengerRenderer.group.position.set(-ox, 0, -oz);
+      this.trafficLightRenderer.group.position.set(-ox, 0, -oz);
+      this.trafficVehicleRenderer.group.position.set(-ox, 0, -oz);
+      this.wheelSplashSystem.points.position.set(-ox, 0, -oz);
+      this.depotRenderer.group.position.set(-ox, 0, -oz);
+      if (this.stopsGroup) this.stopsGroup.position.set(-ox, 0, -oz);
+    }
+
+    const desiredFar =
+      this.chunkStreamer !== null && this.cameraRig.getMode() === 'top-down' ? 2400 : 500;
+    if (desiredFar !== this.lastCamFar) {
+      this.lastCamFar = desiredFar;
+      this.camera.far = desiredFar;
+      this.camera.updateProjectionMatrix();
+    }
+
     this.vehicleVisual.update(prev, curr, alpha);
     const envRes = this.environmentSystem.update(
       envDtSec,
       this.vehicleVisual.chassisGroup.position
     );
+    if (this.chunkStreamer !== null && this.cameraRig.getMode() === 'top-down' && this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = 1400;
+      this.scene.fog.far = 2300;
+    }
+
     this.streetLightSystem.update(
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position
@@ -829,6 +898,7 @@ export class TrolleybusRenderer {
   public dispose(): void {
     this.cameraController?.dispose();
     this.vehicleVisual.dispose();
+    this.chunkStreamer?.dispose();
     this.disposer.disposeAll();
     this.renderer?.dispose();
   }

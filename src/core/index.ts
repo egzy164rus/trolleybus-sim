@@ -1,3 +1,16 @@
+export {
+  buildStaticCityData,
+  chunkCoord,
+  chunkKey,
+  pointToSegmentDistSq,
+  STATIC_CITY_CHUNK_SIZE_M,
+  STATIC_CITY_HALF_ROAD_M,
+  STATIC_CITY_LANE_OFFSET_M,
+  STATIC_CITY_ROAD_WIDTH_M,
+  STATIC_CITY_WIRE_HEIGHT_M,
+  STATIC_CITY_WIRE_SPACING_M,
+  type StaticCityBuildResult
+} from './city/static-city';
 export { SimulationCore, type InitialVehiclePose } from './simulation/step';
 export type { SnapshotPair } from './simulation/snapshot-buffer';
 

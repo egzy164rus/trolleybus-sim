@@ -37,6 +37,8 @@ export interface GraphicsSettingsConfig {
   readonly roadside?: boolean;
   readonly cityRoads?: boolean;
   readonly cityDetails?: boolean;
+  readonly staticCity?: boolean;
+  readonly chunkRadius?: number;
   readonly roadsideBudget?: RoadsideBudgetConfig;
 }
 

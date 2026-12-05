@@ -41,6 +41,11 @@ export {
   type WeatherMode
 } from './world/environment-system';
 export {
+  OriginShiftManager,
+  type OriginShiftStepResult
+} from './world/origin-shift';
+export { StaticCityChunkStreamer } from './world/static-city-chunks';
+export {
   DERAIL_REASON_MESSAGES,
   DERAIL_TOAST_DURATION_S,
   DerailToast,

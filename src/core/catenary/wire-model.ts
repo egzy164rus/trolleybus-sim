@@ -47,6 +47,11 @@ interface SwitchRuntime {
 }
 
 const PASS_CONFIRM_DIST_M = 18;
+const WIRE_GRID_CELL_M = 100;
+
+function gridKey(cx: number, cz: number): number {
+  return ((cx + 32768) & 0xffff) * 65536 + ((cz + 32768) & 0xffff);
+}
 
 /**
  * Модель контактной сети с поддержкой прямых, зигзагообразных сегментов (ШАГ 7)
@@ -57,11 +62,38 @@ export class StraightWireModel {
   private readonly defaultZigzagAmpM: number;
   private readonly defaultZigzagPeriodM: number;
   private readonly switches: SwitchRuntime[];
+  private readonly segmentGrid = new Map<number, number[]>();
+  private readonly switchGrid = new Map<number, number[]>();
+  private readonly segSeenStamp: Uint32Array;
+  private readonly swSeenStamp: Uint32Array;
+  private readonly activeApproachSwitchIndices: number[] = [];
+  private stampCounter = 1;
 
   public constructor(catenaryCfg: CatenaryConfig) {
     this.segments = catenaryCfg.segments;
     this.defaultZigzagAmpM = catenaryCfg.zigzagAmplitudeM ?? 0;
     this.defaultZigzagPeriodM = catenaryCfg.zigzagPeriodM ?? 0;
+    this.segSeenStamp = new Uint32Array(this.segments.length);
+
+    for (let i = 0; i < this.segments.length; i++) {
+      const s = this.segments[i]!;
+      const margin = 16;
+      const minCx = Math.floor((Math.min(s.start.x, s.end.x) - margin) / WIRE_GRID_CELL_M);
+      const maxCx = Math.floor((Math.max(s.start.x, s.end.x) + margin) / WIRE_GRID_CELL_M);
+      const minCz = Math.floor((Math.min(s.start.z, s.end.z) - margin) / WIRE_GRID_CELL_M);
+      const maxCz = Math.floor((Math.max(s.start.z, s.end.z) + margin) / WIRE_GRID_CELL_M);
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        for (let cz = minCz; cz <= maxCz; cz++) {
+          const k = gridKey(cx, cz);
+          let arr = this.segmentGrid.get(k);
+          if (!arr) {
+            arr = [];
+            this.segmentGrid.set(k, arr);
+          }
+          arr.push(i);
+        }
+      }
+    }
 
     this.switches = catenaryCfg.switches.map((sw) => {
       const dx = sw.splitNode.x - sw.inputNode.x;
@@ -116,51 +148,101 @@ export class StraightWireModel {
         emittedEvent: false
       };
     });
+
+    this.swSeenStamp = new Uint32Array(this.switches.length);
+    for (let i = 0; i < this.switches.length; i++) {
+      const sw = this.switches[i]!.cfg;
+      const margin = 25;
+      const minX = Math.min(sw.inputNode.x, sw.splitNode.x, sw.mainBranchEnd.x, sw.branchEnd.x) - margin;
+      const maxX = Math.max(sw.inputNode.x, sw.splitNode.x, sw.mainBranchEnd.x, sw.branchEnd.x) + margin;
+      const minZ = Math.min(sw.inputNode.z, sw.splitNode.z, sw.mainBranchEnd.z, sw.branchEnd.z) - margin;
+      const maxZ = Math.max(sw.inputNode.z, sw.splitNode.z, sw.mainBranchEnd.z, sw.branchEnd.z) + margin;
+      const minCx = Math.floor(minX / WIRE_GRID_CELL_M);
+      const maxCx = Math.floor(maxX / WIRE_GRID_CELL_M);
+      const minCz = Math.floor(minZ / WIRE_GRID_CELL_M);
+      const maxCz = Math.floor(maxZ / WIRE_GRID_CELL_M);
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        for (let cz = minCz; cz <= maxCz; cz++) {
+          const k = gridKey(cx, cz);
+          let arr = this.switchGrid.get(k);
+          if (!arr) {
+            arr = [];
+            this.switchGrid.set(k, arr);
+          }
+          arr.push(i);
+        }
+      }
+    }
   }
 
   /**
    * Обновляет превью направления стрелок на основе положения ТС и режима стрелки ('currentDraw' / 'positionPole').
    */
   public updateSwitchApproaches(vehPos: Vec3, isDrawingCurrent: boolean): void {
-    for (let i = 0; i < this.switches.length; i++) {
-      const sw = this.switches[i]!;
-      const relX = vehPos.x - sw.cfg.inputNode.x;
-      const relZ = vehPos.z - sw.cfg.inputNode.z;
-      const sVeh = relX * sw.fwdX + relZ * sw.fwdZ;
-      const lateralVeh = relX * sw.rightX + relZ * sw.rightZ;
+    for (let i = 0; i < this.activeApproachSwitchIndices.length; i++) {
+      const idx = this.activeApproachSwitchIndices[i]!;
+      this.switches[idx]!.inApproachZone = false;
+    }
+    this.activeApproachSwitchIndices.length = 0;
 
-      const inInputZone = sVeh >= -15 && sVeh <= sw.inputLen + 3 && Math.abs(lateralVeh) <= 4.5;
-      sw.inApproachZone = inInputZone;
+    if (this.switches.length === 0) return;
 
-      // Предварительное направление обновляется, пока хотя бы одна штанга ещё не зафиксирована.
-      if (
-        inInputZone &&
-        (sw.poleChoice.left === 'undecided' || sw.poleChoice.right === 'undecided')
-      ) {
-        if (sw.cfg.switchMode === 'currentDraw') {
-          if (isDrawingCurrent) {
-            sw.previewDirection = 'neutral';
-            if (sw.status === 'approaching') {
-              sw.selectedBranch = 'main';
-            }
-          } else {
-            sw.previewDirection = sw.cfg.branchSide;
-            if (sw.status === 'approaching') {
-              sw.selectedBranch = 'branch';
-            }
-          }
-        } else {
-          if (lateralVeh > sw.cfg.lateralSelectThresholdM) {
-            sw.previewDirection = 'right';
-          } else if (lateralVeh < -sw.cfg.lateralSelectThresholdM) {
-            sw.previewDirection = 'left';
-          } else {
-            sw.previewDirection = 'neutral';
+    const stamp = ++this.stampCounter;
+    const baseCx = Math.floor(vehPos.x / WIRE_GRID_CELL_M);
+    const baseCz = Math.floor(vehPos.z / WIRE_GRID_CELL_M);
+
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = this.switchGrid.get(gridKey(baseCx + ox, baseCz + oz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k]!;
+          if (this.swSeenStamp[i] === stamp) continue;
+          this.swSeenStamp[i] = stamp;
+
+          const sw = this.switches[i]!;
+          const relX = vehPos.x - sw.cfg.inputNode.x;
+          const relZ = vehPos.z - sw.cfg.inputNode.z;
+          const sVeh = relX * sw.fwdX + relZ * sw.fwdZ;
+          const lateralVeh = relX * sw.rightX + relZ * sw.rightZ;
+
+          const inInputZone = sVeh >= -15 && sVeh <= sw.inputLen + 3 && Math.abs(lateralVeh) <= 4.5;
+          sw.inApproachZone = inInputZone;
+          if (inInputZone) {
+            this.activeApproachSwitchIndices.push(i);
           }
 
-          if (sw.status === 'approaching') {
-            sw.selectedBranch =
-              sw.previewDirection === sw.cfg.branchSide ? 'branch' : 'main';
+          // Предварительное направление обновляется, пока хотя бы одна штанга ещё не зафиксирована.
+          if (
+            inInputZone &&
+            (sw.poleChoice.left === 'undecided' || sw.poleChoice.right === 'undecided')
+          ) {
+            if (sw.cfg.switchMode === 'currentDraw') {
+              if (isDrawingCurrent) {
+                sw.previewDirection = 'neutral';
+                if (sw.status === 'approaching') {
+                  sw.selectedBranch = 'main';
+                }
+              } else {
+                sw.previewDirection = sw.cfg.branchSide;
+                if (sw.status === 'approaching') {
+                  sw.selectedBranch = 'branch';
+                }
+              }
+            } else {
+              if (lateralVeh > sw.cfg.lateralSelectThresholdM) {
+                sw.previewDirection = 'right';
+              } else if (lateralVeh < -sw.cfg.lateralSelectThresholdM) {
+                sw.previewDirection = 'left';
+              } else {
+                sw.previewDirection = 'neutral';
+              }
+
+              if (sw.status === 'approaching') {
+                sw.selectedBranch =
+                  sw.previewDirection === sw.cfg.branchSide ? 'branch' : 'main';
+              }
+            }
           }
         }
       }
@@ -343,68 +425,91 @@ export class StraightWireModel {
     let bestBackwardDot = 0.05; // Башмак должен тянуться назад (+Z_local)
     const targetSq = poleLengthM * poleLengthM;
 
-    // 1. Основные сегменты сети (прямые и зигзагообразные).
-    for (let i = 0; i < this.segments.length; i++) {
-      const seg = this.segments[i]!;
-      const hit = this.intersectSegment(
-        seg.id,
-        seg.start,
-        seg.end,
-        seg.wireSpacingM,
-        seg.zigzagAmplitudeM ?? this.defaultZigzagAmpM,
-        seg.zigzagPeriodM ?? this.defaultZigzagPeriodM,
-        null,
-        null,
-        baseWorld,
-        poleLengthM,
-        targetSq,
-        side,
-        vehicleBackwardWorld,
-        bestBackwardDot,
-        0.18
-      );
-      if (hit) {
-        bestBackwardDot = hit.backwardDot;
-        bestHit = hit.contact;
+    const baseCx = Math.floor(baseWorld.x / WIRE_GRID_CELL_M);
+    const baseCz = Math.floor(baseWorld.z / WIRE_GRID_CELL_M);
+
+    // 1. Основные сегменты сети (прямые и зигзагообразные) через spatial grid.
+    const segStamp = ++this.stampCounter;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = this.segmentGrid.get(gridKey(baseCx + ox, baseCz + oz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k]!;
+          if (this.segSeenStamp[i] === segStamp) continue;
+          this.segSeenStamp[i] = segStamp;
+          const seg = this.segments[i]!;
+          const hit = this.intersectSegment(
+            seg.id,
+            seg.start,
+            seg.end,
+            seg.wireSpacingM,
+            seg.zigzagAmplitudeM ?? this.defaultZigzagAmpM,
+            seg.zigzagPeriodM ?? this.defaultZigzagPeriodM,
+            null,
+            null,
+            baseWorld,
+            poleLengthM,
+            targetSq,
+            side,
+            vehicleBackwardWorld,
+            bestBackwardDot,
+            0.18
+          );
+          if (hit) {
+            bestBackwardDot = hit.backwardDot;
+            bestHit = hit.contact;
+          }
+        }
       }
     }
 
-    // 2. Входные и выбранные выходные ветки стрелок.
-    for (let i = 0; i < this.switches.length; i++) {
-      const sw = this.switches[i]!;
-      const choice = sw.poleChoice[side];
+    // 2. Входные и выбранные выходные ветки стрелок через spatial grid.
+    const swStamp = ++this.stampCounter;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = this.switchGrid.get(gridKey(baseCx + ox, baseCz + oz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k]!;
+          if (this.swSeenStamp[i] === swStamp) continue;
+          this.swSeenStamp[i] = swStamp;
+          const sw = this.switches[i]!;
+          const choice = sw.poleChoice[side];
 
-      const candidateSegs: SwitchWireSegment[] = [sw.inputSeg];
-      if (choice === 'main') {
-        candidateSegs.push(sw.mainSeg);
-      } else if (choice === 'branch') {
-        if (sw.branchSeg.allowedSides.includes(side)) {
-          candidateSegs.push(sw.branchSeg);
-        }
-      }
+          const candidateSegs: SwitchWireSegment[] = [sw.inputSeg];
+          if (choice === 'main') {
+            candidateSegs.push(sw.mainSeg);
+          } else if (choice === 'branch') {
+            if (sw.branchSeg.allowedSides.includes(side)) {
+              candidateSegs.push(sw.branchSeg);
+            }
+          }
 
-      for (let j = 0; j < candidateSegs.length; j++) {
-        const sSeg = candidateSegs[j]!;
-        const hit = this.intersectSegment(
-          sSeg.id,
-          sSeg.start,
-          sSeg.end,
-          sSeg.wireSpacingM,
-          0,
-          0,
-          sSeg.switchId,
-          sSeg.kind === 'input' ? null : sSeg.kind,
-          baseWorld,
-          poleLengthM,
-          targetSq,
-          side,
-          vehicleBackwardWorld,
-          bestBackwardDot,
-          sSeg.kind === 'input' ? 0 : 0.4
-        );
-        if (hit) {
-          bestBackwardDot = hit.backwardDot;
-          bestHit = hit.contact;
+          for (let j = 0; j < candidateSegs.length; j++) {
+            const sSeg = candidateSegs[j]!;
+            const hit = this.intersectSegment(
+              sSeg.id,
+              sSeg.start,
+              sSeg.end,
+              sSeg.wireSpacingM,
+              0,
+              0,
+              sSeg.switchId,
+              sSeg.kind === 'input' ? null : sSeg.kind,
+              baseWorld,
+              poleLengthM,
+              targetSq,
+              side,
+              vehicleBackwardWorld,
+              bestBackwardDot,
+              sSeg.kind === 'input' ? 0 : 0.4
+            );
+            if (hit) {
+              bestBackwardDot = hit.backwardDot;
+              bestHit = hit.contact;
+            }
+          }
         }
       }
     }

@@ -26,6 +26,8 @@
     "roadside": false,
     "cityRoads": false,
     "cityDetails": false,
+    "staticCity": true,
+    "chunkRadius": 2,
     "roadsideBudget": {
       "maxInstancesPerCategory": 600,
       "maxDrawCalls": 12,

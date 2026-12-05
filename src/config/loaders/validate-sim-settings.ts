@@ -116,6 +116,15 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       if (graphics['cityDetails'] !== undefined && typeof graphics['cityDetails'] !== 'boolean') {
         issues.push('graphics.cityDetails должен быть boolean');
       }
+      if (graphics['staticCity'] !== undefined && typeof graphics['staticCity'] !== 'boolean') {
+        issues.push('graphics.staticCity должен быть boolean');
+      }
+      if (graphics['chunkRadius'] !== undefined) {
+        const cr = graphics['chunkRadius'];
+        if (typeof cr !== 'number' || !Number.isInteger(cr) || cr < 1 || cr > 5) {
+          issues.push('graphics.chunkRadius должен быть целым числом в [1..5]');
+        }
+      }
       const rb = graphics['roadsideBudget'];
       if (rb !== undefined) {
         if (!isRecord(rb)) {

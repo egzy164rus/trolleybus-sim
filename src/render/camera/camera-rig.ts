@@ -51,6 +51,7 @@ export class CameraRig {
   private idleMovingSec = 0;
   private hasUserOrbit = false;
   private lastStepTimeS = 0;
+  private topDownHeightM = 34;
 
   // Scratch-векторы (без аллокаций в update()).
   private readonly chaseTargetOffset = new THREE.Vector3(0, 2.35, -3.5);
@@ -77,6 +78,14 @@ export class CameraRig {
 
   public getMode(): CameraMode {
     return this.mode;
+  }
+
+  public setTopDownHeightM(heightM: number): void {
+    this.topDownHeightM = Math.max(20, heightM);
+  }
+
+  public getTopDownHeightM(): number {
+    return this.topDownHeightM;
   }
 
   public setMode(mode: CameraMode): void {
@@ -233,7 +242,7 @@ export class CameraRig {
     if (this.mode === 'top-down') {
       // В top-down Север (-Z_world) должен быть вверху экрана, +X_world справа.
       this.camera.up.set(0, 0, -1);
-      this.camera.position.set(vehiclePos.x, vehiclePos.y + 34, vehiclePos.z);
+      this.camera.position.set(vehiclePos.x, vehiclePos.y + this.topDownHeightM, vehiclePos.z);
       this.camera.lookAt(vehiclePos.x, vehiclePos.y, vehiclePos.z);
       return;
     }

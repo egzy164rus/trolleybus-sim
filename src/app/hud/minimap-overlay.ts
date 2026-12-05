@@ -1,6 +1,6 @@
 import type { CityMapConfig, StopsConfig } from '@config/index';
 import type { AITrafficVehicleState, TrafficLightPost, TrafficLightSystem } from '@core/index';
-import type { SimSnapshot } from '@shared/index';
+import type { SimSnapshot, StaticCityWorldData } from '@shared/index';
 
 export interface MinimapRenderInput {
   readonly snapshot: SimSnapshot;
@@ -17,12 +17,22 @@ export interface MinimapBounds {
 
 export function computeCityMapBounds(
   cityMap?: CityMapConfig,
-  stopsCfg?: StopsConfig
+  stopsCfg?: StopsConfig,
+  staticCity?: StaticCityWorldData
 ): MinimapBounds {
   let minX = -320;
   let maxX = 320;
   let minZ = -320;
   let maxZ = 1520;
+
+  if (staticCity) {
+    return {
+      minX: staticCity.bounds.minX - 150,
+      maxX: staticCity.bounds.maxX + 150,
+      minZ: staticCity.bounds.minZ - 150,
+      maxZ: staticCity.bounds.maxZ + 150
+    };
+  }
 
   if (cityMap && cityMap.roads.length > 0) {
     minX = Infinity;
@@ -76,14 +86,20 @@ export class MinimapOverlay {
   private readonly infoEl: HTMLDivElement;
   private readonly cityMap: CityMapConfig | undefined;
   private readonly stopsCfg: StopsConfig | undefined;
+  private readonly staticCity: StaticCityWorldData | undefined;
   private readonly bounds: MinimapBounds;
   private open = false;
   private followMode = false; // false = обзор всего города, true = приближение вокруг троллейбуса
 
-  public constructor(cityMap?: CityMapConfig, stopsCfg?: StopsConfig) {
+  public constructor(
+    cityMap?: CityMapConfig,
+    stopsCfg?: StopsConfig,
+    staticCity?: StaticCityWorldData
+  ) {
     this.cityMap = cityMap;
     this.stopsCfg = stopsCfg;
-    this.bounds = computeCityMapBounds(cityMap, stopsCfg);
+    this.staticCity = staticCity;
+    this.bounds = computeCityMapBounds(cityMap, stopsCfg, staticCity);
 
     this.backdrop = document.createElement('div');
     this.backdrop.dataset.hudOverlay = 'minimap';
@@ -208,6 +224,28 @@ export class MinimapOverlay {
       offsetX + (wx - minX) * scale,
       offsetZ + (wz - minZ) * scale
     ];
+
+    if (this.staticCity) {
+      ctx.beginPath();
+      for (const r of this.staticCity.roads) {
+        if (
+          Math.max(r.x1, r.x2) < minX ||
+          Math.min(r.x1, r.x2) > maxX ||
+          Math.max(r.z1, r.z2) < minZ ||
+          Math.min(r.z1, r.z2) > maxZ
+        ) {
+          continue;
+        }
+        const [sx, sz] = toPx(r.x1, r.z1);
+        const [ex, ez] = toPx(r.x2, r.z2);
+        ctx.moveTo(sx, sz);
+        ctx.lineTo(ex, ez);
+      }
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = Math.max(1.5, this.staticCity.roadWidthM * scale);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
 
     // 1. Парки, озёра и депо
     if (this.cityMap) {

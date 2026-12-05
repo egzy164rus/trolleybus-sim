@@ -146,6 +146,8 @@ export class TrolleybusVisual {
   private readonly poleShoe = new THREE.Vector3();
   private readonly poleDir = new THREE.Vector3();
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
+  private worldOriginX = 0;
+  private worldOriginZ = 0;
   private readonly stowedFallbackQuat = new THREE.Quaternion().setFromAxisAngle(
     new THREE.Vector3(1, 0, 0),
     Math.PI * 0.48
@@ -876,6 +878,11 @@ export class TrolleybusVisual {
     return this.lastSteeringAngleApplied;
   }
 
+  public setWorldOriginOffset(originX: number, originZ: number): void {
+    this.worldOriginX = originX;
+    this.worldOriginZ = originZ;
+  }
+
   public dispose(): void {
     this.disposed = true;
     for (const disp of Object.values(this.modelDisposers)) {
@@ -894,6 +901,8 @@ export class TrolleybusVisual {
     this.prevPos.set(pv.position.x, pv.position.y, pv.position.z);
     this.currPos.set(cv.position.x, cv.position.y, cv.position.z);
     this.interpPos.lerpVectors(this.prevPos, this.currPos, alpha);
+    this.interpPos.x -= this.worldOriginX;
+    this.interpPos.z -= this.worldOriginZ;
 
     this.prevQuat.set(pv.rotation.x, pv.rotation.y, pv.rotation.z, pv.rotation.w);
     this.currQuat.set(cv.rotation.x, cv.rotation.y, cv.rotation.z, cv.rotation.w);
@@ -956,6 +965,8 @@ export class TrolleybusVisual {
       this.wheelPrevPos.set(pw.worldPosition.x, pw.worldPosition.y, pw.worldPosition.z);
       this.wheelCurrPos.set(cw.worldPosition.x, cw.worldPosition.y, cw.worldPosition.z);
       wVis.steerGroup.position.lerpVectors(this.wheelPrevPos, this.wheelCurrPos, alpha);
+      wVis.steerGroup.position.x -= this.worldOriginX;
+      wVis.steerGroup.position.z -= this.worldOriginZ;
 
       const steerAngle = pw.steerAngleRad + (cw.steerAngleRad - pw.steerAngleRad) * alpha;
       const spinAngle = pw.spinAngleRad + (cw.spinAngleRad - pw.spinAngleRad) * alpha;
@@ -1004,6 +1015,8 @@ export class TrolleybusVisual {
       this.polePrevBase.set(pp.baseWorld.x, pp.baseWorld.y, pp.baseWorld.z);
       this.poleCurrBase.set(cp.baseWorld.x, cp.baseWorld.y, cp.baseWorld.z);
       this.poleBase.lerpVectors(this.polePrevBase, this.poleCurrBase, alpha);
+      this.poleBase.x -= this.worldOriginX;
+      this.poleBase.z -= this.worldOriginZ;
 
       if (cp.contactState === 'dewired' || animator.isAnimating()) {
         const interpYaw = pp.yawOffsetRad + (cp.yawOffsetRad - pp.yawOffsetRad) * alpha;
@@ -1022,6 +1035,8 @@ export class TrolleybusVisual {
       this.polePrevShoe.set(pp.shoeWorld.x, pp.shoeWorld.y, pp.shoeWorld.z);
       this.poleCurrShoe.set(cp.shoeWorld.x, cp.shoeWorld.y, cp.shoeWorld.z);
       this.poleShoe.lerpVectors(this.polePrevShoe, this.poleCurrShoe, alpha);
+      this.poleShoe.x -= this.worldOriginX;
+      this.poleShoe.z -= this.worldOriginZ;
 
       this.poleDir.subVectors(this.poleShoe, this.poleBase);
       const len = this.poleDir.length();

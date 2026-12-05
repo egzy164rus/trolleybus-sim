@@ -798,7 +798,8 @@ export class DebugHud {
         }
       });
 
-      this.topDownBtn = this.makeDebugButton('Сверху (T)', () => callbacks.onTopDownCamera?.());
+      this.topDownBtn = this.makeDebugButton('Вид сверху', () => callbacks.onTopDownCamera?.());
+      this.topDownBtn.dataset.hudControl = 'top-down';
       this.lowerPolesBtn = this.makeDebugButton('Сложить (O)', () => callbacks.onLowerPoles?.());
       this.toggleTouchBtn = this.makeDebugButton('Тач-руль', () =>
         callbacks.onToggleTouchControls?.()
@@ -1193,6 +1194,7 @@ export class DebugHud {
     if (camLabelSpan) {
       camLabelSpan.textContent = CAMERA_MODE_LABELS[cameraMode] ?? cameraMode;
     }
+    this.topDownBtn?.classList.toggle('active', cameraMode === 'top-down');
 
     const rt = snapshot.route;
     if (this.freeRoamActive) {

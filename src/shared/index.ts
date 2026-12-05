@@ -27,3 +27,19 @@ export type {
   VehicleStateSnapshot,
   WheelSnapshot
 } from './types/sim-snapshot';
+export type {
+  StaticBuildingPlacement,
+  StaticCityBounds,
+  StaticCityChunkBucket,
+  StaticCityEdgeRaw,
+  StaticCityJson,
+  StaticCityNodeRaw,
+  StaticCityRouteRaw,
+  StaticCityWorldData,
+  StaticDepotPlacement,
+  StaticRoadSegment,
+  StaticStopPlacement,
+  StaticSwitchMarker,
+  StaticTreePlacement,
+  StaticWireLine
+} from './types/static-city';
