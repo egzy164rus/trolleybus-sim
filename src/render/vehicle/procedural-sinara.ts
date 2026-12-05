@@ -455,6 +455,20 @@ export function buildProceduralSinaraModel(
     });
   }
 
+  // Наружные 3D-зеркала заднего вида на передних стойках
+  const mirrorArmGeo = disposer.track(new THREE.BoxGeometry(0.24, 0.04, 0.05));
+  const mirrorBoxGeo = disposer.track(new THREE.BoxGeometry(0.06, 0.28, 0.14));
+  for (const side of ['left', 'right'] as const) {
+    const sign = side === 'left' ? -1 : 1;
+    const arm = new THREE.Mesh(mirrorArmGeo, interiorMat);
+    arm.name = `sinara-mirror-arm-${side}`;
+    arm.position.set(sign * (dim.width * 0.5 + 0.11), roofY - 0.52, zFrontBumper + 0.18);
+    const housing = new THREE.Mesh(mirrorBoxGeo, interiorMat);
+    housing.name = `sinara-mirror-${side}`;
+    housing.position.set(sign * (dim.width * 0.5 + 0.22), roofY - 0.62, zFrontBumper + 0.18);
+    rootGroup.add(arm, housing);
+  }
+
   const meshNames: string[] = [];
   rootGroup.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {

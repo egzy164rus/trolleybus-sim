@@ -421,4 +421,13 @@ export class StopsAndDoorsSubsystem {
       doorInterlockActive
     };
   }
+
+  public setAllDoorsOpen(open: boolean): void {
+    const ratio: 0 | 1 = open ? 1 : 0;
+    this.targetOpenRatio = ratio;
+    for (const d of this.doors) {
+      d.openRatio = ratio;
+      d.isBlocked = false;
+    }
+  }
 }

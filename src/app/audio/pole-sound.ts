@@ -172,6 +172,128 @@ export class PoleSoundPlayer {
     }
   }
 
+  public playBreakerClick(): void {
+    this.unlock();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // Двойной металлический щелчок высоковольтного контактора (ГВ 600В)
+    const times = [0, 0.045];
+    const freqs = [680, 920];
+    for (let i = 0; i < times.length; i++) {
+      const t = now + times[i]!;
+      const osc = ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freqs[i]!, t);
+      osc.frequency.exponentialRampToValueAtTime(180, t + 0.035);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.16, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.045);
+    }
+  }
+
+  public playPneumaticRelease(): void {
+    this.unlock();
+    if (!this.ctx || !this.noiseBuffer) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // Характерное шипение сброса стояночного тормоза / пневмосистемы
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2600, now);
+    filter.frequency.exponentialRampToValueAtTime(1200, now + 0.34);
+    filter.Q.value = 1.1;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    src.start(now);
+    src.stop(now + 0.38);
+  }
+
+  public playDoorPneumatic(): void {
+    this.unlock();
+    if (!this.ctx || !this.noiseBuffer) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1900, now);
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.26);
+
+    // Защёлка замка двери в конце хода
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(150, now + 0.19);
+    thud.frequency.exponentialRampToValueAtTime(55, now + 0.25);
+
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.001, now + 0.19);
+    thudGain.gain.linearRampToValueAtTime(0.12, now + 0.2);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    thud.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thud.start(now + 0.19);
+    thud.stop(now + 0.27);
+  }
+
+  public playUiClick(): void {
+    this.unlock();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.03);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.035);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

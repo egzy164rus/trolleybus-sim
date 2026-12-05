@@ -68,6 +68,14 @@ export class TrolleybusRenderer {
   private readonly vehicleVisual: TrolleybusVisual;
   private readonly cameraRig: CameraRig;
   private readonly cameraController: CameraController | null = null;
+  private readonly leftMirrorCamera: THREE.PerspectiveCamera;
+  private readonly rightMirrorCamera: THREE.PerspectiveCamera;
+  private readonly mirrorHalfW: number;
+  private readonly mirrorFrontZ: number;
+  private readonly mirrorRearZ: number;
+  private readonly mirrorPosTmp = new THREE.Vector3();
+  private readonly mirrorLookTmp = new THREE.Vector3();
+  private mirrorsEnabled = false;
   private shadowsEnabled: boolean;
   private lastEnvWallMs = 0;
   private lastEnvSimS = -1;
@@ -233,6 +241,14 @@ export class TrolleybusRenderer {
     });
 
     this.cameraRig = new CameraRig(this.camera, vehicleCfg, simSettings.groundY);
+    this.leftMirrorCamera = new THREE.PerspectiveCamera(48, 108 / 64, 0.25, 180);
+    this.rightMirrorCamera = new THREE.PerspectiveCamera(48, 108 / 64, 0.25, 180);
+    this.mirrorHalfW = vehicleCfg.dimensions.width * 0.5;
+    this.mirrorFrontZ =
+      vehicleCfg.dimensions.frontAxleZ - vehicleCfg.dimensions.frontOverhang;
+    this.mirrorRearZ =
+      vehicleCfg.dimensions.rearAxleZ + vehicleCfg.dimensions.rearOverhang;
+
     if (
       canvas &&
       typeof canvas.addEventListener === 'function' &&
@@ -441,10 +457,117 @@ export class TrolleybusRenderer {
     this.sun.target.position.copy(this.vehicleVisual.chassisGroup.position);
     this.sun.position.copy(this.vehicleVisual.chassisGroup.position).add(this.sunOffset);
     this.sun.target.updateMatrixWorld();
+
+    if (this.mirrorsEnabled) {
+      this.updateMirrorCamera(
+        this.leftMirrorCamera,
+        -this.mirrorHalfW - 0.24,
+        -this.mirrorHalfW + 0.1
+      );
+      this.updateMirrorCamera(
+        this.rightMirrorCamera,
+        this.mirrorHalfW + 0.24,
+        this.mirrorHalfW - 0.1
+      );
+    }
+  }
+
+  private updateMirrorCamera(
+    cam: THREE.PerspectiveCamera,
+    camLocalX: number,
+    lookLocalX: number
+  ): void {
+    const pos = this.vehicleVisual.chassisGroup.position;
+    const quat = this.vehicleVisual.chassisGroup.quaternion;
+
+    this.mirrorPosTmp
+      .set(camLocalX, 2.25, this.mirrorFrontZ + 0.45)
+      .applyQuaternion(quat)
+      .add(pos);
+    this.mirrorLookTmp
+      .set(lookLocalX, 1.32, this.mirrorRearZ + 2.2)
+      .applyQuaternion(quat)
+      .add(pos);
+
+    cam.position.copy(this.mirrorPosTmp);
+    cam.lookAt(this.mirrorLookTmp);
+    cam.updateMatrixWorld();
+  }
+
+  public setMirrorsEnabled(enabled: boolean): boolean {
+    this.mirrorsEnabled = enabled;
+    return this.mirrorsEnabled;
+  }
+
+  public isMirrorsEnabled(): boolean {
+    return this.mirrorsEnabled;
+  }
+
+  public getMirrorCameras(): {
+    readonly left: THREE.PerspectiveCamera;
+    readonly right: THREE.PerspectiveCamera;
+  } {
+    return {
+      left: this.leftMirrorCamera,
+      right: this.rightMirrorCamera
+    };
   }
 
   public render(): void {
-    this.renderer?.render(this.scene, this.camera);
+    if (!this.renderer) return;
+    if (!this.mirrorsEnabled) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    const dom = this.renderer.domElement as HTMLCanvasElement | undefined;
+    const viewW = Math.max(1, dom?.clientWidth || 1280);
+    const viewH = Math.max(1, dom?.clientHeight || 720);
+
+    if (typeof this.renderer.setScissorTest !== 'function') {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, viewW, viewH);
+    this.renderer.render(this.scene, this.camera);
+
+    const isNarrow = viewW < 640;
+    const mw = isNarrow ? 84 : 108;
+    const mh = isNarrow ? 52 : 64;
+    const topCss = isNarrow ? 60 : 62;
+    const margin = isNarrow ? 6 : 10;
+    const yWebGl = Math.max(0, viewH - topCss - mh);
+
+    const aspect = mw / mh;
+    if (Math.abs(this.leftMirrorCamera.aspect - aspect) > 0.01) {
+      this.leftMirrorCamera.aspect = aspect;
+      this.leftMirrorCamera.updateProjectionMatrix();
+      this.rightMirrorCamera.aspect = aspect;
+      this.rightMirrorCamera.updateProjectionMatrix();
+    }
+
+    const prevAutoClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    this.renderer.setScissorTest(true);
+
+    // Левое зеркало
+    this.renderer.setViewport(margin, yWebGl, mw, mh);
+    this.renderer.setScissor(margin, yWebGl, mw, mh);
+    this.renderer.clear(true, true, false);
+    this.renderer.render(this.scene, this.leftMirrorCamera);
+
+    // Правое зеркало (бортовые двери и задний правый габарит)
+    const rightX = Math.max(0, viewW - margin - mw);
+    this.renderer.setViewport(rightX, yWebGl, mw, mh);
+    this.renderer.setScissor(rightX, yWebGl, mw, mh);
+    this.renderer.clear(true, true, false);
+    this.renderer.render(this.scene, this.rightMirrorCamera);
+
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, viewW, viewH);
+    this.renderer.autoClear = prevAutoClear;
   }
 
   /** Инспекционные методы для unit-тестов геометрии, света, неба и камеры. */

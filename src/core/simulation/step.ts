@@ -22,6 +22,14 @@ import { DrivetrainSubsystem } from '../vehicle/drivetrain';
 import { SteeringSubsystem } from '../vehicle/steering';
 import { DoubleSnapshotBuffer, type SnapshotPair } from './snapshot-buffer';
 
+export interface InitialVehiclePose {
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad?: number;
+  readonly polesStowed?: boolean;
+  readonly initialDoorsOpen?: boolean;
+}
+
 /**
  * Главный класс ядра симуляции (без рендера и DOM).
  * Выполняет фиксированный шаг dt = 1 / simSettings.fixedHz и обновляет двойной буфер снимков.
@@ -59,7 +67,7 @@ export class SimulationCore {
     passengerMassKg = 0,
     stopsCfg?: StopsConfig,
     routeCfg?: RouteConfig,
-    initialPose?: { readonly x: number; readonly z: number }
+    initialPose?: InitialVehiclePose
   ) {
     this.fixedDtSec = 1 / simSettings.fixedHz;
     this.hasStopsSubsystem = stopsCfg !== undefined;
@@ -69,6 +77,9 @@ export class SimulationCore {
       stopsCfg,
       this.hasStopsSubsystem ? 4 : 0
     );
+    if (initialPose?.initialDoorsOpen) {
+      this.stopsDoors.setAllDoorsOpen(true);
+    }
     this.comfortMonitor = new ComfortMonitor(simSettings.comfort, simSettings.scoring);
     this.poleDewirePenalty = simSettings.scoring.poleDewirePenalty;
     this.routeTracker = new RouteTracker(vehicleCfg, routeCfg, stopsCfg);
@@ -102,18 +113,21 @@ export class SimulationCore {
     this.hasCatenaryPhysics = catenaryCfg !== undefined;
     this.wireModel = catenaryCfg ? new StraightWireModel(catenaryCfg) : null;
 
-    // ШАГ 7: при наличии КС обе штанги (левая X < 0 и правая X > 0) активны на проводах независимо.
+    // ШАГ 7: при наличии КС обе штанги (левая X < 0 и правая X > 0) активны на проводах независимо,
+    // кроме режима старта со сложенными штангами (депо / чек-лист).
+    const initialPoleState =
+      this.hasCatenaryPhysics && !initialPose?.polesStowed ? 'on_wire' : 'stowed';
     this.leftPole = new PoleSimulation(
       'left',
       vehicleCfg.poles,
       simSettings.poleReverseRule,
-      this.hasCatenaryPhysics ? 'on_wire' : 'stowed'
+      initialPoleState
     );
     this.rightPole = new PoleSimulation(
       'right',
       vehicleCfg.poles,
       simSettings.poleReverseRule,
-      this.hasCatenaryPhysics ? 'on_wire' : 'stowed'
+      initialPoleState
     );
 
     this.snapshots = new DoubleSnapshotBuffer(vehicleCfg, catenaryCfg);
@@ -484,6 +498,81 @@ export class SimulationCore {
     );
 
     return this.snapshots.getSnapshots();
+  }
+
+  public resetPose(pose: InitialVehiclePose): void {
+    this.physics.resetPose(pose);
+    this.brakes.reset();
+    this.drivetrain.setDoorInterlock(false);
+    this.prevForwardSpeedMps = 0;
+    this.prevLongitudinalAccelMps2 = 0;
+    this.lastDerailReason = null;
+    this.lastDerailAtS = null;
+
+    this.stopsDoors.setAllDoorsOpen(Boolean(pose.initialDoorsOpen));
+
+    const nextPoleState =
+      this.hasCatenaryPhysics && !pose.polesStowed ? 'on_wire' : 'stowed';
+    this.leftPole.resetState(nextPoleState);
+    this.rightPole.resetState(nextPoleState);
+
+    const buf = this.snapshots.getCurrForInit();
+    this.physics.readState(buf.vehicle, buf.wheels);
+    buf.vehicle.handbrakeActive = false;
+    buf.vehicle.brakePedal = 0;
+    buf.vehicle.motorTorqueNm = 0;
+    buf.vehicle.regenBrakeTorqueNm = 0;
+
+    if (this.hasCatenaryPhysics && this.wireModel) {
+      this.wireModel.updateSwitchApproaches(buf.vehicle.position, false);
+      this.leftPole.step(
+        this.fixedDtSec,
+        buf.vehicle.position,
+        buf.vehicle.rotation,
+        0,
+        0,
+        this.wireModel,
+        false,
+        false,
+        buf.poles[0],
+        false
+      );
+      this.rightPole.step(
+        this.fixedDtSec,
+        buf.vehicle.position,
+        buf.vehicle.rotation,
+        0,
+        0,
+        this.wireModel,
+        false,
+        false,
+        buf.poles[1],
+        false
+      );
+      this.wireModel.copySwitchSnapshotsInto(buf.switches);
+      const hasPower = this.leftPole.isOnWire() && this.rightPole.isOnWire();
+      this.drivetrain.setTractionPower(hasPower);
+      buf.vehicle.hasTractionPower = hasPower;
+    } else {
+      this.drivetrain.setTractionPower(false);
+      buf.vehicle.hasTractionPower = false;
+    }
+
+    this.stopsDoors.step(
+      this.fixedDtSec,
+      this.simTimeSec,
+      buf.vehicle.position,
+      buf.vehicle.rotation,
+      0,
+      false,
+      0,
+      'none',
+      buf.doors,
+      buf.stopState,
+      buf.events
+    );
+    buf.events.length = 0;
+    this.snapshots.syncPrevToCurr();
   }
 
   public dispose(): void {

@@ -76,6 +76,7 @@ export interface RapierVehiclePose {
  */
 export class RapierVehicleAdapter {
   private readonly vehicleCfg: TrolleybusConfig;
+  private readonly simSettings: SimSettingsConfig;
   private readonly world: RAPIER.World;
   private readonly chassisBody: RAPIER.RigidBody;
   private readonly controller: RAPIER.DynamicRayCastVehicleController;
@@ -88,9 +89,10 @@ export class RapierVehicleAdapter {
     vehicleCfg: TrolleybusConfig,
     simSettings: SimSettingsConfig,
     initialPassengerMassKg = 0,
-    initialPose?: { readonly x: number; readonly z: number }
+    initialPose?: { readonly x: number; readonly z: number; readonly yawRad?: number }
   ) {
     this.vehicleCfg = vehicleCfg;
+    this.simSettings = simSettings;
     this.currentTotalMassKg =
       vehicleCfg.mass.emptyMassKg + Math.max(0, initialPassengerMassKg);
 
@@ -111,9 +113,12 @@ export class RapierVehicleAdapter {
     const initialBodyY = vehicleLocalYToRapierBodyY(simSettings.groundY, comY);
     const startX = initialPose?.x ?? 0;
     const startZ = initialPose?.z ?? 0;
+    const startYaw = initialPose?.yawRad ?? 0;
+    const halfYaw = startYaw * 0.5;
     this.chassisBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(startX, initialBodyY, startZ)
+        .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
         .setCanSleep(false)
     );
 
@@ -315,6 +320,31 @@ export class RapierVehicleAdapter {
       outW.spinAngleRad = spin;
       outW.suspensionCompressionM = Math.max(0, cfgW.suspensionRestLengthM - suspLen);
       outW.isGrounded = isGrounded;
+    }
+  }
+
+  public resetPose(pose: {
+    readonly x: number;
+    readonly z: number;
+    readonly yawRad?: number;
+  }): void {
+    const initialBodyY = vehicleLocalYToRapierBodyY(
+      this.simSettings.groundY,
+      this.vehicleCfg.dimensions.centerOfMassY
+    );
+    const yaw = pose.yawRad ?? 0;
+    const halfYaw = yaw * 0.5;
+    this.chassisBody.setTranslation({ x: pose.x, y: initialBodyY, z: pose.z }, true);
+    this.chassisBody.setRotation(
+      { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) },
+      true
+    );
+    this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    for (let i = 0; i < this.vehicleCfg.wheels.length; i++) {
+      this.controller.setWheelBrake(i, 0);
+      this.controller.setWheelEngineForce(i, 0);
+      this.controller.setWheelSteering(i, 0);
     }
   }
 

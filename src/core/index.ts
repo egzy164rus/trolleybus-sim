@@ -1,12 +1,14 @@
-export { SimulationCore } from './simulation/step';
+export { SimulationCore, type InitialVehiclePose } from './simulation/step';
 export type { SnapshotPair } from './simulation/snapshot-buffer';
 
 export {
   buildCityWireNetwork,
   type CityIntersection,
   type CityWireNetworkResult,
+  type DepotStartPose,
   type DepotTurnaroundLoopSummary,
-  generateWireFromMap
+  generateWireFromMap,
+  getDepotStartPose
 } from './catenary/generate-wire-from-map';
 export { wireGraphToCatenaryConfig } from './catenary/wire-graph-to-catenary';
 

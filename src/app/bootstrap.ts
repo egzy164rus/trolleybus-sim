@@ -11,6 +11,8 @@ import {
 } from '@config/index';
 import {
   generateWireFromMap,
+  getDepotStartPose,
+  type InitialVehiclePose,
   SimulationCore,
   wireGraphToCatenaryConfig
 } from '@core/index';
@@ -28,9 +30,12 @@ import ziu9Raw from '../../configs/vehicles/ziu9.example.json';
 import demoWireGraphRaw from '../../configs/wire-graphs/demo-left-switch.json';
 import { PoleSoundPlayer } from './audio/pole-sound';
 import { RouteAnnouncerSound } from './audio/route-announcer-sound';
+import { TractionMotorSound } from './audio/traction-motor-sound';
 import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
 import { DebugHud, isDebugHudQueryEnabled } from './hud/debug-hud';
+import { MirrorsOverlay } from './hud/mirrors-overlay';
+import { PreflightChecklistHud } from './hud/preflight-checklist';
 import { RouteLedHud } from './hud/route-hud';
 import { RouteSummaryOverlay } from './hud/route-summary';
 import { TouchControls } from './input/touch-controls';
@@ -40,6 +45,7 @@ import {
   stopsFromStopsConfig
 } from './route-announcer';
 import { FixedSimClock, SwitchTraversalSystem } from './switch-traversal-system';
+import { TutorialManager } from './tutorial/tutorial-manager';
 
 function updateLoadingOverlay(percent: number, statusText: string): void {
   if (typeof document === 'undefined') return;
@@ -94,7 +100,22 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const catenaryCfg = isCityMode
     ? wireGraphToCatenaryConfig(wireGraphCfg)
     : validateCatenaryConfig(catenaryRaw);
-  const initialPose = isCityMode ? { x: 0, z: 50 } : undefined;
+  const depotPose = isCityMode ? getDepotStartPose(cityMapCfg, 'depot_4_amz') : null;
+  const initialPose: InitialVehiclePose = depotPose
+    ? {
+        x: depotPose.x,
+        z: depotPose.z,
+        yawRad: depotPose.yawRad,
+        polesStowed: true,
+        initialDoorsOpen: true
+      }
+    : {
+        x: 0,
+        z: 0,
+        yawRad: 0,
+        polesStowed: true,
+        initialDoorsOpen: true
+      };
 
   updateLoadingOverlay(40, 'Инициализация физического движка...');
 
@@ -121,6 +142,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       })
     : null;
   const input = new KeyboardInputSource();
+  input.setHandbrake(true);
   const inputSmoother = new InputSmoother();
   const renderer = new TrolleybusRenderer(
     canvas,
@@ -134,6 +156,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     queryModelUrl
   );
   const poleSound = new PoleSoundPlayer();
+  const motorSound = new TractionMotorSound();
   const derailSound = new DerailSoundPlayer(
     simSettings.sound ? { sound: simSettings.sound } : undefined
   );
@@ -144,13 +167,17 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const announcerStops = stopsFromStopsConfig(stopsCfg);
   const routeHud = new RouteLedHud();
   const derailToast = new DerailToast();
+  const mirrorsOverlay = new MirrorsOverlay();
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
   let touchControls: TouchControls | null = null;
+  let preflight: PreflightChecklistHud | null = null;
+  let tutorial: TutorialManager | null = null;
 
   const unlockAudioOnFirstGesture = (): void => {
     poleSound.unlock();
+    motorSound.unlock();
     derailSound.unlock();
     announcerSound.unlock();
   };
@@ -189,8 +216,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     announcerSound.cancel();
     routeHud.reset();
     input.reset();
+    input.setHandbrake(true);
     inputSmoother.reset();
     touchControls?.reset();
+    touchControls?.setThrottleDisabled(true);
+    preflight?.reset();
+    tutorial?.stop();
     loop?.resetAccumulator();
     hud?.reset();
     if (hud) {
@@ -261,6 +292,78 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     hud?.setWipersState(next);
   };
 
+  const toggleMirrors = (): void => {
+    const next = renderer.setMirrorsEnabled(!renderer.isMirrorsEnabled());
+    mirrorsOverlay.setVisible(next);
+    hud?.setMirrorsState(next);
+  };
+
+  preflight = new PreflightChecklistHud(
+    {
+      onToggleMainBreaker: (on) => {
+        poleSound.unlock();
+        motorSound.unlock();
+        if (on) {
+          poleSound.playBreakerClick();
+        }
+      },
+      onRaisePoles: () => {
+        poleSound.unlock();
+        input.onKeyDown('KeyP', false);
+        input.onKeyUp('KeyP');
+      },
+      onCloseDoors: () => {
+        poleSound.unlock();
+        poleSound.playDoorPneumatic();
+        input.onKeyDown('KeyE', false);
+        input.onKeyUp('KeyE');
+      },
+      onReleaseHandbrake: () => {
+        poleSound.unlock();
+        poleSound.playPneumaticRelease();
+        input.setHandbrake(false);
+      },
+      onComplete: () => {
+        poleSound.unlock();
+        motorSound.unlock();
+        poleSound.playUiClick();
+        touchControls?.setThrottleDisabled(false);
+      }
+    },
+    depotPose ? depotPose.depotName : 'Стартовая площадка'
+  );
+  touchControls.setThrottleDisabled(true);
+
+  tutorial = new TutorialManager({
+    onStartTutorial: () => {
+      poleSound.unlock();
+      motorSound.unlock();
+      preflight?.completeImmediately();
+      touchControls?.setThrottleDisabled(false);
+      input.reset();
+      input.setHandbrake(false);
+      inputSmoother.reset();
+      touchControls?.reset();
+      core.resetPose({
+        x: initialPose.x,
+        z: initialPose.z,
+        yawRad: initialPose.yawRad ?? 0,
+        polesStowed: true,
+        initialDoorsOpen: false
+      });
+      simClock.reset();
+      switchTraversalSystem?.reset();
+      hud?.setTutorialActive(true);
+    },
+    onStopTutorial: () => {
+      hud?.setTutorialActive(false);
+    },
+    onCompleteTutorial: () => {
+      poleSound.playReattachClick();
+      hud?.setTutorialActive(false);
+    }
+  });
+
   hud = new DebugHud(
     {
       onCycleCamera: () => {
@@ -273,6 +376,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       },
       onToggleDoors: () => {
         poleSound.unlock();
+        poleSound.playDoorPneumatic();
         input.onKeyDown('KeyE', false);
         input.onKeyUp('KeyE');
       },
@@ -293,8 +397,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       onToggleSound: () => {
         const next = derailSound.setEnabled(!derailSound.isEnabled());
         announcerSound.setEnabled(next);
+        motorSound.setMuted(!next);
         if (next) {
           poleSound.unlock();
+          motorSound.unlock();
           derailSound.unlock();
           announcerSound.unlock();
         }
@@ -348,10 +454,22 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         input.onKeyDown('KeyO', false);
         input.onKeyUp('KeyO');
       },
-      onResetVehicle: resetVehicle
+      onResetVehicle: resetVehicle,
+      onToggleTutorial: () => {
+        poleSound.unlock();
+        tutorial?.toggle();
+      },
+      onToggleMirrors: () => {
+        poleSound.unlock();
+        toggleMirrors();
+      }
     },
     { debugHudEnabled: isDebugMode }
   );
+  renderer.setMirrorsEnabled(true);
+  mirrorsOverlay.setVisible(true);
+  hud.setMirrorsState(true);
+  hud.setTutorialActive(false);
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
   hud.setSoundState(derailSound.isEnabled());
@@ -380,17 +498,24 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     onStep: () => {
       const kbRaw = input.sample();
       const touchAxes = touchControls?.sampleAxes(core.getFixedDtSec());
+      const throttleBlocked = preflight?.isThrottleBlocked() ?? false;
+      touchControls?.setThrottleDisabled(throttleBlocked);
       const mergedRaw = touchAxes
         ? {
             ...kbRaw,
             steer: Math.abs(touchAxes.steer) > 0 ? touchAxes.steer : kbRaw.steer,
-            throttle: Math.max(kbRaw.throttle, touchAxes.throttle),
+            throttle: throttleBlocked ? 0 : Math.max(kbRaw.throttle, touchAxes.throttle),
             brake: Math.max(kbRaw.brake, touchAxes.brake)
           }
-        : kbRaw;
+        : {
+            ...kbRaw,
+            throttle: throttleBlocked ? 0 : kbRaw.throttle
+          };
       const smoothedRaw = inputSmoother.step(mergedRaw, core.getFixedDtSec());
       const cmd = mapRawInputToSimCommand(smoothedRaw);
       const { curr } = core.step(cmd);
+      preflight?.updateFromSnapshot(curr, input.getHandbrake());
+      tutorial?.update(curr, core.getFixedDtSec());
       simClock.advance(core.getFixedDtSec());
       switchTraversalSystem?.step(curr);
       if (switchTraversalSystem && core) {
@@ -471,13 +596,34 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       hud?.setWeatherState(renderer.getEnvironmentSystem().getWeatherMode());
       hud?.update(curr, renderer.getCameraMode(), renderStats);
       touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
+      const anyDoorOpen = curr.doors.some((d) => d.openRatio > 0.2);
+      mirrorsOverlay.setDoorsOpenIndicator(anyDoorOpen);
+      const tractionActive =
+        curr.vehicle.hasTractionPower && !(preflight?.isThrottleBlocked() ?? false);
+      motorSound.update(
+        curr.vehicle.forwardSpeedMps,
+        curr.vehicle.motorTorqueNm,
+        curr.vehicle.regenBrakeTorqueNm,
+        tractionActive
+      );
     }
   });
 
   const onKeyDown = (e: KeyboardEvent): void => {
     poleSound.unlock();
+    motorSound.unlock();
     if (e.code === 'Space' || e.code === 'F1' || e.code.startsWith('Arrow')) {
       e.preventDefault();
+    }
+    if (!e.repeat && e.code === 'Space') {
+      poleSound.playPneumaticRelease();
+    }
+    if (!e.repeat && e.code === 'KeyE') {
+      poleSound.playDoorPneumatic();
+    }
+    if (!e.repeat && e.code === 'KeyM') {
+      toggleMirrors();
+      return;
     }
     if (!e.repeat && e.code === 'KeyF') {
       toggleFullscreen();
@@ -568,6 +714,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
 
   const onResize = (): void => {
     renderer.resize(window.innerWidth, window.innerHeight);
+    mirrorsOverlay.syncLayout();
     updateRotateOverlay();
   };
 
@@ -620,12 +767,16 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     document.body?.removeEventListener('click', unlockAudioOnFirstGesture);
     rotateDismissBtn?.removeEventListener('click', onRotateDismiss);
     touchControls?.dispose();
+    tutorial?.dispose();
+    preflight?.dispose();
+    mirrorsOverlay.dispose();
     summary?.dispose();
     derailToast.dispose();
     routeHud.dispose();
     hud?.dispose();
     announcerSound.dispose();
     derailSound.dispose();
+    motorSound.dispose();
     poleSound.dispose();
     renderer.dispose();
     core.dispose();

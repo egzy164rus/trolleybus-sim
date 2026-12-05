@@ -38,6 +38,14 @@ export class KeyboardInputSource {
     this.pressed.delete(code);
   }
 
+  public setHandbrake(active: boolean): void {
+    this.handbrake = active;
+  }
+
+  public getHandbrake(): boolean {
+    return this.handbrake;
+  }
+
   public reset(): void {
     this.pressed.clear();
     this.pendingDoorCommand = 'none';

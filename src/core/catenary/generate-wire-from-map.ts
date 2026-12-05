@@ -633,10 +633,70 @@ export function buildCityWireNetwork(cityMap: CityMapConfig): CityWireNetworkRes
         makeEdge(`e_depot_${depot.id}_lp3_ins`, lp3Id, insOutId, feedZoneDepotId)
       );
 
-      // Подключаем все входящие полосы к insInId
-      for (const inSeg of incoming) {
-        const inA = segAnchors.get(inSeg.id)!;
-        edges.push(makeEdge(`e_depot_in_${edgeSeq++}`, inA.preEndNodeId, insInId, feedZoneMainId));
+      // Подключаем все входящие полосы через въездную стрелку (основной заезд на кольцо / веер депо)
+      if (incoming.length > 0) {
+        const entryHubId = `n_depot_${depot.id}_entry_hub`;
+        const entryHubPos: Vec2 = {
+          x: center.x + loopR * 0.15,
+          z: center.z - loopR * 1.15
+        };
+        const bayId = `n_depot_${depot.id}_bay`;
+        const bayPos: Vec2 = {
+          x: center.x + loopR * 0.62,
+          z: center.z + loopR * 0.42
+        };
+        const bayToLp1EdgeId = `e_depot_${depot.id}_bay_lp1`;
+
+        nodes.push(
+          {
+            id: entryHubId,
+            type: 'support',
+            position: makePos(entryHubPos),
+            suspensionHeightM: cityMap.wireHeightM,
+            feedZoneId: feedZoneMainId
+          },
+          {
+            id: bayId,
+            type: 'section_insulator',
+            position: makePos(bayPos),
+            suspensionHeightM: cityMap.wireHeightM,
+            feedZoneId: feedZoneMainId,
+            insulatorConfig: {
+              isolatedEdgeIds: [bayToLp1EdgeId],
+              deadSectionLengthM: 1.2,
+              upstreamFeedZoneId: feedZoneMainId,
+              downstreamFeedZoneId: feedZoneDepotId,
+              isOpen: false
+            }
+          }
+        );
+
+        for (const inSeg of incoming) {
+          const inA = segAnchors.get(inSeg.id)!;
+          edges.push(
+            makeEdge(`e_depot_in_${edgeSeq++}`, inA.preEndNodeId, entryHubId, feedZoneMainId)
+          );
+        }
+
+        edges.push(makeEdge(bayToLp1EdgeId, bayId, lp1Id, feedZoneDepotId));
+
+        const firstInA = segAnchors.get(incoming[0]!.id)!;
+        const entryDir = normalize2D({
+          x: entryHubPos.x - firstInA.preEndPos.x,
+          z: entryHubPos.z - firstInA.preEndPos.z
+        });
+        connectInToOutputs(
+          entryHubId,
+          firstInA.preEndPos,
+          { x: entryHubPos.x + entryDir.x * 2, z: entryHubPos.z + entryDir.z * 2 },
+          entryDir,
+          [
+            { nodeId: insInId, pos: insInPos },
+            { nodeId: bayId, pos: bayPos }
+          ],
+          feedZoneMainId,
+          `depot_entry_${depot.id}`
+        );
       }
 
       // Из insOutId выводим через eOutGate в узел разветвления (или сразу на единственный выход)
@@ -753,4 +813,51 @@ export function buildCityWireNetwork(cityMap: CityMapConfig): CityWireNetworkRes
 
 export function generateWireFromMap(cityMap: CityMapConfig): WireGraph {
   return buildCityWireNetwork(cityMap).graph;
+}
+
+export interface DepotStartPose {
+  readonly depotId: string;
+  readonly depotName: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+}
+
+/**
+ * Вычисляет безопасную стартовую позицию внутри площадки депо ровно под проводом
+ * выпускного участка разворотного кольца (lp1 -> lp2), вдали от ангаров.
+ */
+export function getDepotStartPose(
+  cityMap: CityMapConfig,
+  depotId = 'depot_4_amz'
+): DepotStartPose {
+  const depot =
+    cityMap.depots.find((d) => d.id === depotId) ?? cityMap.depots[0];
+  if (!depot) {
+    return {
+      depotId: 'default',
+      depotName: 'Депо',
+      x: 0,
+      z: 50,
+      yawRad: 0
+    };
+  }
+  const loopR = Math.max(18, depot.radius * 0.52);
+  const lp1 = {
+    x: depot.position.x + loopR * 0.5,
+    z: depot.position.z + loopR * 0.85
+  };
+  const lp2 = {
+    x: depot.position.x - loopR * 0.5,
+    z: depot.position.z + loopR * 0.85
+  };
+  const dx = lp2.x - lp1.x;
+  const dz = lp2.z - lp1.z;
+  return {
+    depotId: depot.id,
+    depotName: depot.name,
+    x: Number(((lp1.x + lp2.x) * 0.5).toFixed(2)),
+    z: Number(((lp1.z + lp2.z) * 0.5).toFixed(2)),
+    yawRad: Math.atan2(-dx, -dz)
+  };
 }

@@ -488,4 +488,29 @@ export class PoleSimulation {
 
     return result;
   }
+
+  public resetState(state: PoleContactState): void {
+    this.contactState = state;
+    this.lastDewireReason = 'none';
+    this.yawOffsetRad = 0;
+    this.yawVelRadPerSec = 0;
+    this.pitchVelRadPerSec = 0;
+    this.lateralDeviationM = 0;
+    this.wireId = null;
+    this.reverseTravelM = 0;
+    this.reattachTimerSec = 0;
+    this.hasPrevOnWireSample = false;
+    this.activeSwitchId = null;
+    this.activeSwitchBranch = null;
+    this.hasLastShoeWorld = false;
+
+    if (state === 'on_wire') {
+      const dy = Math.max(0.2, this.cfg.nominalWireHeightM - this.baseLocal.y);
+      this.pitchRad = Math.asin(clamp(dy / this.cfg.poleLengthM, -0.95, 0.95));
+      this.contactForceN = this.cfg.upwardSpringForceN;
+    } else {
+      this.pitchRad = STOWED_PITCH_RAD;
+      this.contactForceN = 0;
+    }
+  }
 }

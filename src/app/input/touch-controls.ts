@@ -119,6 +119,7 @@ export class TouchControls {
   private throttlePointerId: number | null = null;
   private brakePressed = false;
   private throttlePressed = false;
+  private throttleDisabled = false;
   private brakeValue = 0;
   private throttleValue = 0;
 
@@ -248,6 +249,7 @@ export class TouchControls {
     auxRow.style.cssText = 'display: flex; gap: 4px; pointer-events: auto;';
 
     const doorsBtn = this.makeAuxButton('Двери', TOUCH_ICON_DOORS, 'rgba(2, 132, 199, 0.24)');
+    doorsBtn.dataset.touchControl = 'doors';
     doorsBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -269,6 +271,7 @@ export class TouchControls {
     });
 
     const polesBtn = this.makeAuxButton('Штанги', TOUCH_ICON_POLES, 'rgba(0, 0, 0, 0.22)');
+    polesBtn.dataset.touchControl = 'poles';
     polesBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -474,7 +477,7 @@ export class TouchControls {
 
     // Педаль ГАЗ
     this.throttlePedal.addEventListener('pointerdown', (e) => {
-      if (this.throttlePointerId !== null) return;
+      if (this.throttleDisabled || this.throttlePointerId !== null) return;
       e.preventDefault();
       e.stopPropagation();
       this.throttlePointerId = e.pointerId;
@@ -512,14 +515,31 @@ export class TouchControls {
     this.throttleFill.style.height = `${Math.round(this.throttleValue * 100)}%`;
   }
 
+  public setThrottleDisabled(disabled: boolean): void {
+    this.throttleDisabled = disabled;
+    this.throttlePedal.dataset.disabled = disabled ? 'true' : 'false';
+    this.throttlePedal.style.opacity = disabled ? '0.4' : '1';
+    this.throttlePedal.style.cursor = disabled ? 'not-allowed' : 'pointer';
+    if (disabled) {
+      this.throttlePressed = false;
+      this.throttlePointerId = null;
+      this.throttleValue = 0;
+      this.throttleFill.style.height = '0%';
+      this.throttlePedal.style.transform = 'translateY(0) scale(1)';
+      this.throttlePedal.style.boxShadow = PEDAL_BASE_SHADOW;
+    }
+  }
+
   public sampleAxes(dtSec = 1 / 120): TouchAxesSample {
-    this.throttleValue = stepAnalogPedal(
-      this.throttleValue,
-      this.throttlePressed,
-      dtSec,
-      THROTTLE_RISE_SEC,
-      THROTTLE_FALL_SEC
-    );
+    this.throttleValue = this.throttleDisabled
+      ? 0
+      : stepAnalogPedal(
+          this.throttleValue,
+          this.throttlePressed,
+          dtSec,
+          THROTTLE_RISE_SEC,
+          THROTTLE_FALL_SEC
+        );
     this.brakeValue = stepAnalogPedal(
       this.brakeValue,
       this.brakePressed,

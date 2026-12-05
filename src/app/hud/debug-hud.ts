@@ -30,6 +30,8 @@ export interface DebugHudCallbacks {
   readonly onReattachPoles: () => void;
   readonly onLowerPoles?: () => void;
   readonly onResetVehicle: () => void;
+  readonly onToggleTutorial?: () => void;
+  readonly onToggleMirrors?: () => void;
 }
 
 export interface HudPerfInfo {
@@ -266,6 +268,10 @@ const ICON_RESET =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
 const ICON_MORE =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>';
+const ICON_TUTORIAL =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>';
+const ICON_MIRRORS =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="7" height="14" rx="2"/><rect x="14" y="5" width="7" height="14" rx="2"/></svg>';
 const ICON_GEAR =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
@@ -357,6 +363,8 @@ export class DebugHud {
   private readonly soundBtn: HTMLButtonElement;
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
+  private readonly tutorialBtn: HTMLButtonElement;
+  private readonly mirrorsBtn: HTMLButtonElement;
   private moreMenuOpen = false;
 
   // Отладочные элементы — создаются ТОЛЬКО при ?debug=1 (debugHudEnabled === true)
@@ -539,6 +547,14 @@ export class DebugHud {
     );
     this.modelBtn.dataset.hudControl = 'cycle-model';
 
+    this.tutorialBtn = this.makeIconButton(
+      ICON_TUTORIAL,
+      'Обучение',
+      'Пошаговый режим обучения (4 шага)',
+      () => callbacks.onToggleTutorial?.()
+    );
+    this.tutorialBtn.dataset.hudControl = 'tutorial';
+
     this.moreBtn = this.makeIconButton(ICON_MORE, 'Ещё', 'Дополнительные функции', () => {
       this.moreMenuOpen = !this.moreMenuOpen;
       this.moreMenuEl.style.display = this.moreMenuOpen ? 'flex' : 'none';
@@ -576,6 +592,14 @@ export class DebugHud {
     );
     this.soundBtn.dataset.hudControl = 'sound';
 
+    this.mirrorsBtn = this.makeIconButton(
+      ICON_MIRRORS,
+      'Зеркала',
+      'Боковые зеркала заднего вида (M)',
+      () => callbacks.onToggleMirrors?.()
+    );
+    this.mirrorsBtn.dataset.hudControl = 'mirrors';
+
     this.fullscreenBtn = this.makeIconButton(ICON_FULLSCREEN, 'Экран', 'Во весь экран (F)', () =>
       callbacks.onToggleFullscreen?.()
     );
@@ -596,11 +620,13 @@ export class DebugHud {
       this.polesBtn,
       this.cameraBtn,
       this.modelBtn,
+      this.tutorialBtn,
       this.moreBtn
     );
     this.moreMenuEl.append(
       this.headlightsBtn,
       this.wipersBtn,
+      this.mirrorsBtn,
       this.soundBtn,
       this.fullscreenBtn,
       this.resetBtn
@@ -849,6 +875,14 @@ export class DebugHud {
 
   public setSoundState(enabled: boolean): void {
     this.soundBtn.style.opacity = enabled ? '1' : '0.45';
+  }
+
+  public setTutorialActive(active: boolean): void {
+    this.tutorialBtn.classList.toggle('active', active);
+  }
+
+  public setMirrorsState(enabled: boolean): void {
+    this.mirrorsBtn.classList.toggle('active', enabled);
   }
 
   public setVehicleModelState(model: VehicleModelType): void {
