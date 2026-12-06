@@ -946,9 +946,11 @@ export class TrolleybusVisual {
       this.wiperPivots[i]!.rotation.z = this.wiperAngleRad;
     }
 
-    // Вращение 3D-руля в кабине синхронно с углом поворота колёс
+    // Вращение 3D-руля в кабине: полный выворот руля = 720° (2 оборота в
+    // каждую сторону): maxSteerAngleRad 0.68 × 18.48 = 12.566 рад = 720°.
+    // Передние колёса = руль / 18.48 (делитель в диапазоне15–20).
     const vehicleSteerRad = pv.steerAngleRad + (cv.steerAngleRad - pv.steerAngleRad) * alpha;
-    const wheelVisualAngle = vehicleSteerRad * 6.5;
+    const wheelVisualAngle = vehicleSteerRad * 18.48;
     this.lastSteeringAngleApplied = wheelVisualAngle;
     if (this.activeModel?.steeringWheel) {
       this.activeModel.steeringWheel.pivot.quaternion.setFromAxisAngle(
