@@ -12,3 +12,7 @@ coverage/
 .local/
 .config/
 .arena/
+
+# Локальные фикстуры тестовой выгрузки карты (не коммитятся)
+newmap/
+trolleybus-sim-code.zip
