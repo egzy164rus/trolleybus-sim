@@ -878,7 +878,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       }
     },
-    { debugHudEnabled: isDebugMode, inspectMode: isInspectMode, visible: isDebugMode }
+    {
+      debugHudEnabled: isDebugMode,
+      inspectMode: isInspectMode,
+      telemetryVisible: isDebugMode
+    }
   );
   // Чистый HUD (спидометр + индикатор штанг): виден всегда, кроме ?debug=1.
   const cleanHud = new CleanHud();

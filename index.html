@@ -441,12 +441,13 @@
       }
       .hud-speedo {
         position: absolute;
-        right: max(18px, env(safe-area-inset-right));
-        bottom: max(18px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        bottom: max(12px, env(safe-area-inset-bottom));
         display: flex;
-        align-items: baseline;
-        gap: 7px;
-        padding: 10px 18px 8px;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 16px;
         border-radius: 18px;
         background: rgba(2, 6, 23, 0.55);
         border: 1px solid rgba(56, 189, 248, 0.3);
@@ -474,11 +475,8 @@
         letter-spacing: 0.08em;
       }
       .hud-poles {
-        position: absolute;
-        top: max(14px, env(safe-area-inset-top));
-        right: max(18px, env(safe-area-inset-right));
         display: flex;
-        gap: 10px;
+        gap: 8px;
       }
       .pole-ind {
         width: 46px;
@@ -524,6 +522,86 @@
       @keyframes poleAlarm {
         50% {
           box-shadow: 0 0 26px rgba(248, 113, 113, 0.85);
+        }
+      }
+
+      /* ============ Короткие экраны (iPhone landscape ~390pt): меню без скролла ============ */
+      @media (max-height: 560px) {
+        .menu-panel {
+          padding: 12px 18px 10px;
+          gap: 8px;
+          max-height: 96vh;
+          border-radius: 16px;
+        }
+        .menu-head {
+          gap: 10px;
+        }
+        .menu-head svg {
+          width: 40px;
+          height: 40px;
+        }
+        .menu-title {
+          font-size: 19px;
+        }
+        .menu-subtitle {
+          font-size: 10px;
+          letter-spacing: 0.1em;
+        }
+        .menu-label {
+          font-size: 9px;
+          letter-spacing: 0.16em;
+          margin-bottom: 4px;
+        }
+        .menu-cards {
+          gap: 8px;
+        }
+        .menu-card-btn {
+          flex-direction: row;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 12px;
+          border-radius: 12px;
+        }
+        .menu-card-btn .mc-desc {
+          display: none;
+        }
+        .menu-card-btn .mc-icon {
+          font-size: 17px;
+        }
+        .menu-card-btn .mc-name {
+          font-size: 14px;
+        }
+        .menu-chips {
+          gap: 8px;
+        }
+        .menu-chip {
+          min-width: 46px;
+          padding: 7px 0;
+          font-size: 15px;
+          border-radius: 10px;
+        }
+        .menu-start-btn {
+          padding: 11px;
+          font-size: 17px;
+          border-radius: 13px;
+        }
+        .menu-offline {
+          font-size: 10px;
+          min-height: 13px;
+        }
+        /* Спидометр-кластер компактнее на низком экране */
+        .hud-speedo {
+          padding: 6px 12px;
+          gap: 9px;
+          bottom: max(8px, env(safe-area-inset-bottom));
+        }
+        .hud-speed-value {
+          font-size: 34px;
+        }
+        .pole-ind {
+          width: 40px;
+          height: 40px;
+          border-radius: 11px;
         }
       }
     </style>
@@ -604,25 +682,25 @@
       </div>
     </div>
     <div id="clean-hud" style="display: none" data-ui-control="true">
-      <div class="hud-poles">
-        <div class="pole-ind" data-side="left" data-state="unknown" title="Левая штанга">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-            <path d="M7 21 L15 7" />
-            <path d="M15 7 L19 9.5" />
-            <circle cx="7" cy="21" r="1.7" fill="currentColor" stroke="none" />
-          </svg>
-          <span class="pole-side">Л</span>
-        </div>
-        <div class="pole-ind" data-side="right" data-state="unknown" title="Правая штанга">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="transform: scaleX(-1)">
-            <path d="M7 21 L15 7" />
-            <path d="M15 7 L19 9.5" />
-            <circle cx="7" cy="21" r="1.7" fill="currentColor" stroke="none" />
-          </svg>
-          <span class="pole-side">П</span>
-        </div>
-      </div>
       <div class="hud-speedo">
+        <div class="hud-poles">
+          <div class="pole-ind" data-side="left" data-state="unknown" title="Левая штанга">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M7 21 L15 7" />
+              <path d="M15 7 L19 9.5" />
+              <circle cx="7" cy="21" r="1.7" fill="currentColor" stroke="none" />
+            </svg>
+            <span class="pole-side">Л</span>
+          </div>
+          <div class="pole-ind" data-side="right" data-state="unknown" title="Правая штанга">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="transform: scaleX(-1)">
+              <path d="M7 21 L15 7" />
+              <path d="M15 7 L19 9.5" />
+              <circle cx="7" cy="21" r="1.7" fill="currentColor" stroke="none" />
+            </svg>
+            <span class="pole-side">П</span>
+          </div>
+        </div>
         <span class="hud-speed-value">0</span>
         <span class="hud-speed-unit">км/ч</span>
       </div>

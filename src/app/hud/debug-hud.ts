@@ -55,6 +55,8 @@ export interface DebugHudOptions {
   readonly inspectMode?: boolean;
   /** false — HUD полностью скрыт (остаётся только data-инспектор). */
   readonly visible?: boolean;
+  /** false — телеметрия (скорость/деньги/пассажиры) скрыта, кнопки остаются. */
+  readonly telemetryVisible?: boolean;
 }
 
 export interface RoadsideMeasurementSummary {
@@ -524,7 +526,8 @@ export class DebugHud {
     this.telemetryBar.className = 'hud-glass-panel';
     this.telemetryBar.dataset.uiControl = 'true';
     this.telemetryBar.style.pointerEvents = 'auto';
-    this.telemetryBar.style.display = 'flex';
+    // Чистый HUD: цифры телеметрии скрыты, кнопки навигации остаются.
+    this.telemetryBar.style.display = options?.telemetryVisible === false ? 'none' : 'flex';
     this.telemetryBar.style.alignItems = 'center';
     this.telemetryBar.style.flexWrap = 'wrap';
     this.telemetryBar.style.gap = '5px';
