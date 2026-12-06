@@ -26,6 +26,7 @@ import {
   parseCoreMap,
   parseLodManifest,
   parseTile,
+  type CoreContactPolyline,
   type LodManifest
 } from '@core/city/core-map-loader';
 import { buildWireGraphFromCore, coreStartPose } from '@core/city/core-wire-graph';
@@ -202,6 +203,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let initialPose: InitialVehiclePose;
   /** Источник тайлов новой карты: игра читает через него же (с офлайн-кэшем). */
   let newMapTileSource: OfflineFirstTileSource | undefined;
+  /** contact_polylines для отладочных линий поверх сцены (?debug=1). */
+  let newMapContactPolylines: readonly CoreContactPolyline[] | undefined;
 
   if (useNewMap) {
     // Старте новой карты: только core.json.gz (провода/маршруты), манифест
@@ -231,6 +234,17 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     updateLoadingOverlay(32, 'Контактная сеть новой карты...');
     wireGraphCfg = buildWireGraphFromCore(coreMap);
     catenaryCfg = wireGraphToCatenaryConfig(wireGraphCfg);
+    newMapContactPolylines = coreMap.contact_polylines;
+    // Диагностика контактной сети (?map=new): видно в консоли Safari/DevTools.
+    console.log(
+      `[newmap] wireGraph edges: ${wireGraphCfg.edges.length} | catenary segments: ${catenaryCfg.segments.length}` +
+        ` | poles: ${coreMap.poles.length} | contact_polylines: ${coreMap.contact_polylines.length}` +
+        ` | height_m: ${coreMap.contact_polylines[0]?.height_m ?? '?'}`
+    );
+    const pl7 = coreMap.contact_polylines.filter((p) => p.route_id === '7_forward');
+    console.log(
+      `[newmap] pl7 runtime pts[0]: ${JSON.stringify(pl7.map((p) => [p.side, p.points[0], p.points[1]]))}`
+    );
 
     // Один источник тайлов на всех: игра читает из офлайн-кэша,
     // претч из меню пишет в тот же кэш (ключи __offline__/…).
@@ -325,6 +339,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     routeCfg,
     initialPose
   );
+  if (useNewMap) {
+    console.log(
+      `[newmap] wireModel in SimulationCore: ${core.hasWireModel()} | polesStowed at spawn: ${initialPose.polesStowed}`
+    );
+  }
   const simClock = new FixedSimClock();
   const switchTraversalSystem = simSettings.switchTraversal
     ? new SwitchTraversalSystem({
@@ -347,6 +366,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     isStaticCityMode ? undefined : cityMapCfg,
     queryModelUrl
   );
+  // ?map=new&debug=1: магента-линии contact_polylines поверх сцены —
+  // видно, где фактически проходит контактная сеть.
+  if (useNewMap && isDebugMode && newMapContactPolylines) {
+    for (const pl of newMapContactPolylines) renderer.addDebugPolyline(pl.points);
+    console.log(`[newmap] debug polylines drawn: ${newMapContactPolylines.length}`);
+    // Диагностика: доступ к рендереру из Playwright (скриншоты КС вкл/выкл).
+    (globalThis as Record<string, unknown>).__renderer = renderer;
+  }
   if (isInspectMode) {
     renderer.getEnvironmentSystem().setLockedClearDay(true);
   }
@@ -887,6 +914,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   // Чистый HUD (спидометр + индикатор штанг): виден всегда, кроме ?debug=1.
   const cleanHud = new CleanHud();
   cleanHud.setVisible(!isDebugMode);
+  // Диагностика КС: логируем каждое изменение contactState штанг.
+  let lastPoleLog = '';
+  let loggedVehiclePos = false;
   renderer.setMirrorsEnabled(false);
   mirrorsOverlay.setVisible(false);
   hud.setMirrorsState(false);
@@ -1100,6 +1130,17 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const { prev, curr } = core.getSnapshots();
       cleanHud.setSpeedKmh(Math.abs(curr.vehicle.forwardSpeedMps) * 3.6);
       cleanHud.setPoleStates(curr.poles[0].contactState, curr.poles[1].contactState);
+      const poleKey = `${curr.poles[0].contactState}/${curr.poles[1].contactState}`;
+      if (poleKey !== lastPoleLog) {
+        lastPoleLog = poleKey;
+        console.log(`[poles] contactState → ${poleKey}`);
+      }
+      if (!loggedVehiclePos && useNewMap) {
+        loggedVehiclePos = true;
+        console.log(
+          `[newmap] vehicle at (${curr.vehicle.position.x.toFixed(1)}, ${curr.vehicle.position.z.toFixed(1)})`
+        );
+      }
       renderer.updateCityLife(trafficLights, aiTraffic?.getVehicles() ?? [], freeRoamMode);
       renderer.update(prev, curr, alpha);
       renderer.render();

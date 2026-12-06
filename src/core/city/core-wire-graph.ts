@@ -195,5 +195,36 @@ export function coreStartPose(
   // Конвенция «вперёд = −Z»: yaw = atan2(−dx, −dz) — как в автопилоте.
   const yawRad = Math.atan2(-dx, -dz);
   const snapped = snapToRoad(core, a[0]!, a[1]!, routeId);
-  return { x: snapped.x, z: snapped.z, yawRad, routeId };
+
+  // Стартуем НЕ в крайней точке маршрута, а чуть внутрь него: башмак штанги
+  // физически позади опоры, поэтому findTrailingContact требует провод ЗА
+  // машиной — в самой первой точке маршрута его нет и подъём штанг не находил
+  // контакт (MISS). Уводим позу на START_ADVANCE_M вдоль пути.
+  const START_ADVANCE_M = 18;
+  let cx = snapped.x;
+  let cz = snapped.z;
+  let acc = 0;
+  let yaw = yawRad;
+  const last = Math.min(pts.length - 2, 2000);
+  for (let i = 0; i < last && acc < START_ADVANCE_M; i++) {
+    const p = pts[i]!;
+    const q = pts[i + 1]!;
+    const sx = i === 0 ? snapped.x : p[0]!;
+    const sz = i === 0 ? snapped.z : p[1]!;
+    const seg = Math.hypot(q[0]! - sx, q[1]! - sz);
+    if (seg < 1e-6) continue;
+    if (acc + seg >= START_ADVANCE_M) {
+      const t = (START_ADVANCE_M - acc) / seg;
+      cx = sx + (q[0]! - sx) * t;
+      cz = sz + (q[1]! - sz) * t;
+      yaw = Math.atan2(-(q[0]! - sx), -(q[1]! - sz));
+      acc = START_ADVANCE_M;
+    } else {
+      acc += seg;
+      cx = q[0]!;
+      cz = q[1]!;
+      yaw = Math.atan2(-(q[0]! - sx), -(q[1]! - sz));
+    }
+  }
+  return { x: cx, z: cz, yawRad: yaw, routeId };
 }

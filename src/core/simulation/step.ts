@@ -208,6 +208,11 @@ export class SimulationCore {
     this.drivetrain.setTractionPower(hasPower);
   }
 
+  /** Есть ли физическая модель проводов (диагностика ?map=new). */
+  public hasWireModel(): boolean {
+    return this.wireModel !== null;
+  }
+
   public getSnapshots(): SnapshotPair {
     return this.snapshots.getSnapshots();
   }
@@ -416,6 +421,11 @@ export class SimulationCore {
     }
 
     if (this.hasCatenaryPhysics && this.wireModel) {
+      if (command.reattachPoles) {
+        console.log(
+          `[poles] command.reattachPoles=true | leftOnWire=${this.leftPole.isOnWire()} rightOnWire=${this.rightPole.isOnWire()}`
+        );
+      }
       const isDrawingCurrent =
         this.leftPole.isOnWire() && this.rightPole.isOnWire() && command.throttle > 0.1;
       this.wireModel.updateSwitchApproaches(curr.vehicle.position, isDrawingCurrent);

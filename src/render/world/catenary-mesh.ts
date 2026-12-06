@@ -829,6 +829,14 @@ export function createCatenaryMesh(
 
   const markerColor = new THREE.Color();
 
+  // Диагностика (?map=new): сколько чего реально построено.
+  console.log(
+    `[catenary] segments: ${catenaryCfg.segments.length} | cityScale: ${isCityScale}` +
+      ` | wires L/R: ${leftWireTransforms.length}/${rightWireTransforms.length}` +
+      ` | masts: ${mastTransforms.length} | arms: ${armTransforms.length}` +
+      ` | switches: ${catenaryCfg.switches.length}`
+  );
+
   return {
     group,
     setShadowsEnabled(enabled: boolean): void {

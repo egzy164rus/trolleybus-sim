@@ -301,6 +301,17 @@ describe.runIf(HAS_REAL_MAP)('реальные данные newmap/', () => {
           return Math.hypot(start.x - (c.x1 + t * dx), start.z - (c.z1 + t * dz));
         })
     );
-    expect(distToRoad).toBeLessThan(0.01);
+    // Старт уведён внутрь маршрута (≥15 м от крайней точки): иначе у самого
+    // начала линии нет провода ПОЗАДИ машины, и подъём штанг не находил
+    // контакт (findTrailingContact — MISS).
+    expect(distToRoad).toBeLessThan(3);
+    const vp = core.vehicle_paths['7_forward'] as { blocks?: number[][][] } | undefined;
+    const firstPt = vp?.blocks?.[0]?.[0];
+    expect(firstPt).toBeDefined();
+    const distFromRouteStart = Math.hypot(
+      start.x - firstPt![0]!,
+      start.z - firstPt![1]!
+    );
+    expect(distFromRouteStart).toBeGreaterThanOrEqual(15);
   });
 });

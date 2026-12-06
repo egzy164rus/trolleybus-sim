@@ -247,12 +247,22 @@ export class PoleSimulation {
         this.side,
         backwardWorld
       );
+      console.log(
+        `[poles] reattach attempt (${this.side}): ${hit ? 'HIT' : 'MISS'}` +
+          ` | base=(${baseWorld.x.toFixed(1)}, ${baseWorld.z.toFixed(1)})` +
+          ` | poleLen=${this.cfg.poleLengthM}`
+      );
       if (hit) {
         this.contactState = 'reattaching';
         this.reattachTimerSec = this.cfg.reattachDurationSec;
         this.lastDewireReason = 'none';
         this.reverseTravelM = 0;
       }
+    } else if (reattachRequested) {
+      console.log(
+        `[poles] reattach skipped (${this.side}): state=${this.contactState}` +
+          ` speed=${forwardSpeedMps.toFixed(2)} wireModel=${wireModel !== null}`
+      );
     }
 
     let shoeLocal: { x: number; y: number; z: number };

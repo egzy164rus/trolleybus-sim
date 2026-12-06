@@ -481,6 +481,124 @@ export class TrolleybusRenderer {
     syncGroundOriginOffset(this.groundGroup, shiftRes.originX, shiftRes.originZ);
   }
 
+  /**
+   * Отладочная линия поверх сцены (?debug=1): контактные полилинии
+   * из core.json — видно, где фактически лежит КС относительно дорог
+   * и нарисованных проводов. depthTest=false → рисуется поверх всего.
+   */
+  public addDebugPolyline(
+    points: readonly (readonly [number, number])[],
+    color = 0xff2bd6,
+    y = 6.1
+  ): void {
+    if (points.length < 2) return;
+    const geo = this.disposer.track(
+      new THREE.BufferGeometry().setFromPoints(
+        points.map((p) => new THREE.Vector3(p[0], y, p[1]))
+      )
+    );
+    const mat = this.disposer.track(
+      new THREE.LineBasicMaterial({ color, depthTest: false })
+    );
+    const line = new THREE.Line(geo, mat);
+    line.name = 'debug-contact-polyline';
+    line.renderOrder = 999;
+    this.scene.add(line);
+    console.log(
+      `[debug-line] added p0=(${points[0]![0]}, ${points[0]![1]}) → world=(${line.position.x}, ${line.position.z})`
+    );
+  }
+
+  /** Диагностика: снимок всех координатных рамок в текущем кадре. */
+  public getDiagInfo(): Record<string, unknown> {
+    const camW = new THREE.Vector3();
+    this.camera.getWorldPosition(camW);
+    const camMat = this.camera.matrixWorld.elements;
+    let lineV0: number[] | null = null;
+    let lineParent = '';
+    let lineMatT: number[] | null = null;
+    let lineCulled: boolean | null = null;
+    this.scene.traverse((obj) => {
+      if (lineV0 || obj.name !== 'debug-contact-polyline') return;
+      const line = obj as THREE.Line;
+      const pos = line.geometry.getAttribute('position');
+      if (!pos) return;
+      const v = new THREE.Vector3(pos.getX(0), pos.getY(0), pos.getZ(0));
+      line.updateWorldMatrix(true, false);
+      v.applyMatrix4(line.matrixWorld);
+      lineV0 = [v.x, v.y, v.z];
+      lineParent = line.parent?.name || line.parent?.type || 'none';
+      const m = line.matrixWorld.elements;
+      lineMatT = [m[12], m[13], m[14]];
+      lineCulled = line.frustumCulled;
+    });
+    const ch = this.vehicleVisual.chassisGroup.position;
+    // Первая вершина КС (провод) + её NDC.
+    let catV0: number[] | null = null;
+    let catNdc: number[] | null = null;
+    const cg = this.catenaryVisual?.group;
+    if (cg) {
+      cg.traverse((obj) => {
+        if (catV0 || !(obj instanceof THREE.Mesh)) return;
+        const mesh = obj as THREE.Mesh;
+        const pos = mesh.geometry.getAttribute('position');
+        if (!pos || pos.count === 0) return;
+        const v = new THREE.Vector3(pos.getX(0), pos.getY(0), pos.getZ(0));
+        mesh.updateWorldMatrix(true, false);
+        v.applyMatrix4(mesh.matrixWorld);
+        catV0 = [v.x, v.y, v.z];
+        const ndc = v.clone().project(this.camera);
+        catNdc = [ndc.x, ndc.y, ndc.z];
+      });
+    }
+    return {
+      camWorld: [camW.x, camW.y, camW.z],
+      camMatT: [camMat[12], camMat[13], camMat[14]],
+      camFar: this.camera.far,
+      origin: [this.originShift.getOriginX(), this.originShift.getOriginZ()],
+      chassis: [ch.x, ch.y, ch.z],
+      lineV0World: lineV0,
+      lineParent,
+      lineMatT,
+      lineCulled,
+      scenePos: [this.scene.position.x, this.scene.position.y, this.scene.position.z],
+      catenaryGrpPos: cg ? [cg.position.x, cg.position.y, cg.position.z] : null,
+      catenaryV0World: catV0,
+      catenaryV0Ndc: catNdc
+    };
+  }
+
+  /** Диагностика: спроецировать мировую точку в NDC текущей камерой. */
+  public projectDiagPoint(x: number, y: number, z: number): number[] {
+    const v = new THREE.Vector3(x, y, z);
+    v.project(this.camera);
+    return [v.x, v.y, v.z];
+  }
+
+  /** Диагностика: сдвинуть отладочные полилинии (проверка рамок координат). */
+  public shiftDebugPolylines(dx: number, dz: number): void {
+    let n = 0;
+    this.scene.traverse((obj) => {
+      if (obj.name === 'debug-contact-polyline') {
+        obj.position.set(dx, 0, dz);
+        n += 1;
+      }
+    });
+    console.log(`[debug-line] shift by (${dx}, ${dz}), n=${n}`);
+  }
+
+  /** Диагностика: скрыть/показать отладочные полилинии контактных пар. */
+  public setDebugPolylinesVisible(visible: boolean): void {
+    let n = 0;
+    this.scene.traverse((obj) => {
+      if (obj.name === 'debug-contact-polyline') {
+        obj.visible = visible;
+        n += 1;
+      }
+    });
+    console.log(`[debug-line] visible=${visible} (n=${n})`);
+  }
+
   public getTileManager(): TileManager | null {
     return this.tileManager;
   }
@@ -597,8 +715,24 @@ export class TrolleybusRenderer {
     return this.cameraRig.getMode();
   }
 
+  /** Диагностика: скрыть/показать контактную сеть (провода+мачты). */
+  public setCatenaryVisible(visible: boolean): void {
+    if (this.catenaryVisual) this.catenaryVisual.group.visible = visible;
+  }
+
   public setCameraMode(mode: CameraMode): void {
     this.cameraRig.setMode(mode);
+    // Диагностика: координатные рамки (камера/машина/КС/отладочные линии).
+    const camW = new THREE.Vector3();
+    this.camera.getWorldPosition(camW);
+    const ch = this.vehicleVisual.chassisGroup.position;
+    const cg = this.catenaryVisual?.group;
+    console.log(
+      `[camera] ${mode} | camWorld=(${camW.x.toFixed(1)}, ${camW.y.toFixed(1)}, ${camW.z.toFixed(1)})` +
+        ` | origin=(${this.originShift.getOriginX()}, ${this.originShift.getOriginZ()})` +
+        ` | chassis=(${ch.x.toFixed(1)}, ${ch.z.toFixed(1)})` +
+        ` | catenaryGrp=(${cg ? cg.position.x.toFixed(1) : 'n/a'}, ${cg ? cg.position.z.toFixed(1) : 'n/a'})`
+    );
   }
 
   public cycleCameraMode(): CameraMode {
@@ -651,6 +785,12 @@ export class TrolleybusRenderer {
       this.wheelSplashSystem.points.position.set(-ox, 0, -oz);
       this.depotRenderer.group.position.set(-ox, 0, -oz);
       if (this.stopsGroup) this.stopsGroup.position.set(-ox, 0, -oz);
+      // Контактная сеть живёт в абсолютных координатах — без этого сдвига она
+      // остаётся за границей far-плоскости (мир сдвинут на origin), и
+      // провода/мачты не видны вовсе. Отладочные полилинии ведут себя иначе
+      // (empirically рисуются в кадре) — их сдвигаем отдельно через
+      // shiftDebugPolylines при необходимости.
+      this.catenaryVisual?.group.position.set(-ox, 0, -oz);
     }
 
     const desiredFar =
