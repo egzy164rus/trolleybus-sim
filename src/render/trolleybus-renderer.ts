@@ -45,6 +45,9 @@ import {
 import { createGroundMesh, syncGroundOriginOffset } from './world/ground-mesh';
 import { OriginShiftManager } from './world/origin-shift';
 import { StaticCityChunkStreamer } from './world/static-city-chunks';
+import { TileManager, type TileManagerEvent, type TileManifest } from './world/tiles/tile-manager';
+import type { TileSource } from './world/tiles/tile-source';
+import type { TileData } from './world/tiles/tile-geometry';
 import { createRoadsideMesh } from './world/roadside-renderer';
 import { createStopsMesh } from './world/stops-mesh';
 import { PassengerRenderer } from './world/passenger-renderer';
@@ -86,6 +89,7 @@ export class TrolleybusRenderer {
   private readonly environmentSystem: EnvironmentSystem;
   private readonly originShift = new OriginShiftManager(400, 200);
   private chunkStreamer: StaticCityChunkStreamer | null = null;
+  private tileManager: TileManager | null = null;
   private readonly groundY: number;
   private lastCamFar = 500;
   private readonly vehicleVisual: TrolleybusVisual;
@@ -443,6 +447,44 @@ export class TrolleybusRenderer {
     return this.chunkStreamer;
   }
 
+  /**
+   * Потоковая загрузка тайлов LOD новой карты (TileManager).
+   * По сути дублирует контракт initStaticCity: свойство group в сцене,
+   * origin-shift, первый вызов update для прогрева 3×3 сетки.
+   */
+  public initTileStreaming(
+    manifest: TileManifest,
+    source: TileSource,
+    parseTile: (bytes: Uint8Array) => TileData,
+    initialWorldX = 0,
+    initialWorldZ = 0,
+    onEvent?: (event: TileManagerEvent) => void
+  ): void {
+    if (this.tileManager) {
+      this.scene.remove(this.tileManager.group);
+      this.tileManager.dispose();
+      this.tileManager = null;
+    }
+    this.tileManager = new TileManager({
+      manifest,
+      source,
+      parseTile,
+      groundY: this.groundY,
+      onEvent
+    });
+    this.scene.add(this.tileManager.group);
+    this.cameraRig.setTopDownHeightM(560);
+
+    const shiftRes = this.originShift.snapTo(initialWorldX, initialWorldZ);
+    this.vehicleVisual.setWorldOriginOffset(shiftRes.originX, shiftRes.originZ);
+    this.tileManager.update(initialWorldX, initialWorldZ, shiftRes.originX, shiftRes.originZ);
+    syncGroundOriginOffset(this.groundGroup, shiftRes.originX, shiftRes.originZ);
+  }
+
+  public getTileManager(): TileManager | null {
+    return this.tileManager;
+  }
+
   public getOriginShiftManager(): OriginShiftManager {
     return this.originShift;
   }
@@ -588,14 +630,18 @@ export class TrolleybusRenderer {
     this.lastEnvSimS = interpSimS;
     const envDtSec = Math.max(wallDtSec, simDtSec);
 
-    if (this.chunkStreamer !== null) {
+    // Мировой стриминг: статичные чанки 1:1 ИЛИ тайлы LOD новой карты —
+    // оба живут на одном origin-shift и обновляются в этом же блоке кадра.
+    const hasWorldStreaming = this.chunkStreamer !== null || this.tileManager !== null;
+    if (hasWorldStreaming) {
       const wx = prev.vehicle.position.x + (curr.vehicle.position.x - prev.vehicle.position.x) * alpha;
       const wz = prev.vehicle.position.z + (curr.vehicle.position.z - prev.vehicle.position.z) * alpha;
       const shiftRes = this.originShift.update(wx, wz);
       const ox = shiftRes.originX;
       const oz = shiftRes.originZ;
       this.vehicleVisual.setWorldOriginOffset(ox, oz);
-      this.chunkStreamer.update(wx, wz, ox, oz);
+      this.chunkStreamer?.update(wx, wz, ox, oz);
+      this.tileManager?.update(wx, wz, ox, oz);
       if (shiftRes.shifted) {
         syncGroundOriginOffset(this.groundGroup, ox, oz);
       }
@@ -608,7 +654,7 @@ export class TrolleybusRenderer {
     }
 
     const desiredFar =
-      this.chunkStreamer !== null && this.cameraRig.getMode() === 'top-down' ? 2400 : 500;
+      hasWorldStreaming && this.cameraRig.getMode() === 'top-down' ? 2400 : 500;
     if (desiredFar !== this.lastCamFar) {
       this.lastCamFar = desiredFar;
       this.camera.far = desiredFar;
@@ -620,7 +666,7 @@ export class TrolleybusRenderer {
       envDtSec,
       this.vehicleVisual.chassisGroup.position
     );
-    if (this.chunkStreamer !== null && this.cameraRig.getMode() === 'top-down' && this.scene.fog instanceof THREE.Fog) {
+    if (hasWorldStreaming && this.cameraRig.getMode() === 'top-down' && this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.near = 1400;
       this.scene.fog.far = 2300;
     }
@@ -905,6 +951,7 @@ export class TrolleybusRenderer {
     this.cameraController?.dispose();
     this.vehicleVisual.dispose();
     this.chunkStreamer?.dispose();
+    this.tileManager?.dispose();
     this.disposer.disposeAll();
     this.renderer?.dispose();
   }

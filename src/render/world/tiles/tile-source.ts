@@ -1,0 +1,129 @@
+/**
+ * Источники gzip-байтов тайлов LOD для TileManager.
+ *
+ * Два рабочих источника:
+ *  - LocalTileSource   — статика из public/ (./tiles/tile_X_Y.json.gz);
+ *  - YandexDiskTileSource — публичная папка Яндекс.Диска (cloud-api → downloader → mds;
+ *    CORS отражает origin на всех трёх хопах — проверено).
+ * FallbackTileSource перебирает источники по порядку и запоминает,
+ * какой сработал (чтобы не дёргать Яндекс на каждый тайл локальной сборки).
+ */
+
+/** Публичная папка с картой (sim/): core.json.gz, lod_manifest.json, tiles/*.json.gz */
+export const YANDEX_PUBLIC_KEY = 'https://disk.yandex.ru/d/YHHVJG59GPzqCA';
+
+export interface TileSource {
+  /** Gzip-байты тайла по пути из манифеста (напр. 'tiles/tile_6_6.json.gz'). */
+  loadTileGzip(file: string): Promise<Uint8Array>;
+}
+
+export class LocalTileSource implements TileSource {
+  public constructor(private readonly baseUrl = '.') {}
+
+  public async loadTileGzip(file: string): Promise<Uint8Array> {
+    const url = `${this.baseUrl}/${file.replace(/^\//, '')}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`local tile ${url}: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    // Vite dev (SPA-fallback) отдаёт index.html с HTTP 200 на несуществующие
+    // пути — принимаем только реальный gzip (сигнатура 1f 8b), иначе
+    // FallbackTileSource уйдёт на Яндекс.Диск.
+    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+      throw new Error(`local tile ${url}: не gzip (SPA-fallback?)`);
+    }
+    return bytes;
+  }
+}
+
+/** URL ресурса публичной папки Яндекс.Диска (path — от корня папки, с ведущим '/'). */
+export function yandexResourceUrl(publicKey: string, path: string): string {
+  const p = path.startsWith('/') ? path : `/${path}`;
+  return `https://cloud-api.yandex.net/v1/disk/public/resources?public_key=${encodeURIComponent(
+    publicKey
+  )}&path=${encodeURIComponent(p)}&fields=file`;
+}
+
+export class YandexDiskTileSource implements TileSource {
+  private readonly urlCache = new Map<string, string>();
+
+  public constructor(private readonly publicKey = YANDEX_PUBLIC_KEY) {}
+
+  public async loadTileGzip(file: string): Promise<Uint8Array> {
+    const path = file.startsWith('/') ? file : `/${file}`;
+    let url = this.urlCache.get(path);
+    if (url === undefined) {
+      url = await this.resolveFileUrl(path);
+      this.urlCache.set(path, url);
+    }
+    try {
+      return await this.fetchBytes(url);
+    } catch {
+      // Ссылка downloader может протухнуть — перерезолвим один раз без кэша.
+      this.urlCache.delete(path);
+      url = await this.resolveFileUrl(path);
+      this.urlCache.set(path, url);
+      return await this.fetchBytes(url);
+    }
+  }
+
+  private async resolveFileUrl(path: string): Promise<string> {
+    const res = await fetch(yandexResourceUrl(this.publicKey, path));
+    if (!res.ok) throw new Error(`yandex resolve ${path}: HTTP ${res.status}`);
+    const data = (await res.json()) as { file?: string };
+    if (!data.file) throw new Error(`yandex resolve ${path}: нет поля file`);
+    return data.file;
+  }
+
+  private async fetchBytes(url: string): Promise<Uint8Array> {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`yandex download: HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+}
+
+/** Пробует источники по порядку; после успеха этот источник закрепляется за файлом. */
+export class FallbackTileSource implements TileSource {
+  private readonly preferred = new Map<string, TileSource>();
+
+  public constructor(private readonly sources: readonly TileSource[]) {
+    if (sources.length === 0) throw new Error('FallbackTileSource: пустой список источников');
+  }
+
+  public async loadTileGzip(file: string): Promise<Uint8Array> {
+    const pinned = this.preferred.get(file);
+    if (pinned) return pinned.loadTileGzip(file);
+
+    let lastError: unknown = null;
+    for (const src of this.sources) {
+      try {
+        const bytes = await src.loadTileGzip(file);
+        this.preferred.set(file, src);
+        return bytes;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`все источники не дали ${file}`);
+  }
+}
+
+export type TileSourceMode = 'auto' | 'local' | 'yandex';
+
+/**
+ * Фабрика источников по query-параметру ?tiles=:
+ *  - auto (default): локальный ./tiles → Яндекс.Диск;
+ *  - local: только статика;
+ *  - yandex: только Яндекс.Диск.
+ */
+export function createTileSource(mode: TileSourceMode = 'auto'): TileSource {
+  const local = new LocalTileSource('.');
+  const yandex = new YandexDiskTileSource();
+  switch (mode) {
+    case 'local':
+      return local;
+    case 'yandex':
+      return yandex;
+    default:
+      return new FallbackTileSource([local, yandex]);
+  }
+}

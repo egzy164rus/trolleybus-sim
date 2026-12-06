@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { StaticCityChunkBucket, StaticCityWorldData } from '@shared/index';
 import { RenderDisposer } from '../memory/disposer';
+import { appendBoxPart, appendQuadStrip } from './geo-helpers';
 
 interface LoadedChunkEntry {
   readonly key: string;
@@ -15,68 +16,9 @@ interface LoadedChunkEntry {
   readonly disposer: RenderDisposer;
 }
 
-function appendBoxPart(
-  target: THREE.BufferGeometry[],
-  w: number,
-  h: number,
-  d: number,
-  x: number,
-  y: number,
-  z: number,
-  yawRad = 0
-): void {
-  const g = new THREE.BoxGeometry(w, h, d);
-  if (yawRad !== 0) g.rotateY(yawRad);
-  g.translate(x, y, z);
-  const nonIdx = g.index ? g.toNonIndexed() : g;
-  if (nonIdx !== g) g.dispose();
-  nonIdx.deleteAttribute('uv');
-  target.push(nonIdx);
-}
-
-/** Размер тайла текстуры асфальта в метрах (мировая проекция UV дорог). */
-const ROAD_UV_TILE_M = 8;
 // Палитра крон: от тёмно-изумрудной до светло-весенней (деревья и кусты)
 const TREE_CROWN_GREENS = [0x3f7d3b, 0x4f8f45, 0x567f3a, 0x6b9a4e, 0x3b6e46, 0x467a3f];
 
-function appendQuadStrip(
-  target: THREE.BufferGeometry[],
-  x1: number,
-  z1: number,
-  x2: number,
-  z2: number,
-  widthM: number,
-  y: number,
-  uvOriginX?: number,
-  uvOriginZ?: number,
-  uvTileM: number = ROAD_UV_TILE_M
-): void {
-  const dx = x2 - x1;
-  const dz = z2 - z1;
-  const len = Math.hypot(dx, dz);
-  if (len < 0.05) return;
-  const yaw = Math.atan2(-dx, -dz);
-  const p = new THREE.PlaneGeometry(widthM, len + widthM * 0.45);
-  p.rotateX(-Math.PI / 2);
-  p.rotateY(yaw);
-  p.translate((x1 + x2) * 0.5, y, (z1 + z2) * 0.5);
-  const nonIdx = p.index ? p.toNonIndexed() : p;
-  if (nonIdx !== p) p.dispose();
-  if (uvOriginX !== undefined && uvOriginZ !== undefined) {
-    // Мировая (не зависящая от чанка) проекция UV: текстура непрерывна
-    // через границы чанков и сегментов, без растяжки на стыках.
-    const pos = nonIdx.getAttribute('position');
-    const uvArr = new Float32Array(pos.count * 2);
-    for (let i = 0; i < pos.count; i++) {
-      uvArr[i * 2] = (pos.getX(i) + uvOriginX) / uvTileM;
-      uvArr[i * 2 + 1] = (pos.getZ(i) + uvOriginZ) / uvTileM;
-    }
-    nonIdx.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
-  } else {
-    nonIdx.deleteAttribute('uv');
-  }
-  target.push(nonIdx);
-}
 
 /** Детерминированный PRNG для процедурных текстур (стабильный результат между загрузками). */
 function makeSeededRng(seed: number): () => number {

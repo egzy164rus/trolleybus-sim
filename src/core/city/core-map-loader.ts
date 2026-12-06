@@ -83,8 +83,14 @@ export interface LodManifest {
 
 const textDecoder = new TextDecoder();
 
-/** Распаковывает gzip на лету (pako — общий код для браузера и Node). */
+/**
+ * Распаковывает gzip на лету (pako — общий код для браузера и Node).
+ * Если gzip-сигнатуры (1f 8b) нет — возвращаем байты как есть: статические
+ * серверы (vite dev для *.gz) отдают файл с Content-Encoding: gzip, и браузер
+ * уже распаковал его прозрачно до fetch().
+ */
 export function inflateGzip(bytes: Uint8Array): Uint8Array {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
   return ungzip(bytes);
 }
 

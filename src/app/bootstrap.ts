@@ -22,13 +22,24 @@ import {
   wireGraphToCatenaryConfig
 } from '@core/index';
 import type { StaticCityJson, StaticCityWorldData } from '@shared/index';
+import {
+  parseCoreMap,
+  parseLodManifest,
+  parseTile,
+  type LodManifest
+} from '@core/city/core-map-loader';
+import { buildWireGraphFromCore, coreStartPose } from '@core/city/core-wire-graph';
 import { InputSmoother, KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import {
   CrowdAudioPlayer,
   DerailSoundPlayer,
   DerailToast,
+  createTileSource,
   TrolleybusRenderer,
-  WearAudioPlayer
+  WearAudioPlayer,
+  YandexDiskTileSource,
+  yandexResourceUrl,
+  YANDEX_PUBLIC_KEY
 } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
@@ -84,6 +95,34 @@ function hideLoadingOverlay(): void {
   }, 460);
 }
 
+/** lod_manifest.json: локально из public/newmap, иначе — публичная папка Яндекс.Диска. */
+async function fetchLodManifest(): Promise<LodManifest> {
+  try {
+    const res = await fetch('./newmap/lod_manifest.json');
+    if (res.ok) return parseLodManifest(await res.text());
+  } catch {
+    // fallback на Яндекс ниже
+  }
+  const apiRes = await fetch(yandexResourceUrl(YANDEX_PUBLIC_KEY, '/lod_manifest.json'));
+  if (!apiRes.ok) throw new Error(`yandex resolve lod_manifest.json: HTTP ${apiRes.status}`);
+  const { file } = (await apiRes.json()) as { file?: string };
+  if (!file) throw new Error('yandex: нет ссылки на lod_manifest.json');
+  const fileRes = await fetch(file);
+  if (!fileRes.ok) throw new Error(`yandex download lod_manifest.json: HTTP ${fileRes.status}`);
+  return parseLodManifest(await fileRes.text());
+}
+
+/** core.json.gz: локально из public/newmap, иначе — Яндекс.Диск (resolve+download). */
+async function fetchCoreMapBytes(): Promise<Uint8Array> {
+  try {
+    const res = await fetch('./newmap/core.json.gz');
+    if (res.ok) return new Uint8Array(await res.arrayBuffer());
+  } catch {
+    // fallback на Яндекс ниже
+  }
+  return new YandexDiskTileSource().loadTileGzip('core.json.gz');
+}
+
 export async function startApplication(canvas: HTMLCanvasElement): Promise<() => void> {
   updateLoadingOverlay(15, 'Загрузка конфигурации маршрута и города...');
 
@@ -105,14 +144,20 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         : simSettingsRaw
   );
   const useLegacyCity = searchParams?.get('legacyCity') === '1' || useDebugCity;
+  // ?map=new — новая карта (core.json.gz + lod_manifest + стриминг тайлов):
+  // имеет приоритет над статичной картой и демо-городом.
+  const useNewMap = searchParams?.get('map') === 'new';
   const isStaticCityMode =
-    !useLegacyCity && !useDebugRoadside && simSettings.graphics?.staticCity === true;
+    !useNewMap &&
+    !useLegacyCity &&
+    !useDebugRoadside &&
+    simSettings.graphics?.staticCity === true;
 
   let stopsCfg = validateStopsConfig(stopsRaw);
   let routeCfg = validateRouteConfig(route1Raw, stopsCfg);
   const roadsideCfg = validateRoadsideConfig(roadsideRaw);
   let cityMapCfg = validateCityMapConfig(cityMapRaw);
-  const isCityMode = useDebugCity || simSettings.graphics?.cityRoads === true;
+  const isCityMode = !useNewMap && (useDebugCity || simSettings.graphics?.cityRoads === true);
   let wireGraphCfg = isCityMode
     ? generateWireFromMap(cityMapCfg)
     : validateWireGraphConfig(demoWireGraphRaw);
@@ -120,10 +165,35 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     ? wireGraphToCatenaryConfig(wireGraphCfg)
     : validateCatenaryConfig(catenaryRaw);
   let staticCityWorld: StaticCityWorldData | undefined;
+  let newMapManifest: LodManifest | undefined;
   let startDepotLabel = 'Стартовая площадка';
   let initialPose: InitialVehiclePose;
 
-  if (isStaticCityMode) {
+  if (useNewMap) {
+    // Старте новой карты: только core.json.gz (провода/маршруты), манифест
+    // тайлов и точка старта на маршруте. Тайлы подгружаются стримингом.
+    updateLoadingOverlay(20, 'Загрузка core.json.gz и манифеста тайлов...');
+    const [coreBytes, manifest] = await Promise.all([
+      fetchCoreMapBytes(),
+      fetchLodManifest()
+    ]);
+    const coreMap = parseCoreMap(coreBytes);
+    newMapManifest = manifest;
+
+    updateLoadingOverlay(32, 'Контактная сеть новой карты...');
+    wireGraphCfg = buildWireGraphFromCore(coreMap);
+    catenaryCfg = wireGraphToCatenaryConfig(wireGraphCfg);
+
+    const start = coreStartPose(coreMap, searchParams?.get('route') ?? undefined);
+    startDepotLabel = `Маршрут ${start.routeId}`;
+    initialPose = {
+      x: start.x,
+      z: start.z,
+      yawRad: start.yawRad,
+      polesStowed: !isInspectMode,
+      initialDoorsOpen: !isInspectMode
+    };
+  } else if (isStaticCityMode) {
     updateLoadingOverlay(28, 'Загрузка статичной карты города 1:1...');
     const staticMod = await import('../../configs/static-city.json');
     const built = buildStaticCityData(staticMod.default as unknown as StaticCityJson);
@@ -214,6 +284,32 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       initialPose.z
     );
   }
+  if (newMapManifest) {
+    // Стриминг тайлов: ?tiles=auto (локальный ./tiles → Яндекс.Диск) | local | yandex
+    const tilesParam = searchParams?.get('tiles');
+    const tilesMode = tilesParam === 'local' || tilesParam === 'yandex' ? tilesParam : 'auto';
+    renderer.initTileStreaming(
+      newMapManifest,
+      createTileSource(tilesMode),
+      parseTile,
+      initialPose.x,
+      initialPose.z,
+      // Диагностика стриминга: время сборки тайла — в консоль (?map=new)
+      (event) => {
+        if (event.type === 'load') {
+          console.log(`[tiles] +${event.tileId} за ${event.ms} мс`);
+        } else if (event.type === 'fail') {
+          console.warn(`[tiles] !${event.tileId}: ${event.error}`);
+        }
+      }
+    );
+    // Разовая сводка через8 с: сколько тайлов в сцене и сколько треугольников
+    // (удобно смотреть в консоли Safari на iPhone при проверке FPS).
+    window.setTimeout(() => {
+      const stats = renderer.getTileManager()?.getStats();
+      if (stats) console.log('[tiles] stats', JSON.stringify(stats));
+    }, 8000);
+  }
   const poleSound = new PoleSoundPlayer();
   const motorSound = new TractionMotorSound();
   const wearAudio = new WearAudioPlayer({
@@ -248,7 +344,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     scheduleSystem.setEnabled(false);
   }
   renderer.initCityLife(
-    isInspectMode ? { ...stopsCfg, stops: [] } : stopsCfg,
+    // В новой карте демо-остановки не показываем (они в координатах старого города)
+    isInspectMode || useNewMap ? { ...stopsCfg, stops: [] } : stopsCfg,
     trafficLights?.getPosts(),
     isCityMode && !isStaticCityMode && !isInspectMode ? cityMapCfg : undefined
   );

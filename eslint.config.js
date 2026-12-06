@@ -5,7 +5,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ['dist/**', 'node_modules/**', 'scripts/**']
+    ignores: ['dist/**', 'node_modules/**', 'scripts/**', '.cache/**']
   },
   {
     files: ['src/shared/**/*.ts'],

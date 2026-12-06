@@ -45,6 +45,18 @@ export {
   type OriginShiftStepResult
 } from './world/origin-shift';
 export { StaticCityChunkStreamer } from './world/static-city-chunks';
+export { TileManager } from './world/tiles/tile-manager';
+export type { TileManagerEvent, TileManagerStats, TileManifest } from './world/tiles/tile-manager';
+export {
+  createTileSource,
+  FallbackTileSource,
+  LocalTileSource,
+  YandexDiskTileSource,
+  yandexResourceUrl,
+  YANDEX_PUBLIC_KEY
+} from './world/tiles/tile-source';
+export type { TileSource, TileSourceMode } from './world/tiles/tile-source';
+export { buildTileGroup, createTileMaterials } from './world/tiles/tile-geometry';
 export {
   DERAIL_REASON_MESSAGES,
   DERAIL_TOAST_DURATION_S,

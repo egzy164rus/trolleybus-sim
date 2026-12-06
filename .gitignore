@@ -19,3 +19,7 @@ trolleybus-sim-code.zip
 
 # логи автопилота/скриптов
 logs/
+
+# локальные данные новой карты для dev-сервера (тянутся из newmap/ или Яндекс.Диска)
+public/tiles/
+public/newmap/
