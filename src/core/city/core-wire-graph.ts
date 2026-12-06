@@ -138,6 +138,43 @@ export function buildWireGraphFromCore(
 }
 
 /** Стартовая позиция на маршруте новой карты: первая точка blocks + yaw по второй. */
+/**
+ * Магнит точки к дорожному полотну: проецирует (x, z) на ближайший
+ * road_corridor (предпочтительно — маршрутный). Спавн «в траве»
+ * недопустим: даже если путь в данных чуть смещён, автобус встаёт
+ * на асфальт. При аномально далёкой дороге (>50 м) возвращает
+ * исходную точку — не телепортируем при битых данных.
+ */
+function snapToRoad(
+  core: CoreMapData,
+  x: number,
+  z: number,
+  routeId: string
+): { readonly x: number; readonly z: number; readonly dist: number } {
+  const corridors = core.road_corridors;
+  const forRoute = corridors.filter((c) => c.route_refs?.includes(routeId));
+  const pool = forRoute.length > 0 ? forRoute : corridors;
+  let best = Infinity;
+  let bx = x;
+  let bz = z;
+  for (const c of pool) {
+    const dx = c.x2 - c.x1;
+    const dz = c.z2 - c.z1;
+    const len2 = dx * dx + dz * dz;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - c.x1) * dx + (z - c.z1) * dz) / len2)) : 0;
+    const px = c.x1 + t * dx;
+    const pz = c.z1 + t * dz;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < best) {
+      best = d;
+      bx = px;
+      bz = pz;
+    }
+  }
+  if (best > 50) return { x, z, dist: best };
+  return { x: bx, z: bz, dist: best };
+}
+
 export function coreStartPose(
   core: CoreMapData,
   routeName?: string
@@ -156,5 +193,7 @@ export function coreStartPose(
   const dx = b[0]! - a[0]!;
   const dz = b[1]! - a[1]!;
   // Конвенция «вперёд = −Z»: yaw = atan2(−dx, −dz) — как в автопилоте.
-  return { x: a[0]!, z: a[1]!, yawRad: Math.atan2(-dx, -dz), routeId };
+  const yawRad = Math.atan2(-dx, -dz);
+  const snapped = snapToRoad(core, a[0]!, a[1]!, routeId);
+  return { x: snapped.x, z: snapped.z, yawRad, routeId };
 }

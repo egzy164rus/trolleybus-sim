@@ -120,6 +120,9 @@ export async function prefetchAllTiles(
   const worker = async (): Promise<void> => {
     for (;;) {
       if (options.signal?.aborted) return;
+      // Офлайн — не копим ошибки: претч просто ждёт сети (следующий запуск
+      // продолжит: закэшированные файлы пропускаются мгновенно).
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const i = next++;
       if (i >= total) return;
       const file = manifest.tiles[i]!.file;

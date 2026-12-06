@@ -281,5 +281,26 @@ describe.runIf(HAS_REAL_MAP)('реальные данные newmap/', () => {
     expect(Number.isFinite(start.z)).toBe(true);
     expect(Number.isFinite(start.yawRad)).toBe(true);
     expect(start.routeId).toBe('7_forward');
+
+    // Спавн примагничен к дорожному полотну: точка пути проецируется
+    // на ближайший маршрутный corridor — автобус не встаёт в траву.
+    const distToRoad = Math.min(
+      ...core.road_corridors
+        .filter((c) => c.route_refs?.includes('7_forward') ?? false)
+        .map((c) => {
+          const dx = c.x2 - c.x1;
+          const dz = c.z2 - c.z1;
+          const len2 = dx * dx + dz * dz;
+          const t =
+            len2 > 0
+              ? Math.max(
+                  0,
+                  Math.min(1, ((start.x - c.x1) * dx + (start.z - c.z1) * dz) / len2)
+                )
+              : 0;
+          return Math.hypot(start.x - (c.x1 + t * dx), start.z - (c.z1 + t * dz));
+        })
+    );
+    expect(distToRoad).toBeLessThan(0.01);
   });
 });

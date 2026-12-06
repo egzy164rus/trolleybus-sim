@@ -45,11 +45,13 @@ export class LocalTileSource implements TileSource {
     const res = await fetchWithTimeout(url, 15_000);
     if (!res.ok) throw new Error(`local tile ${url}: HTTP ${res.status}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
-    // Vite dev (SPA-fallback) отдаёт index.html с HTTP 200 на несуществующие
-    // пути — принимаем только реальный gzip (сигнатура 1f 8b), иначе
-    // FallbackTileSource уйдёт на Яндекс.Диск.
-    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
-      throw new Error(`local tile ${url}: не gzip (SPA-fallback?)`);
+    // Принимаем gzip (сигнатура 1f 8b) либо уже распакованный JSON:
+    // vite dev отдаёт .gz с Content-Encoding: gzip, браузер распаковывает
+    // на входе. HTML-заглушку SPA-fallback («<») отвергаем — это не тайл.
+    const isGzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
+    const isJson = bytes[0] === 0x7b || bytes[0] === 0x5b; // '{' | '['
+    if (!isGzip && !isJson) {
+      throw new Error(`local tile ${url}: не gzip/JSON (SPA-fallback?)`);
     }
     return bytes;
   }
@@ -131,19 +133,19 @@ export type TileSourceMode = 'auto' | 'local' | 'yandex';
 
 /**
  * Фабрика источников по query-параметру ?tiles=:
- *  - auto (default): локальный ./tiles → Яндекс.Диск;
- *  - local: только статика;
- *  - yandex: только Яндекс.Диск.
+ *  - auto (default) и local: только локальный ./tiles — все 2101 тайл
+ *    лежат в public/tiles и деплоятся на GitHub Pages (Яндекс.Диск
+ *    из цепочки убран);
+ *  - yandex: аварийный явный режим ?tiles=yandex (бывший Яндекс.Диск),
+ *    в обычной работе не используется.
  */
 export function createTileSource(mode: TileSourceMode = 'auto'): TileSource {
   const local = new LocalTileSource('.');
-  const yandex = new YandexDiskTileSource();
   switch (mode) {
-    case 'local':
-      return local;
     case 'yandex':
-      return yandex;
+      return new YandexDiskTileSource();
+    case 'local':
     default:
-      return new FallbackTileSource([local, yandex]);
+      return local;
   }
 }

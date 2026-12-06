@@ -46,6 +46,8 @@ export interface CoreRoadCorridor {
   readonly z2: number;
   readonly rendered_lanes?: number;
   readonly lane_width_m?: number;
+  /** Маршруты, проходящие по этому коридору (напр. ['7_forward']). */
+  readonly route_refs?: readonly string[];
 }
 
 export interface CoreMapData {
