@@ -56,6 +56,15 @@ export class WearSystem {
   private poleInsertsUpgrade = false;
   private powerSteeringUpgrade = false;
   private soundproofingUpgrade = false;
+  private enabled = true;
+
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
 
   public getSnapshot(): WearStateSnapshot {
     return {
@@ -135,6 +144,7 @@ export class WearSystem {
   }
 
   public step(input: WearStepInput): void {
+    if (!this.enabled) return;
     const dt = Math.max(0, input.dtSec);
     const absSpeed = Math.abs(input.forwardSpeedMps);
 

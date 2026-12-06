@@ -52,6 +52,7 @@ export interface HudPerfInfo {
 
 export interface DebugHudOptions {
   readonly debugHudEnabled?: boolean;
+  readonly inspectMode?: boolean;
 }
 
 export interface RoadsideMeasurementSummary {
@@ -243,6 +244,11 @@ export function isDebugHudQueryEnabled(search: string): boolean {
   return new URLSearchParams(search).get('debug') === '1';
 }
 
+export function isInspectModeQueryEnabled(search: string): boolean {
+  if (!search) return false;
+  return new URLSearchParams(search).get('inspect') === '1';
+}
+
 const CAMERA_MODE_LABELS: Record<CameraMode, string> = {
   chase: 'Chase',
   'free-look': 'Free',
@@ -431,6 +437,11 @@ export class DebugHud {
   private readonly bannerEl: HTMLDivElement;
   private readonly roadsideTracker = new RoadsideMeasurementTracker();
   private readonly debugHudEnabled: boolean;
+  private readonly inspectMode: boolean;
+  private readonly inspectBarEl: HTMLDivElement | null = null;
+  private readonly inspectCamBtn: HTMLButtonElement | null = null;
+  private readonly inspectTopDownBtn: HTMLButtonElement | null = null;
+  private readonly inspectPolesBtn: HTMLButtonElement | null = null;
   private detailsOpen = false;
   private visible = true;
   private bannerUntilMs = 0;
@@ -443,6 +454,7 @@ export class DebugHud {
   public constructor(callbacks: DebugHudCallbacks, options?: DebugHudOptions) {
     ensureHudStyles();
     this.debugHudEnabled = options?.debugHudEnabled === true;
+    this.inspectMode = options?.inspectMode === true;
 
     this.root = document.createElement('div');
     this.root.dataset.uiControl = 'true';
@@ -459,12 +471,51 @@ export class DebugHud {
       '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif';
 
     const topRow = document.createElement('div');
-    topRow.style.display = 'flex';
+    topRow.dataset.hudTopRow = 'true';
+    topRow.style.display = this.inspectMode ? 'none' : 'flex';
     topRow.style.justifyContent = 'space-between';
     topRow.style.alignItems = 'center';
     topRow.style.flexWrap = 'wrap';
     topRow.style.gap = '4px';
     this.root.appendChild(topRow);
+
+    if (this.inspectMode) {
+      this.inspectBarEl = document.createElement('div');
+      this.inspectBarEl.dataset.hudControl = 'inspect-bar';
+      this.inspectBarEl.dataset.uiControl = 'true';
+      this.inspectBarEl.style.pointerEvents = 'auto';
+      this.inspectBarEl.style.alignSelf = 'flex-end';
+      this.inspectBarEl.style.display = 'flex';
+      this.inspectBarEl.style.gap = '4px';
+
+      this.inspectCamBtn = this.makeIconButton(
+        ICON_CAMERA,
+        'Камера',
+        'Переключить камеру (C)',
+        callbacks.onCycleCamera
+      );
+      this.inspectCamBtn.dataset.hudControl = 'inspect-camera';
+
+      this.inspectTopDownBtn = this.makeDebugButton('Вид сверху', () =>
+        callbacks.onTopDownCamera?.()
+      );
+      this.inspectTopDownBtn.dataset.hudControl = 'inspect-top-down';
+
+      this.inspectPolesBtn = this.makeIconButton(
+        ICON_POLES,
+        'Штанги (P)',
+        'Поставить штанги на провода (P)',
+        callbacks.onReattachPoles
+      );
+      this.inspectPolesBtn.dataset.hudControl = 'inspect-poles';
+
+      this.inspectBarEl.append(
+        this.inspectCamBtn,
+        this.inspectTopDownBtn,
+        this.inspectPolesBtn
+      );
+      this.root.appendChild(this.inspectBarEl);
+    }
 
     // 1. Левая ультракомпактная полупрозрачная панель телеметрии (БЕЗ pos и лишних отступов)
     this.telemetryBar = document.createElement('div');
@@ -1053,6 +1104,7 @@ export class DebugHud {
   }
 
   public notifyAlert(message: string, durationMs = 3000): void {
+    if (this.inspectMode) return;
     this.bannerEl.textContent = message;
     this.bannerEl.style.display = 'block';
     this.bannerUntilMs = performance.now() + durationMs;
@@ -1099,6 +1151,7 @@ export class DebugHud {
   }
 
   public notifyDewired(side: 'left' | 'right', reason: PoleDewireReason): void {
+    if (this.inspectMode) return;
     const sideLabel = side === 'left' ? 'Левая' : 'Правая';
     this.bannerEl.textContent = `${sideLabel} штанга сошла (${reason}) — нажмите P`;
     this.bannerEl.style.display = 'block';
@@ -1195,6 +1248,16 @@ export class DebugHud {
       camLabelSpan.textContent = CAMERA_MODE_LABELS[cameraMode] ?? cameraMode;
     }
     this.topDownBtn?.classList.toggle('active', cameraMode === 'top-down');
+    if (this.inspectMode) {
+      const inspectCamSpan = this.inspectCamBtn?.querySelector('span');
+      if (inspectCamSpan) {
+        inspectCamSpan.textContent = CAMERA_MODE_LABELS[cameraMode] ?? cameraMode;
+      }
+      this.inspectTopDownBtn?.classList.toggle('active', cameraMode === 'top-down');
+      const polesOk =
+        leftPole?.contactState === 'on_wire' && rightPole?.contactState === 'on_wire';
+      this.inspectPolesBtn?.classList.toggle('active', polesOk);
+    }
 
     const rt = snapshot.route;
     if (this.freeRoamActive) {

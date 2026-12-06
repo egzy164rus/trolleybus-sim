@@ -244,6 +244,15 @@ export class SimulationCore {
     }
   }
 
+  public setInspectMode(enabled: boolean): void {
+    this.setFreeRoam(enabled);
+    this.wearSystem.setEnabled(!enabled);
+    this.stopsDoors.setPassengerExchangeEnabled(!enabled);
+    if (enabled) {
+      this.rainIntensity = 0;
+    }
+  }
+
   public isFreeRoam(): boolean {
     return this.freeRoamMode;
   }

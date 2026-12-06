@@ -75,6 +75,21 @@ export class EnvironmentSystem {
   private prevIsNight = false;
   private currentDayFactor = 1;
   private currentRoadRoughness = 0.92;
+  private lockedClearDay = false;
+
+  public setLockedClearDay(locked: boolean): void {
+    this.lockedClearDay = locked;
+    if (locked) {
+      this.timeOfDay01 = 0.5;
+      this.manualWeatherOverride = 'clear';
+      this.targetRainIntensity = 0;
+      this.rainIntensity = 0;
+    }
+  }
+
+  public isLockedClearDay(): boolean {
+    return this.lockedClearDay;
+  }
 
   // Scratch-объекты (без аллокаций в update())
   private readonly sunDirScratch = new THREE.Vector3();
@@ -234,17 +249,23 @@ export class EnvironmentSystem {
   public update(dtSec: number, focusPos: THREE.Vector3): { readonly autoEnableHeadlights: boolean } {
     const safeDt = Math.max(0, Math.min(0.1, dtSec));
 
-    // 1. Течение времени суток
-    if (this.timeScale > 0 && safeDt > 0) {
-      this.timeOfDay01 = (this.timeOfDay01 + (safeDt * this.timeScale) / DAY_CYCLE_SEC) % 1;
-    }
+    if (this.lockedClearDay) {
+      this.timeOfDay01 = 0.5;
+      this.targetRainIntensity = 0;
+      this.rainIntensity = 0;
+    } else {
+      // 1. Течение времени суток
+      if (this.timeScale > 0 && safeDt > 0) {
+        this.timeOfDay01 = (this.timeOfDay01 + (safeDt * this.timeScale) / DAY_CYCLE_SEC) % 1;
+      }
 
-    // 2. Цикл погоды (если не переопределён кнопкой в ?debug=1)
-    if (this.dynamicWeather && this.manualWeatherOverride === null && safeDt > 0) {
-      this.weatherTimerSec += safeDt;
-      const totalCycle = CLEAR_DURATION_SEC + RAIN_DURATION_SEC;
-      const phase = this.weatherTimerSec % totalCycle;
-      this.targetRainIntensity = phase >= CLEAR_DURATION_SEC ? 1 : 0;
+      // 2. Цикл погоды (если не переопределён кнопкой в ?debug=1)
+      if (this.dynamicWeather && this.manualWeatherOverride === null && safeDt > 0) {
+        this.weatherTimerSec += safeDt;
+        const totalCycle = CLEAR_DURATION_SEC + RAIN_DURATION_SEC;
+        const phase = this.weatherTimerSec % totalCycle;
+        this.targetRainIntensity = phase >= CLEAR_DURATION_SEC ? 1 : 0;
+      }
     }
 
     const transitionSec =

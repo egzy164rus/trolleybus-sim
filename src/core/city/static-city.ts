@@ -15,6 +15,7 @@ import type {
   StaticCityNodeRaw,
   StaticCityWorldData,
   StaticDepotPlacement,
+  StaticPolePlacement,
   StaticRoadSegment,
   StaticStopPlacement,
   StaticSwitchMarker,
@@ -28,8 +29,8 @@ export const STATIC_CITY_CHUNK_SIZE_M = 200;
 export const STATIC_CITY_ROAD_WIDTH_M = 8.4;
 export const STATIC_CITY_HALF_ROAD_M = STATIC_CITY_ROAD_WIDTH_M * 0.5;
 export const STATIC_CITY_LANE_OFFSET_M = 2.1;
-export const STATIC_CITY_WIRE_HEIGHT_M = 5.7;
-export const STATIC_CITY_WIRE_SPACING_M = 0.6;
+export const STATIC_CITY_WIRE_HEIGHT_M = 6.0;
+export const STATIC_CITY_WIRE_SPACING_M = 0.96;
 
 interface Vec2 {
   x: number;
@@ -93,6 +94,68 @@ const BUILDING_PALETTE = [
 ];
 const ROOF_PALETTE = [0x475569, 0x64748b, 0x7c2d12, 0x3f4c5e];
 
+function fitOrientedBoxFromFootprint(
+  footprint: readonly (readonly [number, number])[]
+): {
+  cx: number;
+  cz: number;
+  yawRad: number;
+  widthM: number;
+  depthM: number;
+  corners: ReadonlyArray<readonly [number, number]>;
+} {
+  let longestLenSq = 0;
+  let edgeUx = 1;
+  let edgeUz = 0;
+  for (let i = 0; i < footprint.length; i++) {
+    const a = footprint[i]!;
+    const b = footprint[(i + 1) % footprint.length]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const lSq = dx * dx + dz * dz;
+    if (lSq > longestLenSq) {
+      longestLenSq = lSq;
+      const len = Math.sqrt(lSq) || 1;
+      edgeUx = dx / len;
+      edgeUz = dz / len;
+    }
+  }
+  const perpX = -edgeUz;
+  const perpZ = edgeUx;
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const [x, z] of footprint) {
+    const u = x * edgeUx + z * edgeUz;
+    const v = x * perpX + z * perpZ;
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+
+  const midU = (minU + maxU) * 0.5;
+  const midV = (minV + maxV) * 0.5;
+  const cx = edgeUx * midU + perpX * midV;
+  const cz = edgeUz * midU + perpZ * midV;
+  const widthM = Math.max(4, maxU - minU);
+  const depthM = Math.max(4, maxV - minV);
+  const yawRad = Math.atan2(-perpX, -perpZ);
+
+  const hw = widthM * 0.5;
+  const hd = depthM * 0.5;
+  const corners: Array<readonly [number, number]> = [
+    [cx + edgeUx * hw + perpX * hd, cz + edgeUz * hw + perpZ * hd],
+    [cx - edgeUx * hw + perpX * hd, cz - edgeUz * hw + perpZ * hd],
+    [cx - edgeUx * hw - perpX * hd, cz - edgeUz * hw - perpZ * hd],
+    [cx + edgeUx * hw - perpX * hd, cz + edgeUz * hw - perpZ * hd]
+  ];
+
+  return { cx, cz, yawRad, widthM, depthM, corners };
+}
+
 export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult {
   const nodeMap = new Map<string, StaticCityNodeRaw>();
   let minX = Infinity;
@@ -115,104 +178,109 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
   }
   const bounds: StaticCityBounds = { minX, maxX, minZ, maxZ };
 
-  // 1. Дедуплицируем дорожные/проводные рёбра (исключая технические коннекторы к платформам)
-  interface RawPair {
-    fromId: string;
-    toId: string;
-    hasWire: boolean;
-  }
-  const uniquePairs = new Map<string, RawPair>();
+  const hasCorridorFormat =
+    Array.isArray(raw.road_corridors) && raw.road_corridors.length > 0;
 
-  for (const e of raw.edges) {
-    if (
-      e.verification === 'estimated_stop_connector' ||
-      e.verification === 'estimated_depot_connector'
-    ) {
-      continue;
-    }
-    if (!nodeMap.has(e.from) || !nodeMap.has(e.to) || e.from === e.to) continue;
-    const key = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
-    const existing = uniquePairs.get(key);
-    if (existing) {
-      if (e.type === 'wire') existing.hasWire = true;
-    } else {
-      uniquePairs.set(key, {
-        fromId: e.from,
-        toId: e.to,
-        hasWire: e.type === 'wire'
-      });
-    }
-  }
-
-  // 2. Разбиваем длинные (> 100 м) прямые рёбра на подсегменты строго на той же прямой,
-  // чтобы каждый кусок целиком жил внутри чанков 200x200 м без пропусков.
-  const subVertices = new Map<string, Vec2>();
-  for (const n of raw.nodes) {
-    subVertices.set(n.id, { x: n.x, z: n.z });
-  }
-
+  // 1. Дороги (из road_corridors нового редактора или из edges старого формата)
   const roadSegments: StaticRoadSegment[] = [];
-  const adjacency = new Map<string, Set<string>>();
-  const addAdj = (u: string, v: string): void => {
-    let su = adjacency.get(u);
-    if (!su) {
-      su = new Set();
-      adjacency.set(u, su);
-    }
-    su.add(v);
-  };
-
   let segSeq = 0;
-  let subNodeSeq = 0;
 
-  for (const pair of uniquePairs.values()) {
-    const a = nodeMap.get(pair.fromId)!;
-    const b = nodeMap.get(pair.toId)!;
-    const totalLen = Math.hypot(b.x - a.x, b.z - a.z);
-    if (totalLen < 0.25) continue;
-
+  const pushSubdividedRoad = (
+    fromId: string,
+    toId: string,
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    widthM: number,
+    hasWire: boolean
+  ): void => {
+    const totalLen = Math.hypot(x2 - x1, z2 - z1);
+    if (totalLen < 0.25) return;
     const pieces = Math.max(1, Math.ceil(totalLen / 100));
-    let prevId = pair.fromId;
-    let prevPos: Vec2 = { x: a.x, z: a.z };
-
+    let px = x1;
+    let pz = z1;
+    let prevNode = fromId;
     for (let k = 1; k <= pieces; k++) {
-      const nextId =
-        k === pieces ? pair.toId : `sc_sub_${subNodeSeq++}`;
       const t = k / pieces;
-      const nextPos: Vec2 =
-        k === pieces
-          ? { x: b.x, z: b.z }
-          : {
-              x: a.x + (b.x - a.x) * t,
-              z: a.z + (b.z - a.z) * t
-            };
-      if (k < pieces) {
-        subVertices.set(nextId, nextPos);
-      }
-
-      const len = Math.hypot(nextPos.x - prevPos.x, nextPos.z - prevPos.z);
-      const midX = (prevPos.x + nextPos.x) * 0.5;
-      const midZ = (prevPos.z + nextPos.z) * 0.5;
-
+      const nx = k === pieces ? x2 : x1 + (x2 - x1) * t;
+      const nz = k === pieces ? z2 : z1 + (z2 - z1) * t;
+      const nextNode = k === pieces ? toId : `sc_rsub_${segSeq}`;
+      const len = Math.hypot(nx - px, nz - pz);
+      const midX = (px + nx) * 0.5;
+      const midZ = (pz + nz) * 0.5;
       roadSegments.push({
         id: `sc_road_${segSeq++}`,
-        fromId: prevId,
-        toId: nextId,
-        x1: prevPos.x,
-        z1: prevPos.z,
-        x2: nextPos.x,
-        z2: nextPos.z,
+        fromId: prevNode,
+        toId: nextNode,
+        x1: px,
+        z1: pz,
+        x2: nx,
+        z2: nz,
         lengthM: len,
-        widthM: STATIC_CITY_ROAD_WIDTH_M,
-        hasWire: pair.hasWire,
+        widthM,
+        hasWire,
         chunkX: chunkCoord(midX),
         chunkZ: chunkCoord(midZ)
       });
-      addAdj(prevId, nextId);
-      addAdj(nextId, prevId);
+      px = nx;
+      pz = nz;
+      prevNode = nextNode;
+    }
+  };
 
-      prevId = nextId;
-      prevPos = nextPos;
+  if (hasCorridorFormat && raw.road_corridors) {
+    for (let i = 0; i < raw.road_corridors.length; i++) {
+      const rc = raw.road_corridors[i]!;
+      const lanes = rc.rendered_lanes ?? 6;
+      const laneW = rc.lane_width_m ?? 3.5;
+      const widthM = Math.max(6.0, lanes * laneW);
+      pushSubdividedRoad(
+        rc.from ?? `rc_a_${i}`,
+        rc.to ?? `rc_b_${i}`,
+        rc.x1,
+        rc.z1,
+        rc.x2,
+        rc.z2,
+        widthM,
+        true
+      );
+    }
+  } else if (raw.edges) {
+    const uniquePairs = new Map<string, { fromId: string; toId: string; hasWire: boolean }>();
+    for (const e of raw.edges) {
+      if (
+        e.verification === 'estimated_stop_connector' ||
+        e.verification === 'estimated_depot_connector'
+      ) {
+        continue;
+      }
+      if (!nodeMap.has(e.from) || !nodeMap.has(e.to) || e.from === e.to) continue;
+      const key = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
+      const existing = uniquePairs.get(key);
+      if (existing) {
+        if (e.type === 'wire') existing.hasWire = true;
+      } else {
+        uniquePairs.set(key, {
+          fromId: e.from,
+          toId: e.to,
+          hasWire: e.type === 'wire'
+        });
+      }
+    }
+    for (const pair of uniquePairs.values()) {
+      const a = nodeMap.get(pair.fromId)!;
+      const b = nodeMap.get(pair.toId)!;
+      pushSubdividedRoad(
+        pair.fromId,
+        pair.toId,
+        a.x,
+        a.z,
+        b.x,
+        b.z,
+        STATIC_CITY_ROAD_WIDTH_M,
+        pair.hasWire
+      );
     }
   }
 
@@ -220,7 +288,7 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
   const ROAD_GRID_CELL = 50;
   const roadGrid = new Map<string, StaticRoadSegment[]>();
   for (const r of roadSegments) {
-    const pad = STATIC_CITY_ROAD_WIDTH_M + 35;
+    const pad = r.widthM * 0.5 + 40;
     const minGx = Math.floor((Math.min(r.x1, r.x2) - pad) / ROAD_GRID_CELL);
     const maxGx = Math.floor((Math.max(r.x1, r.x2) + pad) / ROAD_GRID_CELL);
     const minGz = Math.floor((Math.min(r.z1, r.z2) - pad) / ROAD_GRID_CELL);
@@ -238,10 +306,14 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
     }
   }
 
-  const getMinRoadDistSq = (px: number, pz: number): { distSq: number; nearest: StaticRoadSegment | null } => {
+  const getRoadEdgeClearance = (
+    px: number,
+    pz: number
+  ): { clearanceM: number; centerDistSq: number; nearest: StaticRoadSegment | null } => {
     const gx = Math.floor(px / ROAD_GRID_CELL);
     const gz = Math.floor(pz / ROAD_GRID_CELL);
-    let bestSq = Infinity;
+    let minClearance = Infinity;
+    let bestCenterSq = Infinity;
     let nearest: StaticRoadSegment | null = null;
     for (let ox = -1; ox <= 1; ox++) {
       for (let oz = -1; oz <= 1; oz++) {
@@ -249,17 +321,20 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
         if (!list) continue;
         for (const r of list) {
           const dSq = pointToSegmentDistSq(px, pz, r.x1, r.z1, r.x2, r.z2);
-          if (dSq < bestSq) {
-            bestSq = dSq;
+          const dist = Math.sqrt(dSq);
+          const clearance = dist - r.widthM * 0.5;
+          if (clearance < minClearance) {
+            minClearance = clearance;
+            bestCenterSq = dSq;
             nearest = r;
           }
         }
       }
     }
-    return { distSq: bestSq, nearest };
+    return { clearanceM: minClearance, centerDistSq: bestCenterSq, nearest };
   };
 
-  // 3. Построение двусторонней контактной сети (WireGraph) со стрелками на перекрёстках
+  // 2. Построение WireGraph (прямые сегменты от узла к узлу + стрелки на развилках)
   const feedZoneId = 'feed_static_city';
   const wireNodes: WireNode[] = [];
   const wireEdges: WireEdge[] = [];
@@ -272,154 +347,18 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
     z: Number(p.z.toFixed(3))
   });
 
-  // Для каждой направленной полосы (u -> v) храним входной и выходной узел на правой полосе (+right * LANE_OFFSET_M)
-  interface DirectedLane {
-    readonly key: string;
-    readonly u: string;
-    readonly v: string;
-    readonly dir: Vec2;
-    readonly right: Vec2;
-    readonly startPos: Vec2;
-    readonly endPos: Vec2;
-    readonly entryNodeId: string;
-    readonly preEndNodeId: string;
-    readonly preEndPos: Vec2;
-  }
-
-  const directedLanes = new Map<string, DirectedLane>();
-  const incomingByNode = new Map<string, DirectedLane[]>();
-  const outgoingByNode = new Map<string, DirectedLane[]>();
   let wgNodeSeq = 0;
   let wgEdgeSeq = 0;
   let feedAdded = false;
 
-  const pushLane = (u: string, v: string, pU: Vec2, pV: Vec2, dir: Vec2, directionKind: 'forward' | 'reverse'): void => {
-    const right: Vec2 = { x: -dir.z, z: dir.x };
-    const len = Math.hypot(pV.x - pU.x, pV.z - pU.z);
-    const trim = Math.min(len * 0.2, 4.5);
-    const startPos: Vec2 = {
-      x: pU.x + dir.x * trim + right.x * STATIC_CITY_LANE_OFFSET_M,
-      z: pU.z + dir.z * trim + right.z * STATIC_CITY_LANE_OFFSET_M
-    };
-    const endPos: Vec2 = {
-      x: pV.x - dir.x * trim + right.x * STATIC_CITY_LANE_OFFSET_M,
-      z: pV.z - dir.z * trim + right.z * STATIC_CITY_LANE_OFFSET_M
-    };
-
-    const bodyLen = Math.max(0.5, Math.hypot(endPos.x - startPos.x, endPos.z - startPos.z));
-    const vDegree = adjacency.get(v)?.size ?? 1;
-    const guideBack = vDegree >= 3 ? Math.min(bodyLen * 0.4, 9.5) : 0;
-    const preEndPos: Vec2 =
-      guideBack > 0.5
-        ? {
-            x: endPos.x - dir.x * guideBack,
-            z: endPos.z - dir.z * guideBack
-          }
-        : endPos;
-
-    const entryNodeId = `wn_in_${wgNodeSeq++}`;
-    const preEndNodeId = guideBack > 0.5 ? `wn_pre_${wgNodeSeq++}` : `wn_end_${wgNodeSeq++}`;
-
-    const isFeed = !feedAdded;
-    if (isFeed) feedAdded = true;
-
-    wireNodes.push({
-      id: entryNodeId,
-      type: isFeed ? 'feed' : 'support',
-      position: makePos(startPos),
-      suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
-      feedZoneId,
-      ...(isFeed
-        ? {
-            feedConfig: {
-              substationId: 'tp_static_city',
-              voltageV: 600,
-              active: true
-            }
-          }
-        : {})
-    });
-
-    wireNodes.push({
-      id: preEndNodeId,
-      type: 'support',
-      position: makePos(preEndPos),
-      suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
-      feedZoneId
-    });
-
-    // Строго прямая линия от узла к узлу
-    wireEdges.push({
-      id: `we_${wgEdgeSeq++}`,
-      type: 'contact',
-      fromNodeId: entryNodeId,
-      toNodeId: preEndNodeId,
-      feedZoneId,
-      wireSpacingM: STATIC_CITY_WIRE_SPACING_M,
-      startHeightM: STATIC_CITY_WIRE_HEIGHT_M,
-      endHeightM: STATIC_CITY_WIRE_HEIGHT_M,
-      sagM: 0,
-      zigzag: { amplitudeM: 0, periodM: 1, phaseRad: 0 }
-    });
-
-    const midX = (startPos.x + preEndPos.x) * 0.5;
-    const midZ = (startPos.z + preEndPos.z) * 0.5;
-    wireLines.push({
-      id: `wl_${directionKind}_${wgEdgeSeq}`,
-      x1: startPos.x,
-      z1: startPos.z,
-      x2: preEndPos.x,
-      z2: preEndPos.z,
-      yM: STATIC_CITY_WIRE_HEIGHT_M,
-      wireSpacingM: STATIC_CITY_WIRE_SPACING_M,
-      direction: directionKind,
-      chunkX: chunkCoord(midX),
-      chunkZ: chunkCoord(midZ)
-    });
-
-    const lane: DirectedLane = {
-      key: `${u}->${v}`,
-      u,
-      v,
-      dir,
-      right,
-      startPos,
-      endPos,
-      entryNodeId,
-      preEndNodeId,
-      preEndPos
-    };
-    directedLanes.set(lane.key, lane);
-
-    let inArr = incomingByNode.get(v);
-    if (!inArr) {
-      inArr = [];
-      incomingByNode.set(v, inArr);
-    }
-    inArr.push(lane);
-
-    let outArr = outgoingByNode.get(u);
-    if (!outArr) {
-      outArr = [];
-      outgoingByNode.set(u, outArr);
-    }
-    outArr.push(lane);
-  };
-
-  for (const r of roadSegments) {
-    const dx = r.x2 - r.x1;
-    const dz = r.z2 - r.z1;
-    const len = Math.hypot(dx, dz) || 1;
-    const fwdDir: Vec2 = { x: dx / len, z: dz / len };
-    const revDir: Vec2 = { x: -dx / len, z: -dz / len };
-
-    pushLane(r.fromId, r.toId, { x: r.x1, z: r.z1 }, { x: r.x2, z: r.z2 }, fwdDir, 'forward');
-    pushLane(r.toId, r.fromId, { x: r.x2, z: r.z2 }, { x: r.x1, z: r.z1 }, revDir, 'reverse');
-  }
-
-  // Соединяем перекрёстки и создаём стрелки (switch) там, где 2+ исходящих направлений
-  const addConnectorEdge = (fromId: string, toId: string, a: Vec2, b: Vec2, dir: 'forward' | 'reverse' = 'forward'): string => {
-    const eid = `we_conn_${wgEdgeSeq++}`;
+  const pushWireEdge = (
+    fromId: string,
+    toId: string,
+    a: Vec2,
+    b: Vec2,
+    direction: 'forward' | 'reverse'
+  ): string => {
+    const eid = `we_${wgEdgeSeq++}`;
     wireEdges.push({
       id: eid,
       type: 'contact',
@@ -435,119 +374,359 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
     const mx = (a.x + b.x) * 0.5;
     const mz = (a.z + b.z) * 0.5;
     wireLines.push({
-      id: `wl_conn_${wgEdgeSeq}`,
+      id: `wl_${direction}_${wgEdgeSeq}`,
       x1: a.x,
       z1: a.z,
       x2: b.x,
       z2: b.z,
       yM: STATIC_CITY_WIRE_HEIGHT_M,
       wireSpacingM: STATIC_CITY_WIRE_SPACING_M,
-      direction: dir,
+      direction,
       chunkX: chunkCoord(mx),
       chunkZ: chunkCoord(mz)
     });
     return eid;
   };
 
-  for (const [nodeId, inLanes] of incomingByNode.entries()) {
-    const allOut = outgoingByNode.get(nodeId) ?? [];
-    if (allOut.length === 0) continue;
+  interface PathDirSeg {
+    readonly fromKey: string;
+    readonly toKey: string;
+    readonly p1: Vec2;
+    readonly p2: Vec2;
+    readonly dir: Vec2;
+    readonly len: number;
+    readonly isReverse: boolean;
+  }
 
-    for (const inLane of inLanes) {
-      const nonUturn = allOut.filter((o) => o.v !== inLane.u);
-      let candidates = nonUturn.length > 0 ? nonUturn : allOut;
+  if (raw.vehicle_paths && Object.keys(raw.vehicle_paths).length > 0) {
+    // Квантуем точки vehicle_paths в общие узлы с точностью 0.8 м, чтобы развилки маршрутов сошлись в стрелки
+    const QUANT_CELL = 1.5;
+    const posBuckets = new Map<string, Array<{ id: string; x: number; z: number }>>();
+    const nodePosById = new Map<string, Vec2>();
 
-      // Сортируем по прямолинейности (самый прямой путь -> main)
-      candidates = [...candidates].sort((a, b) => {
-        const dotA = inLane.dir.x * a.dir.x + inLane.dir.z * a.dir.z;
-        const dotB = inLane.dir.x * b.dir.x + inLane.dir.z * b.dir.z;
-        return dotB - dotA;
+    const getOrCreatePosNode = (x: number, z: number): string => {
+      const gx = Math.round(x / QUANT_CELL);
+      const gz = Math.round(z / QUANT_CELL);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const arr = posBuckets.get(`${gx + ox},${gz + oz}`);
+          if (!arr) continue;
+          for (const item of arr) {
+            if (Math.hypot(item.x - x, item.z - z) < 0.85) {
+              return item.id;
+            }
+          }
+        }
+      }
+      const id = `vp_n_${wgNodeSeq++}`;
+      const k = `${gx},${gz}`;
+      let arr = posBuckets.get(k);
+      if (!arr) {
+        arr = [];
+        posBuckets.set(k, arr);
+      }
+      arr.push({ id, x, z });
+      nodePosById.set(id, { x, z });
+      return id;
+    };
+
+    const uniqueDirSegs = new Map<string, PathDirSeg>();
+    for (const [routeId, vp] of Object.entries(raw.vehicle_paths)) {
+      const isRev = routeId.includes('reverse');
+      for (const block of vp.blocks) {
+        for (let i = 0; i < block.length - 1; i++) {
+          const [ax, az] = block[i]!;
+          const [bx, bz] = block[i + 1]!;
+          const totalLen = Math.hypot(bx - ax, bz - az);
+          if (totalLen < 0.3) continue;
+
+          // Разбиваем длинные отрезки на <= 100 м строго по прямой линии
+          const pieces = Math.max(1, Math.ceil(totalLen / 100));
+          let prevX = ax;
+          let prevZ = az;
+          let prevKey = getOrCreatePosNode(ax, az);
+
+          for (let p = 1; p <= pieces; p++) {
+            const t = p / pieces;
+            const nx = p === pieces ? bx : ax + (bx - ax) * t;
+            const nz = p === pieces ? bz : az + (bz - az) * t;
+            const nextKey = getOrCreatePosNode(nx, nz);
+            if (prevKey !== nextKey) {
+              const segKey = `${prevKey}->${nextKey}`;
+              if (!uniqueDirSegs.has(segKey)) {
+                const p1 = nodePosById.get(prevKey)!;
+                const p2 = nodePosById.get(nextKey)!;
+                const dLen = Math.hypot(p2.x - p1.x, p2.z - p1.z);
+                if (dLen >= 0.3) {
+                  uniqueDirSegs.set(segKey, {
+                    fromKey: prevKey,
+                    toKey: nextKey,
+                    p1,
+                    p2,
+                    dir: { x: (p2.x - p1.x) / dLen, z: (p2.z - p1.z) / dLen },
+                    len: dLen,
+                    isReverse: isRev
+                  });
+                }
+              }
+            }
+            prevX = nx;
+            prevZ = nz;
+            prevKey = nextKey;
+          }
+          void prevX;
+          void prevZ;
+        }
+      }
+    }
+
+    const inByNode = new Map<string, PathDirSeg[]>();
+    const outByNode = new Map<string, PathDirSeg[]>();
+    for (const s of uniqueDirSegs.values()) {
+      let inArr = inByNode.get(s.toKey);
+      if (!inArr) {
+        inArr = [];
+        inByNode.set(s.toKey, inArr);
+      }
+      inArr.push(s);
+
+      let outArr = outByNode.get(s.fromKey);
+      if (!outArr) {
+        outArr = [];
+        outByNode.set(s.fromKey, outArr);
+      }
+      outArr.push(s);
+    }
+
+    // Создаём базовые WireNode (для развилок, у которых >= 2 исходящих и >= 1 входящего, делаем switch!)
+    const splitNodeKeys = new Set<string>();
+    for (const [nk, outs] of outByNode.entries()) {
+      if (outs.length >= 2 && (inByNode.get(nk)?.length ?? 0) >= 1) {
+        splitNodeKeys.add(nk);
+      }
+    }
+
+    // Регистрируем неразвилковые узлы
+    for (const [nk, pos] of nodePosById.entries()) {
+      if (splitNodeKeys.has(nk)) continue;
+      const isFeed = !feedAdded;
+      if (isFeed) feedAdded = true;
+      wireNodes.push({
+        id: nk,
+        type: isFeed ? 'feed' : 'support',
+        position: makePos(pos),
+        suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
+        feedZoneId,
+        ...(isFeed
+          ? {
+              feedConfig: {
+                substationId: 'tp_static_city',
+                voltageV: 600,
+                active: true
+              }
+            }
+          : {})
+      });
+    }
+
+    // Обычные перегонные рёбра (включая входящие в обычные узлы)
+    const segEdgeIdByKey = new Map<string, string>();
+    for (const s of uniqueDirSegs.values()) {
+      if (splitNodeKeys.has(s.fromKey) || splitNodeKeys.has(s.toKey)) continue;
+      const eid = pushWireEdge(
+        s.fromKey,
+        s.toKey,
+        s.p1,
+        s.p2,
+        s.isReverse ? 'reverse' : 'forward'
+      );
+      segEdgeIdByKey.set(`${s.fromKey}->${s.toKey}`, eid);
+    }
+
+    // Обрабатываем развилки (перекрёстки со стрелками)
+    for (const splitKey of splitNodeKeys) {
+      const splitPos = nodePosById.get(splitKey)!;
+      const ins = inByNode.get(splitKey) ?? [];
+      const outs = outByNode.get(splitKey) ?? [];
+
+      // Пред-узел слияния, если в развилку входит несколько рёбер
+      let incomingEdgeId: string;
+      const primaryIn = ins[0]!;
+      const inDir = primaryIn.dir;
+
+      if (ins.length === 1) {
+        incomingEdgeId = pushWireEdge(
+          primaryIn.fromKey,
+          splitKey,
+          primaryIn.p1,
+          splitPos,
+          primaryIn.isReverse ? 'reverse' : 'forward'
+        );
+      } else {
+        const mergeOffset = Math.min(4.0, Math.min(...ins.map((i) => i.len * 0.4)));
+        const mergePos: Vec2 = {
+          x: splitPos.x - inDir.x * mergeOffset,
+          z: splitPos.z - inDir.z * mergeOffset
+        };
+        const mergeId = `vp_merge_${wgNodeSeq++}`;
+        wireNodes.push({
+          id: mergeId,
+          type: 'support',
+          position: makePos(mergePos),
+          suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
+          feedZoneId
+        });
+        for (const inc of ins) {
+          pushWireEdge(
+            inc.fromKey,
+            mergeId,
+            inc.p1,
+            mergePos,
+            inc.isReverse ? 'reverse' : 'forward'
+          );
+        }
+        incomingEdgeId = pushWireEdge(
+          mergeId,
+          splitKey,
+          mergePos,
+          splitPos,
+          primaryIn.isReverse ? 'reverse' : 'forward'
+        );
+      }
+
+      // Сортируем выходы: самый прямой — main, остальные — branch
+      const sortedOuts = [...outs].sort((a, b) => {
+        const dA = inDir.x * a.dir.x + inDir.z * a.dir.z;
+        const dB = inDir.x * b.dir.x + inDir.z * b.dir.z;
+        return dB - dA;
+      });
+      const mainOut = sortedOuts[0]!;
+      const branchOut = sortedOuts[1]!;
+
+      const ensureTargetId = (o: PathDirSeg): string => {
+        if (!splitNodeKeys.has(o.toKey)) return o.toKey;
+        // Если выход сразу упирается в другую развилку, создаём промежуточный support узел
+        const midPos: Vec2 = {
+          x: (splitPos.x + o.p2.x) * 0.5,
+          z: (splitPos.z + o.p2.z) * 0.5
+        };
+        const midId = `vp_br_${wgNodeSeq++}`;
+        wireNodes.push({
+          id: midId,
+          type: 'support',
+          position: makePos(midPos),
+          suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
+          feedZoneId
+        });
+        return midId;
+      };
+
+      const mainTargetId = ensureTargetId(mainOut);
+      const mainTargetPos = nodePosById.get(mainTargetId) ?? mainOut.p2;
+      const mainEdgeId = pushWireEdge(
+        splitKey,
+        mainTargetId,
+        splitPos,
+        mainTargetPos,
+        mainOut.isReverse ? 'reverse' : 'forward'
+      );
+
+      const branchTargetId = ensureTargetId(branchOut);
+      const branchTargetPos = nodePosById.get(branchTargetId) ?? branchOut.p2;
+      const branchEdgeId = pushWireEdge(
+        splitKey,
+        branchTargetId,
+        splitPos,
+        branchTargetPos,
+        branchOut.isReverse ? 'reverse' : 'forward'
+      );
+
+      for (let extra = 2; extra < sortedOuts.length; extra++) {
+        const eo = sortedOuts[extra]!;
+        const eTgt = ensureTargetId(eo);
+        pushWireEdge(
+          splitKey,
+          eTgt,
+          splitPos,
+          nodePosById.get(eTgt) ?? eo.p2,
+          eo.isReverse ? 'reverse' : 'forward'
+        );
+      }
+
+      const cross = inDir.x * branchOut.dir.z - inDir.z * branchOut.dir.x;
+      const branchDirection: 'left' | 'right' = cross >= 0 ? 'right' : 'left';
+      const lockDist = Math.max(0.8, Math.min(3.5, primaryIn.len * 0.35));
+
+      wireNodes.push({
+        id: splitKey,
+        type: 'switch',
+        position: makePos(splitPos),
+        suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
+        feedZoneId,
+        switchConfig: {
+          incomingEdgeId,
+          mainEdgeId,
+          branchEdgeId,
+          branchDirection,
+          mode: 'currentDraw',
+          poweredBranch: 'main',
+          lockDistanceM: lockDist
+        }
       });
 
-      if (candidates.length === 1) {
-        const target = candidates[0]!;
-        addConnectorEdge(inLane.preEndNodeId, target.entryNodeId, inLane.preEndPos, target.startPos);
-        continue;
-      }
-
-      // 2+ выхода -> создаём стрелки (switch) на перекрёстке
-      const splitDist = Math.hypot(
-        inLane.endPos.x - inLane.preEndPos.x,
-        inLane.endPos.z - inLane.preEndPos.z
-      );
-      if (splitDist < 1.0) {
-        // Слишком короткий подвод: делаем простой прямой переход в основной выход + переключение на ответвления
-        const targetMain = candidates[0]!;
-        addConnectorEdge(inLane.preEndNodeId, targetMain.entryNodeId, inLane.preEndPos, targetMain.startPos);
-        continue;
-      }
-
-      const numSwitches = candidates.length - 1;
-      let prevNodeId = inLane.preEndNodeId;
-      let prevPos = inLane.preEndPos;
-
-      for (let sIdx = 0; sIdx < numSwitches; sIdx++) {
-        const t = (sIdx + 1) / (numSwitches + 0.35);
-        const swPos: Vec2 = {
-          x: inLane.preEndPos.x + (inLane.endPos.x - inLane.preEndPos.x) * t,
-          z: inLane.preEndPos.z + (inLane.endPos.z - inLane.preEndPos.z) * t
+      switchMarkers.push({
+        id: splitKey,
+        x: splitPos.x,
+        z: splitPos.z,
+        yM: STATIC_CITY_WIRE_HEIGHT_M + 0.25,
+        chunkX: chunkCoord(splitPos.x),
+        chunkZ: chunkCoord(splitPos.z)
+      });
+    }
+  } else {
+    // Fallback для графов старого формата (только roads -> 2 полосы)
+    for (const r of roadSegments) {
+      const dx = r.x2 - r.x1;
+      const dz = r.z2 - r.z1;
+      const len = Math.hypot(dx, dz) || 1;
+      const dirX = dx / len;
+      const dirZ = dz / len;
+      const rx = -dirZ;
+      const rz = dirX;
+      for (const dirKind of ['forward', 'reverse'] as const) {
+        const sign = dirKind === 'forward' ? 1 : -1;
+        const p1: Vec2 = {
+          x: (dirKind === 'forward' ? r.x1 : r.x2) + rx * sign * STATIC_CITY_LANE_OFFSET_M,
+          z: (dirKind === 'forward' ? r.z1 : r.z2) + rz * sign * STATIC_CITY_LANE_OFFSET_M
         };
-        const branchTarget = candidates[sIdx + 1]!;
-        const cross = inLane.dir.x * branchTarget.dir.z - inLane.dir.z * branchTarget.dir.x;
-        const branchDirection: 'left' | 'right' = cross >= 0 ? 'right' : 'left';
-
-        const swId = `wn_sw_${wgNodeSeq++}`;
-        const approachEid = addConnectorEdge(prevNodeId, swId, prevPos, swPos);
-
-        const branchEid = addConnectorEdge(swId, branchTarget.entryNodeId, swPos, branchTarget.startPos);
-        let mainEid: string;
-        if (sIdx === numSwitches - 1) {
-          const mainTarget = candidates[0]!;
-          mainEid = addConnectorEdge(swId, mainTarget.entryNodeId, swPos, mainTarget.startPos);
-        } else {
-          const bridgePos: Vec2 = {
-            x: swPos.x + (inLane.endPos.x - swPos.x) * 0.45,
-            z: swPos.z + (inLane.endPos.z - swPos.z) * 0.45
-          };
-          const bridgeId = `wn_sw_br_${wgNodeSeq++}`;
-          wireNodes.push({
-            id: bridgeId,
+        const p2: Vec2 = {
+          x: (dirKind === 'forward' ? r.x2 : r.x1) + rx * sign * STATIC_CITY_LANE_OFFSET_M,
+          z: (dirKind === 'forward' ? r.z2 : r.z1) + rz * sign * STATIC_CITY_LANE_OFFSET_M
+        };
+        const n1 = `fb_n_${wgNodeSeq++}`;
+        const n2 = `fb_n_${wgNodeSeq++}`;
+        const isFeed = !feedAdded;
+        if (isFeed) feedAdded = true;
+        wireNodes.push(
+          {
+            id: n1,
+            type: isFeed ? 'feed' : 'support',
+            position: makePos(p1),
+            suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
+            feedZoneId,
+            ...(isFeed
+              ? { feedConfig: { substationId: 'tp_static_city', voltageV: 600, active: true } }
+              : {})
+          },
+          {
+            id: n2,
             type: 'support',
-            position: makePos(bridgePos),
+            position: makePos(p2),
             suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
             feedZoneId
-          });
-          mainEid = addConnectorEdge(swId, bridgeId, swPos, bridgePos);
-          prevNodeId = bridgeId;
-          prevPos = bridgePos;
-        }
-
-        const lockDist = Math.max(0.8, Math.min(3.5, splitDist * 0.45));
-        wireNodes.push({
-          id: swId,
-          type: 'switch',
-          position: makePos(swPos),
-          suspensionHeightM: STATIC_CITY_WIRE_HEIGHT_M,
-          feedZoneId,
-          switchConfig: {
-            incomingEdgeId: approachEid,
-            mainEdgeId: mainEid,
-            branchEdgeId: branchEid,
-            branchDirection,
-            mode: 'currentDraw',
-            poweredBranch: 'main',
-            lockDistanceM: lockDist
           }
-        });
-
-        switchMarkers.push({
-          id: swId,
-          x: swPos.x,
-          z: swPos.z,
-          yM: STATIC_CITY_WIRE_HEIGHT_M + 0.25,
-          chunkX: chunkCoord(swPos.x),
-          chunkZ: chunkCoord(swPos.z)
-        });
+        );
+        pushWireEdge(n1, n2, p1, p2, dirKind);
       }
     }
   }
@@ -576,7 +755,7 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
 
   const catenary = wireGraphToCatenaryConfig(wireGraph);
 
-  // 4. Остановки (type: 'stop' | 'terminal') и депо (depot_2_candidate / depot_2_approx)
+  // 3. Остановки (type: 'stop' | 'terminal') и депо (depot_2_candidate / depot_2_approx)
   const stopsPlacements: StaticStopPlacement[] = [];
   const stopsCfgList: Array<{
     id: string;
@@ -591,7 +770,7 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
 
   for (const n of raw.nodes) {
     if (n.type !== 'stop' && n.type !== 'terminal') continue;
-    const { nearest } = getMinRoadDistSq(n.x, n.z);
+    const { nearest } = getRoadEdgeClearance(n.x, n.z);
     let yaw = 0;
     if (nearest) {
       const dx = nearest.x2 - nearest.x1;
@@ -637,179 +816,177 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
     ) ?? null;
 
   let startPose = {
-    x: 2986.41,
-    z: -3874.18,
+    x: 2982.43,
+    z: -3874.15,
     yawRad: 0,
     depotName: 'Депо №2'
   };
 
   if (depotNode) {
-    const { nearest } = getMinRoadDistSq(depotNode.x, depotNode.z);
-    let roadYaw = 0;
-    let perpX = 1;
-    let perpZ = 0;
-    let startX = depotNode.x;
-    let startZ = depotNode.z;
+    // Находим ближайший участок выделенной полосы из vehicle_paths (чтобы стартовать ровно под проводом!)
+    let bestPathDist = Infinity;
+    let bestPtX = depotNode.x;
+    let bestPtZ = depotNode.z;
+    let bestYaw = 0;
+    let bestPerpX = 1;
+    let bestPerpZ = 0;
 
-    if (nearest) {
-      const dx = nearest.x2 - nearest.x1;
-      const dz = nearest.z2 - nearest.z1;
-      const len = Math.hypot(dx, dz) || 1;
-      const dirX = dx / len;
-      const dirZ = dz / len;
-      const rightX = -dirZ;
-      const rightZ = dirX;
-      roadYaw = Math.atan2(-dx, -dz);
-
-      // Ставим центр территории депо с ангарами сбоку от дороги (сдвиг 58 м в сторону от полосы),
-      // чтобы ангары не перекрывали дорогу, а троллейбус стартовал ровно под проводом правой полосы!
-      perpX = rightX;
-      perpZ = rightZ;
-      const mx = (nearest.x1 + nearest.x2) * 0.5;
-      const mz = (nearest.z1 + nearest.z2) * 0.5;
-      startX = mx + rightX * STATIC_CITY_LANE_OFFSET_M;
-      startZ = mz + rightZ * STATIC_CITY_LANE_OFFSET_M;
+    if (raw.vehicle_paths) {
+      for (const vp of Object.values(raw.vehicle_paths)) {
+        for (const block of vp.blocks) {
+          for (let i = 0; i < block.length - 1; i++) {
+            const [ax, az] = block[i]!;
+            const [bx, bz] = block[i + 1]!;
+            const d = Math.hypot(ax - depotNode.x, az - depotNode.z);
+            if (d < bestPathDist) {
+              bestPathDist = d;
+              const dx = bx - ax;
+              const dz = bz - az;
+              const len = Math.hypot(dx, dz) || 1;
+              bestPtX = ax + (dx / len) * Math.min(8, len * 0.25);
+              bestPtZ = az + (dz / len) * Math.min(8, len * 0.25);
+              bestYaw = Math.atan2(-dx, -dz);
+              bestPerpX = -dz / len;
+              bestPerpZ = dx / len;
+            }
+          }
+        }
+      }
     }
 
-    const depotCenterX = depotNode.x + perpX * 58;
-    const depotCenterZ = depotNode.z + perpZ * 58;
+    const depotCenterX = depotNode.x + bestPerpX * 65;
+    const depotCenterZ = depotNode.z + bestPerpZ * 65;
     depotsPlacements.push({
       id: depotNode.id,
       name: depotNode.name ?? 'Троллейбусное депо №2',
       x: depotCenterX,
       z: depotCenterZ,
-      yawRad: roadYaw,
-      radiusM: 52,
+      yawRad: bestYaw,
+      radiusM: 50,
       chunkX: chunkCoord(depotCenterX),
       chunkZ: chunkCoord(depotCenterZ)
     });
 
     startPose = {
-      x: Number(startX.toFixed(2)),
-      z: Number(startZ.toFixed(2)),
-      yawRad: roadYaw,
+      x: Number(bestPtX.toFixed(2)),
+      z: Number(bestPtZ.toFixed(2)),
+      yawRad: bestYaw,
       depotName: depotNode.name ?? 'Депо №2'
     };
   }
 
-  // 5. Здания и деревья строго вдоль дорог — с проверкой клиренса от ВСЕХ дорог, остановок и депо
-  const buildings: StaticBuildingPlacement[] = [];
-  const trees: StaticTreePlacement[] = [];
-  const buildingGrid = new Map<string, StaticBuildingPlacement[]>();
-  const BLDG_CELL = 40;
-  let bldgSeq = 0;
-  let treeSeq = 0;
-
-  const canPlaceBuilding = (cx: number, cz: number, halfDiag: number): boolean => {
-    const minAllowedRoadSq = Math.pow(STATIC_CITY_HALF_ROAD_M + 2.8 + halfDiag, 2);
-    const { distSq } = getMinRoadDistSq(cx, cz);
-    if (distSq < minAllowedRoadSq) return false;
-
-    for (const d of depotsPlacements) {
-      if (Math.hypot(cx - d.x, cz - d.z) < d.radiusM + halfDiag + 4) return false;
+  // 4. Опоры (poles из JSON, если есть)
+  const poles: StaticPolePlacement[] = [];
+  if (Array.isArray(raw.poles)) {
+    for (const p of raw.poles) {
+      poles.push({
+        x: p.x,
+        z: p.z,
+        heightM: p.height ?? STATIC_CITY_WIRE_HEIGHT_M,
+        chunkX: chunkCoord(p.x),
+        chunkZ: chunkCoord(p.z)
+      });
     }
+  }
 
-    const gx = Math.floor(cx / BLDG_CELL);
-    const gz = Math.floor(cz / BLDG_CELL);
-    for (let ox = -1; ox <= 1; ox++) {
-      for (let oz = -1; oz <= 1; oz++) {
-        const list = buildingGrid.get(`${gx + ox},${gz + oz}`);
-        if (!list) continue;
-        for (const other of list) {
-          const otherDiag = Math.hypot(other.widthM, other.depthM) * 0.5;
-          const minSep = halfDiag + otherDiag + 2.5;
-          const dx = cx - other.x;
-          const dz = cz - other.z;
-          if (dx * dx + dz * dz < minSep * minSep) return false;
+  // 5. Здания (OSM footprints из JSON с жёстким контролем ненаезда на асфальт, либо процедурные вдоль дорог)
+  const buildings: StaticBuildingPlacement[] = [];
+  let bldgSeq = 0;
+
+  if (Array.isArray(raw.buildings) && raw.buildings.length > 0) {
+    for (const bRaw of raw.buildings) {
+      if (!bRaw.footprint || bRaw.footprint.length < 3) continue;
+      const box = fitOrientedBoxFromFootprint(bRaw.footprint);
+      // Проверяем, чтобы ни центр, ни одна из 4 угловых точек бокса, ни вершины footprint не заезжали на асфальт дорог
+      let overlapsRoad = getRoadEdgeClearance(box.cx, box.cz).clearanceM < 1.0;
+      if (!overlapsRoad) {
+        for (const [vx, vz] of box.corners) {
+          if (getRoadEdgeClearance(vx, vz).clearanceM < 0.8) {
+            overlapsRoad = true;
+            break;
+          }
         }
       }
-    }
-    return true;
-  };
+      if (!overlapsRoad) {
+        for (const [vx, vz] of bRaw.footprint) {
+          if (getRoadEdgeClearance(vx, vz).clearanceM < 0.5) {
+            overlapsRoad = true;
+            break;
+          }
+        }
+      }
+      if (overlapsRoad) continue;
 
+      // Проверяем, чтобы здание не стояло внутри площадки депо
+      let insideDepot = false;
+      const halfDiag = Math.hypot(box.widthM, box.depthM) * 0.5;
+      for (const d of depotsPlacements) {
+        if (Math.hypot(box.cx - d.x, box.cz - d.z) < d.radiusM + halfDiag + 3) {
+          insideDepot = true;
+          break;
+        }
+      }
+      if (insideDepot) continue;
+
+      const h = Math.max(4, bRaw.height_m ?? 12);
+      const colorIdx = Math.floor(hash2D(box.cx, box.cz) * BUILDING_PALETTE.length);
+      const roofIdx = Math.floor(hash2D(box.cz, box.cx) * ROOF_PALETTE.length);
+      buildings.push({
+        id: `osm_bldg_${bRaw.osm_way_id ?? bldgSeq++}`,
+        x: box.cx,
+        z: box.cz,
+        yawRad: box.yawRad,
+        widthM: box.widthM,
+        depthM: box.depthM,
+        heightM: h,
+        floors: Math.max(1, Math.round(h / 3.1)),
+        colorHex: BUILDING_PALETTE[colorIdx] ?? 0xd6cfc2,
+        roofColorHex: ROOF_PALETTE[roofIdx] ?? 0x475569,
+        chunkX: chunkCoord(box.cx),
+        chunkZ: chunkCoord(box.cz)
+      });
+    }
+  }
+
+  // 6. Деревья вдоль дорог (строго за кромкой асфальта и вне зданий)
+  const trees: StaticTreePlacement[] = [];
+  let treeSeq = 0;
   for (let rIdx = 0; rIdx < roadSegments.length; rIdx++) {
     const r = roadSegments[rIdx]!;
-    if (r.lengthM < 14) continue;
+    if (r.lengthM < 18) continue;
     const dx = r.x2 - r.x1;
     const dz = r.z2 - r.z1;
     const ux = dx / r.lengthM;
     const uz = dz / r.lengthM;
     const rx = -uz;
     const rz = ux;
-    const roadYaw = Math.atan2(-ux, -uz);
-
-    const steps = Math.max(1, Math.floor(r.lengthM / 30));
+    const steps = Math.max(1, Math.floor(r.lengthM / 36));
     for (let s = 0; s < steps; s++) {
-      const alongT = (s + 0.5) / steps;
-      const baseX = r.x1 + dx * alongT;
-      const baseZ = r.z1 + dz * alongT;
-
+      const t = (s + 0.5) / steps;
+      const bx = r.x1 + dx * t;
+      const bz = r.z1 + dz * t;
       for (const sideSign of [-1, 1] as const) {
-        const seed = hash2D(baseX * 0.13 + sideSign * 7, baseZ * 0.17 + rIdx);
-        // Дерево ближе к обочине (без наезда на асфальт)
-        if (seed < 0.72) {
-          const treeOffset = STATIC_CITY_HALF_ROAD_M + 2.6 + seed * 1.4;
-          const tx = baseX + rx * sideSign * treeOffset;
-          const tz = baseZ + rz * sideSign * treeOffset;
-          const minTreeRoadSq = Math.pow(STATIC_CITY_HALF_ROAD_M + 2.0, 2);
-          if (getMinRoadDistSq(tx, tz).distSq >= minTreeRoadSq) {
-            trees.push({
-              id: `sc_tree_${treeSeq++}`,
-              x: tx,
-              z: tz,
-              heightM: 5.5 + hash2D(tx, tz) * 4.0,
-              crownRadiusM: 1.9 + hash2D(tz, tx) * 1.2,
-              chunkX: chunkCoord(tx),
-              chunkZ: chunkCoord(tz)
-            });
-          }
-        }
-
-        // Дом за тротуаром
-        if (seed > 0.18) {
-          const w = 13 + Math.floor(hash2D(baseX, s * 3.1) * 10);
-          const d = 10 + Math.floor(hash2D(baseZ, s * 5.7) * 6);
-          const floors = 3 + Math.floor(hash2D(baseX + sideSign, baseZ) * 8);
-          const h = floors * 3.1;
-          const halfDiag = Math.hypot(w, d) * 0.5;
-          const bOffset = STATIC_CITY_HALF_ROAD_M + 6.5 + halfDiag + seed * 4.5;
-          const bx = baseX + rx * sideSign * bOffset;
-          const bz = baseZ + rz * sideSign * bOffset;
-
-          if (canPlaceBuilding(bx, bz, halfDiag)) {
-            const colorIdx = Math.floor(hash2D(bx, bz) * BUILDING_PALETTE.length);
-            const roofIdx = Math.floor(hash2D(bz, bx) * ROOF_PALETTE.length);
-            const bldg: StaticBuildingPlacement = {
-              id: `sc_bldg_${bldgSeq++}`,
-              x: bx,
-              z: bz,
-              yawRad: roadYaw,
-              widthM: w,
-              depthM: d,
-              heightM: h,
-              floors,
-              colorHex: BUILDING_PALETTE[colorIdx] ?? 0xd6cfc2,
-              roofColorHex: ROOF_PALETTE[roofIdx] ?? 0x475569,
-              chunkX: chunkCoord(bx),
-              chunkZ: chunkCoord(bz)
-            };
-            buildings.push(bldg);
-            const gx = Math.floor(bx / BLDG_CELL);
-            const gz = Math.floor(bz / BLDG_CELL);
-            const gk = `${gx},${gz}`;
-            let arr = buildingGrid.get(gk);
-            if (!arr) {
-              arr = [];
-              buildingGrid.set(gk, arr);
-            }
-            arr.push(bldg);
-          }
+        const seed = hash2D(bx * 0.11 + sideSign * 5, bz * 0.17 + rIdx);
+        if (seed >= 0.65) continue;
+        const offset = r.widthM * 0.5 + 2.4 + seed * 1.4;
+        const tx = bx + rx * sideSign * offset;
+        const tz = bz + rz * sideSign * offset;
+        if (getRoadEdgeClearance(tx, tz).clearanceM >= 2.0) {
+          trees.push({
+            id: `sc_tree_${treeSeq++}`,
+            x: tx,
+            z: tz,
+            heightM: 5.5 + hash2D(tx, tz) * 4.0,
+            crownRadiusM: 1.9 + hash2D(tz, tx) * 1.1,
+            chunkX: chunkCoord(tx),
+            chunkZ: chunkCoord(tz)
+          });
         }
       }
     }
   }
 
-  // 6. Группировка всех объектов по чанкам 200x200 м
+  // 7. Группировка по чанкам 200x200 м
   const chunks = new Map<string, StaticCityChunkBucket>();
   const getOrCreateChunk = (cx: number, cz: number): StaticCityChunkBucket => {
     const k = chunkKey(cx, cz);
@@ -822,6 +999,7 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
         roads: [],
         wires: [],
         switches: [],
+        poles: [],
         buildings: [],
         trees: [],
         stops: [],
@@ -835,12 +1013,13 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
   for (const r of roadSegments) getOrCreateChunk(r.chunkX, r.chunkZ).roads.push(r);
   for (const w of wireLines) getOrCreateChunk(w.chunkX, w.chunkZ).wires.push(w);
   for (const sw of switchMarkers) getOrCreateChunk(sw.chunkX, sw.chunkZ).switches.push(sw);
+  for (const p of poles) getOrCreateChunk(p.chunkX, p.chunkZ).poles.push(p);
   for (const b of buildings) getOrCreateChunk(b.chunkX, b.chunkZ).buildings.push(b);
   for (const t of trees) getOrCreateChunk(t.chunkX, t.chunkZ).trees.push(t);
   for (const st of stopsPlacements) getOrCreateChunk(st.chunkX, st.chunkZ).stops.push(st);
   for (const dp of depotsPlacements) getOrCreateChunk(dp.chunkX, dp.chunkZ).depots.push(dp);
 
-  // 7. Конвертация маршрутов (7, 12, 14, 17)
+  // 8. Маршруты
   const routes: Record<string, RouteConfig> = {};
   const validStopIds = new Set(stopsCfgList.map((s) => s.id));
   for (const [routeId, rawRoute] of Object.entries(raw.routes)) {
@@ -891,6 +1070,7 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
       wires: wireLines,
       buildings,
       trees,
+      poles,
       stops: stopsPlacements,
       depots: depotsPlacements,
       chunks

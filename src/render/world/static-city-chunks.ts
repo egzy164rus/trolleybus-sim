@@ -408,14 +408,20 @@ export class StaticCityChunkStreamer {
               this.groundY + 0.025
             );
           }
-          // Опоры КС у края дороги (строго на обочине за кромкой асфальта)
-          const mx = (lx1 + lx2) * 0.5;
-          const mz = (lz1 + lz2) * 0.5;
-          polePositions.push({
-            x: mx + rx * (r.widthM * 0.5 + 0.8),
-            z: mz + rz * (r.widthM * 0.5 + 0.8)
-          });
+          // Опоры КС у края дороги (если нет явных опор в JSON)
+          if (bucket.poles.length === 0) {
+            const mx = (lx1 + lx2) * 0.5;
+            const mz = (lz1 + lz2) * 0.5;
+            polePositions.push({
+              x: mx + rx * (r.widthM * 0.5 + 0.8),
+              z: mz + rz * (r.widthM * 0.5 + 0.8)
+            });
+          }
         }
+      }
+
+      for (const jp of bucket.poles) {
+        polePositions.push({ x: toLocalX(jp.x), z: toLocalZ(jp.z) });
       }
 
       if (roadGeos.length > 0) {

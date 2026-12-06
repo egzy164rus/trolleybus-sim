@@ -73,6 +73,17 @@ export class StopsAndDoorsSubsystem {
   private doorBlockReason: string | null = null;
   private doorBlockReasonUntilSec = 0;
   private nextTractionPenaltyAtSec = 0;
+  private passengerExchangeEnabled = true;
+
+  public setPassengerExchangeEnabled(enabled: boolean): void {
+    this.passengerExchangeEnabled = enabled;
+    if (!enabled) {
+      this.passengersOnBoard = 0;
+      this.pendingAlight = 0;
+      this.pendingBoard = 0;
+      this.ratingScore = 100;
+    }
+  }
 
   public constructor(
     vehicleCfg: TrolleybusConfig,
@@ -200,7 +211,13 @@ export class StopsAndDoorsSubsystem {
       }
 
       // Если задний бампер ушёл дальше знака остановки на +5 м, а двери не открывались — пропуск остановки.
-      if (st.visitedApproach && !st.serviced && !st.missedReported && sRear > 5.0) {
+      if (
+        this.passengerExchangeEnabled &&
+        st.visitedApproach &&
+        !st.serviced &&
+        !st.missedReported &&
+        sRear > 5.0
+      ) {
         st.missedReported = true;
         this.lastStopResult = 'missed';
         this.lastBumperErrorM = sFront;
@@ -263,7 +280,7 @@ export class StopsAndDoorsSubsystem {
           this.doors[i]!.isBlocked = false;
         }
 
-        if (!activeStop.serviced) {
+        if (this.passengerExchangeEnabled && !activeStop.serviced) {
           activeStop.serviced = true;
           this.lastBumperErrorM = activeStopSFront;
           const absErr = Math.abs(activeStopSFront);

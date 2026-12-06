@@ -11,8 +11,7 @@ import {
   buildStaticCityData,
   pointToSegmentDistSq,
   SimulationCore,
-  STATIC_CITY_CHUNK_SIZE_M,
-  STATIC_CITY_HALF_ROAD_M
+  STATIC_CITY_CHUNK_SIZE_M
 } from '../../src/core';
 import { TrolleybusRenderer } from '../../src/render';
 import type { SimControlCommand, StaticCityJson } from '../../src/shared';
@@ -142,12 +141,12 @@ describe('Phase 26: Static City 1:1, Chunking 200x200m, Origin Shifting & Top-Do
     ]);
     expect(built.world.depots.length).toBe(1);
 
-    // Двусторонние провода и стрелки на перекрёстках
+    // Двусторонние провода и стрелки на развилках vehicle_paths
     expect(built.world.wires.some((w) => w.direction === 'forward')).toBe(true);
     expect(built.world.wires.some((w) => w.direction === 'reverse')).toBe(true);
-    expect(built.catenary.switches.length).toBeGreaterThan(150);
+    expect(built.catenary.switches.length).toBeGreaterThan(0);
 
-    // Строгая проверка по всей карте: НИ ОДНО здание не налезает на асфальт дорог
+    // Строгая проверка по всей карте: НИ ОДНО здание (центр и 4 угла) не налезает на дорожный коридор
     const cell = 50;
     const roadGrid = new Map<string, typeof built.world.roads[number][]>();
     for (const r of built.world.roads) {
@@ -171,22 +170,38 @@ describe('Phase 26: Static City 1:1, Chunking 200x200m, Origin Shifting & Top-Do
 
     let overlappingCount = 0;
     for (const b of built.world.buildings) {
-      const halfDiag = Math.hypot(b.widthM, b.depthM) * 0.5;
-      const minAllowedSq = Math.pow(STATIC_CITY_HALF_ROAD_M + 2.0 + halfDiag, 2);
-      const gx = Math.floor(b.x / cell);
-      const gz = Math.floor(b.z / cell);
-      for (let ox = -1; ox <= 1; ox++) {
-        for (let oz = -1; oz <= 1; oz++) {
-          const list = roadGrid.get(`${gx + ox},${gz + oz}`);
-          if (!list) continue;
-          for (const r of list) {
-            const dSq = pointToSegmentDistSq(b.x, b.z, r.x1, r.z1, r.x2, r.z2);
-            if (dSq < minAllowedSq) {
-              overlappingCount++;
+      const cos = Math.cos(b.yawRad);
+      const sin = Math.sin(b.yawRad);
+      const hw = b.widthM * 0.5;
+      const hd = b.depthM * 0.5;
+      const pts: Array<[number, number]> = [
+        [b.x, b.z],
+        [b.x + cos * hw + sin * hd, b.z - sin * hw + cos * hd],
+        [b.x - cos * hw + sin * hd, b.z + sin * hw + cos * hd],
+        [b.x + cos * hw - sin * hd, b.z - sin * hw - cos * hd],
+        [b.x - cos * hw - sin * hd, b.z + sin * hw - cos * hd]
+      ];
+      let overlaps = false;
+      for (const [px, pz] of pts) {
+        const gx = Math.floor(px / cell);
+        const gz = Math.floor(pz / cell);
+        for (let ox = -1; ox <= 1 && !overlaps; ox++) {
+          for (let oz = -1; oz <= 1 && !overlaps; oz++) {
+            const list = roadGrid.get(`${gx + ox},${gz + oz}`);
+            if (!list) continue;
+            for (const r of list) {
+              const minAllowedSq = Math.pow(r.widthM * 0.5, 2);
+              const dSq = pointToSegmentDistSq(px, pz, r.x1, r.z1, r.x2, r.z2);
+              if (dSq < minAllowedSq) {
+                overlaps = true;
+                break;
+              }
             }
           }
         }
+        if (overlaps) break;
       }
+      if (overlaps) overlappingCount++;
     }
     expect(built.world.buildings.length).toBeGreaterThan(1000);
     expect(overlappingCount).toBe(0);

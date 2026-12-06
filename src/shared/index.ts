@@ -37,6 +37,7 @@ export type {
   StaticCityRouteRaw,
   StaticCityWorldData,
   StaticDepotPlacement,
+  StaticPolePlacement,
   StaticRoadSegment,
   StaticStopPlacement,
   StaticSwitchMarker,

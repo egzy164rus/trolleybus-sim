@@ -45,7 +45,7 @@ import { RouteAnnouncerSound } from './audio/route-announcer-sound';
 import { TractionMotorSound } from './audio/traction-motor-sound';
 import { bridgeDerailEvents } from './derail-bridge';
 import { GameLoop } from './game-loop';
-import { DebugHud, isDebugHudQueryEnabled } from './hud/debug-hud';
+import { DebugHud, isDebugHudQueryEnabled, isInspectModeQueryEnabled } from './hud/debug-hud';
 import { GarageOverlay } from './hud/garage-overlay';
 import { MinimapOverlay } from './hud/minimap-overlay';
 import { MirrorsOverlay } from './hud/mirrors-overlay';
@@ -90,9 +90,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   // 1. Валидация конфигов в runtime перед стартом физики и рендера.
   const searchParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const isDebugMode = isDebugHudQueryEnabled(
-    typeof window !== 'undefined' ? window.location.search : ''
-  );
+  const searchStr = typeof window !== 'undefined' ? window.location.search : '';
+  const isDebugMode = isDebugHudQueryEnabled(searchStr);
+  const isInspectMode = isInspectModeQueryEnabled(searchStr);
   const useDebugCity = searchParams?.get('debugCity') === '1';
   const useDebugRoadside = searchParams?.get('debugRoadside') === '1';
   const queryModelUrl = searchParams?.get('model')?.trim() || undefined;
@@ -142,8 +142,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       x: built.startPose.x,
       z: built.startPose.z,
       yawRad: built.startPose.yawRad,
-      polesStowed: true,
-      initialDoorsOpen: true
+      polesStowed: !isInspectMode,
+      initialDoorsOpen: !isInspectMode
     };
   } else {
     const depotPose = isCityMode ? getDepotStartPose(cityMapCfg, 'depot_4_amz') : null;
@@ -153,15 +153,15 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
           x: depotPose.x,
           z: depotPose.z,
           yawRad: depotPose.yawRad,
-          polesStowed: true,
-          initialDoorsOpen: true
+          polesStowed: !isInspectMode,
+          initialDoorsOpen: !isInspectMode
         }
       : {
           x: 0,
           z: 0,
           yawRad: 0,
-          polesStowed: true,
-          initialDoorsOpen: true
+          polesStowed: !isInspectMode,
+          initialDoorsOpen: !isInspectMode
         };
   }
 
@@ -190,7 +190,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       })
     : null;
   const input = new KeyboardInputSource();
-  input.setHandbrake(true);
+  input.setHandbrake(!isInspectMode);
   const inputSmoother = new InputSmoother();
   const renderer = new TrolleybusRenderer(
     canvas,
@@ -203,6 +203,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     isStaticCityMode ? undefined : cityMapCfg,
     queryModelUrl
   );
+  if (isInspectMode) {
+    renderer.getEnvironmentSystem().setLockedClearDay(true);
+  }
   if (staticCityWorld) {
     renderer.initStaticCity(
       staticCityWorld,
@@ -214,28 +217,40 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const poleSound = new PoleSoundPlayer();
   const motorSound = new TractionMotorSound();
   const wearAudio = new WearAudioPlayer({
-    enabled: simSettings.sound?.enabled ?? true
+    enabled: !isInspectMode && (simSettings.sound?.enabled ?? true)
   });
   const crowdAudio = new CrowdAudioPlayer();
   const derailSound = new DerailSoundPlayer(
     simSettings.sound ? { sound: simSettings.sound } : undefined
   );
   const announcerSound = new RouteAnnouncerSound({
-    enabled: simSettings.sound?.enabled ?? true
+    enabled: !isInspectMode && (simSettings.sound?.enabled ?? true)
   });
+  if (isInspectMode) {
+    motorSound.setMuted(true);
+    crowdAudio.setMuted(true);
+    derailSound.setEnabled(false);
+  }
   const shiftEconomy = new ShiftEconomySystem(0);
   const trafficLights =
-    isCityMode && cityMapCfg.roads.length > 0 ? new TrafficLightSystem(cityMapCfg) : null;
+    !isInspectMode && isCityMode && cityMapCfg.roads.length > 0
+      ? new TrafficLightSystem(cityMapCfg)
+      : null;
   const aiTraffic =
-    isCityMode && cityMapCfg.roads.length > 0
+    !isInspectMode && isCityMode && cityMapCfg.roads.length > 0
       ? new AITrafficSystem(cityMapCfg, { x: initialPose.x, z: initialPose.z })
       : null;
   const scheduleSystem = new ScheduleSystem();
-  let freeRoamMode = false;
+  let freeRoamMode = isInspectMode;
+  if (isInspectMode) {
+    core.setInspectMode(true);
+    shiftEconomy.setFreeRoam(true);
+    scheduleSystem.setEnabled(false);
+  }
   renderer.initCityLife(
-    stopsCfg,
+    isInspectMode ? { ...stopsCfg, stops: [] } : stopsCfg,
     trafficLights?.getPosts(),
-    isCityMode && !isStaticCityMode ? cityMapCfg : undefined
+    isCityMode && !isStaticCityMode && !isInspectMode ? cityMapCfg : undefined
   );
   const avgWheelRadiusM =
     vehicleCfg.wheels.reduce((acc, w) => acc + w.radius, 0) /
@@ -250,10 +265,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   };
   const routeAnnouncer = new RouteAnnouncer();
   const announcerStops = stopsFromStopsConfig(stopsCfg);
-  const routeHud = new RouteLedHud();
-  const derailToast = new DerailToast();
+  const routeHud = isInspectMode ? null : new RouteLedHud();
+  const derailToast = isInspectMode ? null : new DerailToast();
   const mirrorsOverlay = new MirrorsOverlay();
-  const minimapOverlay = new MinimapOverlay(cityMapCfg, stopsCfg, staticCityWorld);
+  const minimapOverlay = isInspectMode
+    ? null
+    : new MinimapOverlay(cityMapCfg, stopsCfg, staticCityWorld);
   let loop: GameLoop | null = null;
   let hud: DebugHud | null = null;
   let summary: RouteSummaryOverlay | null = null;
@@ -291,7 +308,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     const prevWear = core.getWearSystem().getSnapshot();
     summary?.hide();
     shiftSummary?.hide();
-    derailToast.hide();
+    derailToast?.hide();
     core.dispose();
     core = new SimulationCore(
       vehicleCfg,
@@ -303,18 +320,24 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       initialPose
     );
     const nextWear = core.getWearSystem();
-    nextWear.setWearLevels({
-      bearings: prevWear.bearingsWearPct,
-      brakePads: prevWear.brakePadsWearPct,
-      poleInserts: prevWear.poleInsertsWearPct
-    });
-    if (prevWear.upgrades.poleInserts) nextWear.applyUpgrade('poleInserts');
-    if (prevWear.upgrades.powerSteering) nextWear.applyUpgrade('powerSteering');
-    if (prevWear.upgrades.soundproofing) nextWear.applyUpgrade('soundproofing');
+    if (!isInspectMode) {
+      nextWear.setWearLevels({
+        bearings: prevWear.bearingsWearPct,
+        brakePads: prevWear.brakePadsWearPct,
+        poleInserts: prevWear.poleInsertsWearPct
+      });
+      if (prevWear.upgrades.poleInserts) nextWear.applyUpgrade('poleInserts');
+      if (prevWear.upgrades.powerSteering) nextWear.applyUpgrade('powerSteering');
+      if (prevWear.upgrades.soundproofing) nextWear.applyUpgrade('soundproofing');
+    }
 
     shiftEconomy.startNewShift(0);
     shiftEconomy.setFreeRoam(freeRoamMode);
-    core.setFreeRoam(freeRoamMode);
+    if (isInspectMode) {
+      core.setInspectMode(true);
+    } else {
+      core.setFreeRoam(freeRoamMode);
+    }
     trafficLights?.reset();
     aiTraffic?.reset();
     scheduleSystem.reset();
@@ -323,12 +346,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     switchTraversalSystem?.reset();
     routeAnnouncer.reset();
     announcerSound.cancel();
-    routeHud.reset();
+    routeHud?.reset();
     input.reset();
-    input.setHandbrake(true);
+    input.setHandbrake(!isInspectMode);
     inputSmoother.reset();
     touchControls?.reset();
-    touchControls?.setThrottleDisabled(true);
+    touchControls?.setThrottleDisabled(!isInspectMode);
     touchControls?.setSteeringReturnBoost(nextWear.hasUpgrade('powerSteering'));
     preflight?.reset();
     tutorial?.stop();
@@ -342,45 +365,47 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     }
   };
 
-  summary = new RouteSummaryOverlay(() => {
-    poleSound.unlock();
-    resetVehicle();
-  });
-
-  garageOverlay = new GarageOverlay({
-    onBuyUpgrade: (id, priceRub) => {
-      poleSound.unlock();
-      if (!shiftEconomy.spendFromWallet(priceRub)) return false;
-      core.getWearSystem().applyUpgrade(id);
-      touchControls?.setSteeringReturnBoost(core.getWearSystem().hasUpgrade('powerSteering'));
-      poleSound.playReattachClick();
-      const econ = shiftEconomy.getSnapshot();
-      hud?.setMoneyState(econ.availableTotalRub);
-      garageOverlay?.sync(econ, core.getWearSystem().getSnapshot());
-      return true;
-    },
-    onRepair: (component, priceRub) => {
-      poleSound.unlock();
-      if (!shiftEconomy.spendFromWallet(priceRub)) return false;
-      core.getWearSystem().repair(component);
-      poleSound.playUiClick();
-      const econ = shiftEconomy.getSnapshot();
-      hud?.setMoneyState(econ.availableTotalRub);
-      garageOverlay?.sync(econ, core.getWearSystem().getSnapshot());
-      return true;
-    }
-  });
-
-  shiftSummary = new ShiftSummaryOverlay({
-    onOpenGarage: () => {
-      poleSound.unlock();
-      garageOverlay?.show(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
-    },
-    onStartNewShift: () => {
+  if (!isInspectMode) {
+    summary = new RouteSummaryOverlay(() => {
       poleSound.unlock();
       resetVehicle();
-    }
-  });
+    });
+
+    garageOverlay = new GarageOverlay({
+      onBuyUpgrade: (id, priceRub) => {
+        poleSound.unlock();
+        if (!shiftEconomy.spendFromWallet(priceRub)) return false;
+        core.getWearSystem().applyUpgrade(id);
+        touchControls?.setSteeringReturnBoost(core.getWearSystem().hasUpgrade('powerSteering'));
+        poleSound.playReattachClick();
+        const econ = shiftEconomy.getSnapshot();
+        hud?.setMoneyState(econ.availableTotalRub);
+        garageOverlay?.sync(econ, core.getWearSystem().getSnapshot());
+        return true;
+      },
+      onRepair: (component, priceRub) => {
+        poleSound.unlock();
+        if (!shiftEconomy.spendFromWallet(priceRub)) return false;
+        core.getWearSystem().repair(component);
+        poleSound.playUiClick();
+        const econ = shiftEconomy.getSnapshot();
+        hud?.setMoneyState(econ.availableTotalRub);
+        garageOverlay?.sync(econ, core.getWearSystem().getSnapshot());
+        return true;
+      }
+    });
+
+    shiftSummary = new ShiftSummaryOverlay({
+      onOpenGarage: () => {
+        poleSound.unlock();
+        garageOverlay?.show(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
+      },
+      onStartNewShift: () => {
+        poleSound.unlock();
+        resetVehicle();
+      }
+    });
+  }
 
   const toggleFullscreen = (): void => {
     if (!document.fullscreenElement) {
@@ -444,71 +469,75 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     hud?.setMirrorsState(next);
   };
 
-  preflight = new PreflightChecklistHud(
-    {
-      onToggleMainBreaker: (on) => {
-        poleSound.unlock();
-        motorSound.unlock();
-        if (on) {
-          poleSound.playBreakerClick();
+  if (!isInspectMode) {
+    preflight = new PreflightChecklistHud(
+      {
+        onToggleMainBreaker: (on) => {
+          poleSound.unlock();
+          motorSound.unlock();
+          if (on) {
+            poleSound.playBreakerClick();
+          }
+        },
+        onRaisePoles: () => {
+          poleSound.unlock();
+          input.onKeyDown('KeyP', false);
+          input.onKeyUp('KeyP');
+        },
+        onCloseDoors: () => {
+          poleSound.unlock();
+          poleSound.playDoorPneumatic();
+          input.onKeyDown('KeyE', false);
+          input.onKeyUp('KeyE');
+        },
+        onReleaseHandbrake: () => {
+          poleSound.unlock();
+          poleSound.playPneumaticRelease();
+          input.setHandbrake(false);
+        },
+        onComplete: () => {
+          poleSound.unlock();
+          motorSound.unlock();
+          poleSound.playUiClick();
+          touchControls?.setThrottleDisabled(false);
         }
       },
-      onRaisePoles: () => {
-        poleSound.unlock();
-        input.onKeyDown('KeyP', false);
-        input.onKeyUp('KeyP');
-      },
-      onCloseDoors: () => {
-        poleSound.unlock();
-        poleSound.playDoorPneumatic();
-        input.onKeyDown('KeyE', false);
-        input.onKeyUp('KeyE');
-      },
-      onReleaseHandbrake: () => {
-        poleSound.unlock();
-        poleSound.playPneumaticRelease();
-        input.setHandbrake(false);
-      },
-      onComplete: () => {
+      startDepotLabel
+    );
+    touchControls.setThrottleDisabled(true);
+
+    tutorial = new TutorialManager({
+      onStartTutorial: () => {
         poleSound.unlock();
         motorSound.unlock();
-        poleSound.playUiClick();
+        preflight?.completeImmediately();
         touchControls?.setThrottleDisabled(false);
+        input.reset();
+        input.setHandbrake(false);
+        inputSmoother.reset();
+        touchControls?.reset();
+        core.resetPose({
+          x: initialPose.x,
+          z: initialPose.z,
+          yawRad: initialPose.yawRad ?? 0,
+          polesStowed: true,
+          initialDoorsOpen: false
+        });
+        simClock.reset();
+        switchTraversalSystem?.reset();
+        hud?.setTutorialActive(true);
+      },
+      onStopTutorial: () => {
+        hud?.setTutorialActive(false);
+      },
+      onCompleteTutorial: () => {
+        poleSound.playReattachClick();
+        hud?.setTutorialActive(false);
       }
-    },
-    startDepotLabel
-  );
-  touchControls.setThrottleDisabled(true);
-
-  tutorial = new TutorialManager({
-    onStartTutorial: () => {
-      poleSound.unlock();
-      motorSound.unlock();
-      preflight?.completeImmediately();
-      touchControls?.setThrottleDisabled(false);
-      input.reset();
-      input.setHandbrake(false);
-      inputSmoother.reset();
-      touchControls?.reset();
-      core.resetPose({
-        x: initialPose.x,
-        z: initialPose.z,
-        yawRad: initialPose.yawRad ?? 0,
-        polesStowed: true,
-        initialDoorsOpen: false
-      });
-      simClock.reset();
-      switchTraversalSystem?.reset();
-      hud?.setTutorialActive(true);
-    },
-    onStopTutorial: () => {
-      hud?.setTutorialActive(false);
-    },
-    onCompleteTutorial: () => {
-      poleSound.playReattachClick();
-      hud?.setTutorialActive(false);
-    }
-  });
+    });
+  } else {
+    touchControls.setThrottleDisabled(false);
+  }
 
   hud = new DebugHud(
     {
@@ -633,6 +662,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       },
       onToggleMinimap: () => {
+        if (!minimapOverlay) return;
         poleSound.unlock();
         const open = minimapOverlay.toggle();
         hud?.setMinimapState(open);
@@ -659,7 +689,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       }
     },
-    { debugHudEnabled: isDebugMode }
+    { debugHudEnabled: isDebugMode, inspectMode: isInspectMode }
   );
   renderer.setMirrorsEnabled(false);
   mirrorsOverlay.setVisible(false);
@@ -757,70 +787,72 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       switchTraversalSystem?.step(curr);
       if (switchTraversalSystem && core) {
         const applied = bridgeDerailEvents(switchTraversalSystem, core);
-        if (applied > 0) {
+        if (applied > 0 && !isInspectMode) {
           shiftEconomy.recordDerailPenalty();
           const reason = core.getLastDerailReason();
           if (reason) {
-            derailToast.show(reason, simClock.nowS);
+            derailToast?.show(reason, simClock.nowS);
           }
           derailSound.play();
         }
       }
-      shiftEconomy.step({
-        dtSec: core.getFixedDtSec(),
-        totalPassengersServed: curr.route.totalPassengersServed,
-        forwardSpeedMps: curr.vehicle.forwardSpeedMps,
-        motorTorqueNm: curr.vehicle.motorTorqueNm,
-        hasTractionPower: curr.vehicle.hasTractionPower,
-        wheelRadiusM: avgWheelRadiusM,
-        gearRatio: vehicleCfg.drivetrain.gearRatio,
-        events: curr.events
-      });
-      const econSnapshot = shiftEconomy.getSnapshot();
-      hud?.setMoneyState(econSnapshot.availableTotalRub);
-      hud?.setCanFinishShift(
-        isPositionInAnyDepot(curr.vehicle.position.x, curr.vehicle.position.z) ||
-          curr.route.status === 'completed'
-      );
-      if (garageOverlay?.isVisible()) {
-        garageOverlay.sync(econSnapshot, core.getWearSystem().getSnapshot());
-      }
-      derailToast.update(simClock.nowS);
-      const announcerState = routeAnnouncer.step({
-        position: { x: curr.vehicle.position.x, z: curr.vehicle.position.z },
-        forwardXZ: forwardXZFromQuat(curr.vehicle.rotation),
-        speedMps: curr.vehicle.forwardSpeedMps,
-        stops: announcerStops
-      });
-      if (announcerState.event) {
-        announcerSound.announce(announcerState.event.phrase);
-      }
-      const doorsOpen = curr.doors.some((d) => d.openRatio > 0.5);
-      routeHud.update(announcerState, doorsOpen);
-
-      // Фаза 21.3: Расписание (Опережение / Опоздание)
-      if (!freeRoamMode && curr.stopState.inStopZone && curr.stopState.activeStopId && doorsOpen) {
-        const outcome = scheduleSystem.evaluateStopArrival(
-          curr.stopState.activeStopId,
-          curr.route.elapsedTimeSec,
-          curr.route.nextStopScheduledTimeSec
+      if (!isInspectMode) {
+        shiftEconomy.step({
+          dtSec: core.getFixedDtSec(),
+          totalPassengersServed: curr.route.totalPassengersServed,
+          forwardSpeedMps: curr.vehicle.forwardSpeedMps,
+          motorTorqueNm: curr.vehicle.motorTorqueNm,
+          hasTractionPower: curr.vehicle.hasTractionPower,
+          wheelRadiusM: avgWheelRadiusM,
+          gearRatio: vehicleCfg.drivetrain.gearRatio,
+          events: curr.events
+        });
+        const econSnapshot = shiftEconomy.getSnapshot();
+        hud?.setMoneyState(econSnapshot.availableTotalRub);
+        hud?.setCanFinishShift(
+          isPositionInAnyDepot(curr.vehicle.position.x, curr.vehicle.position.z) ||
+            curr.route.status === 'completed'
         );
-        if (outcome) {
-          shiftEconomy.recordScheduleOutcome(outcome.bonusRub, outcome.fineRub);
-          if (outcome.bonusRub > 0) {
-            hud?.notifyAlert('⏱ Прибытие по графику! Бонус +10 ₽');
-          } else if (outcome.fineRub > 0) {
-            hud?.notifyAlert('⏱ Опоздание > 3 мин! Штраф -30 ₽');
+        if (garageOverlay?.isVisible()) {
+          garageOverlay.sync(econSnapshot, core.getWearSystem().getSnapshot());
+        }
+        derailToast?.update(simClock.nowS);
+        const announcerState = routeAnnouncer.step({
+          position: { x: curr.vehicle.position.x, z: curr.vehicle.position.z },
+          forwardXZ: forwardXZFromQuat(curr.vehicle.rotation),
+          speedMps: curr.vehicle.forwardSpeedMps,
+          stops: announcerStops
+        });
+        if (announcerState.event) {
+          announcerSound.announce(announcerState.event.phrase);
+        }
+        const doorsOpen = curr.doors.some((d) => d.openRatio > 0.5);
+        routeHud?.update(announcerState, doorsOpen);
+
+        // Фаза 21.3: Расписание (Опережение / Опоздание)
+        if (!freeRoamMode && curr.stopState.inStopZone && curr.stopState.activeStopId && doorsOpen) {
+          const outcome = scheduleSystem.evaluateStopArrival(
+            curr.stopState.activeStopId,
+            curr.route.elapsedTimeSec,
+            curr.route.nextStopScheduledTimeSec
+          );
+          if (outcome) {
+            shiftEconomy.recordScheduleOutcome(outcome.bonusRub, outcome.fineRub);
+            if (outcome.bonusRub > 0) {
+              hud?.notifyAlert('⏱ Прибытие по графику! Бонус +10 ₽');
+            } else if (outcome.fineRub > 0) {
+              hud?.notifyAlert('⏱ Опоздание > 3 мин! Штраф -30 ₽');
+            }
           }
         }
-      }
-      if (!freeRoamMode) {
-        const schedSnap = scheduleSystem.evaluateSnapshot(
-          curr.route.elapsedTimeSec,
-          curr.route.nextStopScheduledTimeSec,
-          curr.route.status === 'active'
-        );
-        hud?.setScheduleState(schedSnap.formattedText, schedSnap.status);
+        if (!freeRoamMode) {
+          const schedSnap = scheduleSystem.evaluateSnapshot(
+            curr.route.elapsedTimeSec,
+            curr.route.nextStopScheduledTimeSec,
+            curr.route.status === 'active'
+          );
+          hud?.setScheduleState(schedSnap.formattedText, schedSnap.status);
+        }
       }
       for (const ev of curr.events) {
         if (ev.type === 'pole_dewired') {
@@ -882,35 +914,37 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
       const anyDoorOpen = curr.doors.some((d) => d.openRatio > 0.2);
       mirrorsOverlay.setDoorsOpenIndicator(anyDoorOpen);
-      crowdAudio.update(
-        0.016,
-        curr.stopState.passengersOnBoard,
-        curr.stopState.inStopZone,
-        anyDoorOpen,
-        freeRoamMode
-      );
-      minimapOverlay.render({
-        snapshot: curr,
-        trafficLights,
-        trafficVehicles: aiTraffic?.getVehicles() ?? []
-      });
-      const tractionActive =
-        curr.vehicle.hasTractionPower && !(preflight?.isThrottleBlocked() ?? false);
-      motorSound.update(
-        curr.vehicle.forwardSpeedMps,
-        curr.vehicle.motorTorqueNm,
-        curr.vehicle.regenBrakeTorqueNm,
-        tractionActive
-      );
-      const wearSnap = core.getWearSystem().getSnapshot();
-      const wearMods = core.getWearSystem().getModifiers();
-      wearAudio.update({
-        bearingsWearPct: wearSnap.bearingsWearPct,
-        brakePadsWearPct: wearSnap.brakePadsWearPct,
-        speedKmh: curr.vehicle.forwardSpeedMps * 3.6,
-        brakePedal: curr.vehicle.brakePedal ?? 0,
-        soundproofingMultiplier: wearMods.wearAudioMultiplier
-      });
+      if (!isInspectMode) {
+        crowdAudio.update(
+          0.016,
+          curr.stopState.passengersOnBoard,
+          curr.stopState.inStopZone,
+          anyDoorOpen,
+          freeRoamMode
+        );
+        minimapOverlay?.render({
+          snapshot: curr,
+          trafficLights,
+          trafficVehicles: aiTraffic?.getVehicles() ?? []
+        });
+        const tractionActive =
+          curr.vehicle.hasTractionPower && !(preflight?.isThrottleBlocked() ?? false);
+        motorSound.update(
+          curr.vehicle.forwardSpeedMps,
+          curr.vehicle.motorTorqueNm,
+          curr.vehicle.regenBrakeTorqueNm,
+          tractionActive
+        );
+        const wearSnap = core.getWearSystem().getSnapshot();
+        const wearMods = core.getWearSystem().getModifiers();
+        wearAudio.update({
+          bearingsWearPct: wearSnap.bearingsWearPct,
+          brakePadsWearPct: wearSnap.brakePadsWearPct,
+          speedKmh: curr.vehicle.forwardSpeedMps * 3.6,
+          brakePedal: curr.vehicle.brakePedal ?? 0,
+          soundproofingMultiplier: wearMods.wearAudioMultiplier
+        });
+      }
     }
   });
 
@@ -922,6 +956,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       e.preventDefault();
     }
     if (!e.repeat && e.code === 'Tab') {
+      if (!minimapOverlay) return;
       const open = minimapOverlay.toggle();
       hud?.setMinimapState(open);
       return;
@@ -1086,11 +1121,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     preflight?.dispose();
     garageOverlay?.dispose();
     shiftSummary?.dispose();
-    minimapOverlay.dispose();
+    minimapOverlay?.dispose();
     mirrorsOverlay.dispose();
     summary?.dispose();
-    derailToast.dispose();
-    routeHud.dispose();
+    derailToast?.dispose();
+    routeHud?.dispose();
     hud?.dispose();
     crowdAudio.dispose();
     announcerSound.dispose();
