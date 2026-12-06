@@ -50,6 +50,7 @@ export type { TileManagerEvent, TileManagerStats, TileManifest } from './world/t
 export {
   createTileSource,
   FallbackTileSource,
+  fetchWithTimeout,
   LocalTileSource,
   YandexDiskTileSource,
   yandexResourceUrl,

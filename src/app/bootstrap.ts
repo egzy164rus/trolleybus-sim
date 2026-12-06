@@ -39,7 +39,8 @@ import {
   WearAudioPlayer,
   YandexDiskTileSource,
   yandexResourceUrl,
-  YANDEX_PUBLIC_KEY
+  YANDEX_PUBLIC_KEY,
+  fetchWithTimeout
 } from '@render/index';
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
@@ -124,16 +125,20 @@ function hideLoadingOverlay(): void {
 /** lod_manifest.json текстом: локально из public/newmap, иначе — публичная папка Яндекс.Диска. */
 async function fetchLodManifestText(): Promise<string> {
   try {
-    const res = await fetch('./newmap/lod_manifest.json');
+    const res = await fetchWithTimeout('./newmap/lod_manifest.json', 15_000);
     if (res.ok) return await res.text();
   } catch {
     // fallback на Яндекс ниже
   }
-  const apiRes = await fetch(yandexResourceUrl(YANDEX_PUBLIC_KEY, '/lod_manifest.json'));
+  updateLoadingOverlay(22, 'Манифест тайлов: качаем с Яндекс.Диска…');
+  const apiRes = await fetchWithTimeout(
+    yandexResourceUrl(YANDEX_PUBLIC_KEY, '/lod_manifest.json'),
+    20_000
+  );
   if (!apiRes.ok) throw new Error(`yandex resolve lod_manifest.json: HTTP ${apiRes.status}`);
   const { file } = (await apiRes.json()) as { file?: string };
   if (!file) throw new Error('yandex: нет ссылки на lod_manifest.json');
-  const fileRes = await fetch(file);
+  const fileRes = await fetchWithTimeout(file, 45_000);
   if (!fileRes.ok) throw new Error(`yandex download lod_manifest.json: HTTP ${fileRes.status}`);
   return await fileRes.text();
 }
@@ -141,11 +146,12 @@ async function fetchLodManifestText(): Promise<string> {
 /** core.json.gz: локально из public/newmap, иначе — Яндекс.Диск (resolve+download). */
 async function fetchCoreMapBytes(): Promise<Uint8Array> {
   try {
-    const res = await fetch('./newmap/core.json.gz');
+    const res = await fetchWithTimeout('./newmap/core.json.gz', 15_000);
     if (res.ok) return new Uint8Array(await res.arrayBuffer());
   } catch {
     // fallback на Яндекс ниже
   }
+  updateLoadingOverlay(21, 'Карта города: качаем core.json.gz с Яндекс.Диска…');
   return new YandexDiskTileSource().loadTileGzip('core.json.gz');
 }
 
@@ -202,12 +208,22 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     // тайлов и точка старта на маршруте. Тайлы подгружаются стримингом.
     updateLoadingOverlay(20, 'Загрузка core.json.gz и манифеста тайлов...');
     void registerServiceWorker();
-    const [coreBytes, manifestBytes] = await Promise.all([
-      offlineCachedBytes('newmap/core.json.gz', fetchCoreMapBytes),
-      offlineCachedBytes('newmap/lod_manifest.json', async () =>
-        new TextEncoder().encode(await fetchLodManifestText())
-      )
-    ]);
+    let coreBytes: Uint8Array;
+    let manifestBytes: Uint8Array;
+    try {
+      [coreBytes, manifestBytes] = await Promise.all([
+        offlineCachedBytes('newmap/core.json.gz', fetchCoreMapBytes),
+        offlineCachedBytes('newmap/lod_manifest.json', async () =>
+          new TextEncoder().encode(await fetchLodManifestText())
+        )
+      ]);
+    } catch (err) {
+      // Без этого iOS-юзер вечно висит на20% с молча отклонённым промисом.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[newmap] загрузка карты не удалась:', err);
+      updateLoadingOverlay(20, `Ошибка загрузки карты: ${msg}. Обновите страницу.`);
+      throw err;
+    }
     const coreMap = parseCoreMap(coreBytes);
     const manifest = parseLodManifest(new TextDecoder().decode(manifestBytes));
     newMapManifest = manifest;
