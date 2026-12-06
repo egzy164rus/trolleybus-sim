@@ -43,7 +43,7 @@ function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | 
   const texture = disposer.track(new THREE.CanvasTexture(canvas));
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(120, 120);
+  texture.repeat.set(640, 640);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -60,7 +60,7 @@ export function createGroundMesh(
   const group = new THREE.Group();
   group.name = 'ground-group';
 
-  const geometry = disposer.track(new THREE.PlaneGeometry(1200, 1200));
+  const geometry = disposer.track(new THREE.PlaneGeometry(6400, 6400));
   geometry.rotateX(-Math.PI / 2);
 
   const texture = createRoadGridTexture(disposer);
@@ -138,7 +138,9 @@ export function syncGroundOriginOffset(
   if (!(plane instanceof THREE.Mesh)) return;
   const mat = plane.material as THREE.MeshStandardMaterial;
   if (!mat.map) return;
-  // Плоскость 1200x1200 м с repeat 120x120 => 1 тайл = 10 м.
+  // Плоскость 6400x6400 м с repeat 640x640 => 1 тайл = 10 м.
+  // Размер кратен 20, чтобы size/20 было целым числом тайлов и смещение UV
+  // (origin / tileM) % 1 продолжало привязывать сетку к мировым координатам.
   const tileM = 10;
   mat.map.offset.set((originX / tileM) % 1, -(originZ / tileM) % 1);
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { DebugHud, isInspectModeQueryEnabled } from '../../src/app/hud/debug-hud';
 import {
@@ -11,7 +12,10 @@ import {
   pointToSegmentDistSq,
   SimulationCore
 } from '../../src/core';
+import { RAPIER_GROUND_HALF_EXTENT_M } from '../../src/core/physics/rapier-vehicle';
 import { TrolleybusRenderer } from '../../src/render';
+import { RenderDisposer } from '../../src/render/memory/disposer';
+import { createGroundMesh } from '../../src/render/world/ground-mesh';
 import type { SimControlCommand, StaticCityJson } from '../../src/shared';
 
 const root = process.cwd();
@@ -307,6 +311,47 @@ describe('Phase 27: Chelyaba 2 map replacement & ?inspect=1 Map Inspector mode',
       core.dispose();
       renderer.dispose();
       dom.restore();
+    }
+  });
+
+  it('covers every vehicle_paths point with the physics ground (no fall-through on any route)', () => {
+    let maxAbsX = 0;
+    let maxAbsZ = 0;
+    let pointCount = 0;
+    for (const vp of Object.values(staticCityRaw.vehicle_paths ?? {})) {
+      for (const block of vp.blocks) {
+        for (const [x, z] of block) {
+          maxAbsX = Math.max(maxAbsX, Math.abs(x));
+          maxAbsZ = Math.max(maxAbsZ, Math.abs(z));
+          pointCount++;
+        }
+      }
+    }
+    expect(pointCount).toBeGreaterThan(1000);
+    expect(maxAbsX).toBeLessThan(RAPIER_GROUND_HALF_EXTENT_M);
+    expect(maxAbsZ).toBeLessThan(RAPIER_GROUND_HALF_EXTENT_M);
+    // Старый пол ±5000 м не покрывал ~40% маршрутов — именно троллейбус
+    // проваливался сквозь текстуры дороги за краем коллайдера.
+    expect(Math.max(maxAbsX, maxAbsZ)).toBeGreaterThan(5000);
+  });
+
+  it('ground plane is large enough that roads never float over the void in fog range', () => {
+    const disposer = new RenderDisposer();
+    try {
+      const group = createGroundMesh(0, disposer, false);
+      const plane = group.getObjectByName('ground-plane');
+      expect(plane).toBeInstanceOf(THREE.Mesh);
+      const width = ((plane as THREE.Mesh).geometry as THREE.PlaneGeometry).parameters.width;
+      // Камера top-down: far = 2400 м; плоскость ±3200 м от origin (origin в пределах 400 м
+      // от троллейбуса) надёжно перекрывает всю видимую зону.
+      expect(width).toBeGreaterThanOrEqual(5000);
+      const material = (plane as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      if (material.map) {
+        // 1 тайл текстуры = 10 м независимо от размера плоскости.
+        expect(material.map.repeat.x).toBeCloseTo(width / 10, 6);
+      }
+    } finally {
+      disposer.disposeAll();
     }
   });
 });

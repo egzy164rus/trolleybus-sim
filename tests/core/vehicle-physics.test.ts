@@ -74,6 +74,27 @@ describe('core/physics & SimulationCore (Rapier WASM)', () => {
     }
   });
 
+  it('stays grounded far beyond ±5000 m (ground collider covers full Chelyaba 2 map)', () => {
+    // Регрессия «троллейбус провалился сквозь текстуры»: пол Rapier был ±5000 м,
+    // а маршруты new map уходят до X = 11700 и Z = ±8300. Точка (7000, -6500)
+    // гарантированно вне старого коллайдера, но внутри RAPIER_GROUND_HALF_EXTENT_M.
+    const farPose = { x: 7000, z: -6500, yawRad: 0, polesStowed: true };
+    const core = new SimulationCore(ziu9, simSettings, undefined, 0, undefined, undefined, farPose);
+    try {
+      const idle = makeCmd({ handbrake: true });
+      for (let i = 0; i < 240; i++) {
+        core.step(idle);
+      }
+      const { curr } = core.getSnapshots();
+      expect(curr.vehicle.position.y).toBeCloseTo(0, 1);
+      expect(curr.wheels.every((w) => w.isGrounded)).toBe(true);
+      expect(Math.abs(curr.vehicle.position.x - farPose.x)).toBeLessThan(1);
+      expect(Math.abs(curr.vehicle.position.z - farPose.z)).toBeLessThan(1);
+    } finally {
+      core.dispose();
+    }
+  });
+
   it('forward throttle drives strictly along -Z_world (forwardSpeedMps > 0)', () => {
     const core = new SimulationCore(ziu9, simSettings);
     try {

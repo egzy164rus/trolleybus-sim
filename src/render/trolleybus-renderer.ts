@@ -187,7 +187,9 @@ export class TrolleybusRenderer {
     this.groundGroup = createGroundMesh(
       simSettings.groundY,
       this.disposer,
-      simSettings.graphics?.cityRoads === true
+      // В режиме статической карты демо-осевые полосы вдоль X=0/X=2.2 не нужны:
+      // они выглядят как случайная разметка поверх реальных улиц «Челябы 2».
+      simSettings.graphics?.cityRoads === true || simSettings.graphics?.staticCity === true
     );
     this.scene.add(this.groundGroup);
 

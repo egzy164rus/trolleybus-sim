@@ -21,6 +21,14 @@ export const INDEX_FORWARD_AXIS = 2;
 export const FORWARD_AXIS_SIGN = -1;
 
 /**
+ * Пол мира Rapier: квадрат [-H, H] × [-H, H] (верхняя грань на y = groundY).
+ * Карта «Челяба 2» занимает X ∈ [-4631, 12500], Z ∈ [-8648, 10445], а маршруты
+ * vehicle_paths доходят до X = 11700 и Z = ±8300 — пол обязан покрывать всю проезжую
+ * часть с запасом, иначе троллейбус проваливается сквозь текстуры дороги за краем коллайдера.
+ */
+export const RAPIER_GROUND_HALF_EXTENT_M = 15000;
+
+/**
  * Производный знак поворота руля, зависящий от WHEEL_AXLE_CS:
  * при WHEEL_AXLE_CS = (-1, 0, 0) положительный угол steering в Rapier поворачивает нос к -X (+Δyaw, влево).
  * Если меняем WHEEL_AXLE_CS — перепроверить тестом steerNorm > 0 -> +Δyaw.
@@ -101,12 +109,18 @@ export class RapierVehicleAdapter {
     this.world = new RAPIER.World({ x: 0, y: -simSettings.gravityMps2, z: 0 });
 
     // 1. Плоская дорога: верхняя грань коллайдера лежит строго на y = simSettings.groundY.
+    // Размер пола — RAPIER_GROUND_HALF_EXTENT_M: покрывает всю карту «Челяба 2»
+    // (маршруты уходят за ±5000 м), чтобы троллейбус не проваливался за краем текстур.
     const groundHalfThickness = 0.5;
     const groundBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(0, simSettings.groundY - groundHalfThickness, 0)
     );
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(5000, groundHalfThickness, 5000).setFriction(1.0),
+      RAPIER.ColliderDesc.cuboid(
+        RAPIER_GROUND_HALF_EXTENT_M,
+        groundHalfThickness,
+        RAPIER_GROUND_HALF_EXTENT_M
+      ).setFriction(1.0),
       groundBody
     );
 
