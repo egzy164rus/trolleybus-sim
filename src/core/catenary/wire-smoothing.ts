@@ -63,11 +63,8 @@ export interface WireSmoothOptions {
   readonly stepM?: number;
   /** Дедупликация последовательных точек ближе этого значения, м. */
   readonly dedupeEpsM?: number;
-  /**
-   * Максимальная доля соседнего отрезка, которую может занять филлет
-   * (0.45 → соседние углы никогда не пересекаются на общем отрезке).
-   */
-  readonly maxLegFraction?: number;
+  /** Зазор от точки входа/выхода дуги до соседней (неугловой) вершины, м. */
+  readonly legEndMarginM?: number;
 }
 
 const DEFAULTS = {
@@ -76,16 +73,23 @@ const DEFAULTS = {
   cornerAngleDeg: 10,
   radiusM: 12,
   stepM: 1.5,
-  // В данных встречается «прыжок» 0.135 м между двумя углами — микро-сегмент
-  // не даёт построить филлет (r < 0.3 м). Схлопываем всё < 0.3 м: это шум
-  // проектирования, а не реальная геометрия провода.
-  dedupeEpsM: 0.3,
-  maxLegFraction: 0.45
+  // Дедупликация < 1.0 м (≈ межпроводный зазор 0.96 м): (1) «прыжок» 0.135 м
+  // — шум проектирования; (2) кластеры углов на ногах < 1 м (в данных есть
+  // связка «15° + 0.84 м + 105°») — обе дуги туда не влезают, схлопываем
+  // кластер в одну вершину и строим одну нормальную дугу.
+  dedupeEpsM: 1,
+  // Зазор до соседней (неугловой) вершины, м: точка выхода дуги не должна
+  // совпасть с ней (иначе нулевой сегмент → рывок yaw в физике). Минимум —
+  // 0.3 м: каждый дециметр ноги критичен для радиуса крутых поворотов.
+  legEndMarginM: 0.3
 } as const;
 
 function dist(ax: number, az: number, bx: number, bz: number): number {
   return Math.hypot(bx - ax, bz - az);
 }
+
+/** Зазор между двумя дугами на общем отрезке, м (не даёт им пересечься). */
+const ARC_GAP = 0.3;
 
 /** Угол излома в вершине prev→v→next, градусы (0 = прямая, 90 = угол). */
 export function cornerTurnDeg(
@@ -121,7 +125,7 @@ export function smoothWirePolyline(
   const radiusM = options.radiusM ?? DEFAULTS.radiusM;
   const stepM = options.stepM ?? DEFAULTS.stepM;
   const dedupeEpsM = options.dedupeEpsM ?? DEFAULTS.dedupeEpsM;
-  const maxLegFraction = options.maxLegFraction ?? DEFAULTS.maxLegFraction;
+  const legEndMarginM = options.legEndMarginM ?? DEFAULTS.legEndMarginM;
 
   // 1. Дедупликация
   const pts: WirePointY[] = [];
@@ -141,8 +145,13 @@ export function smoothWirePolyline(
   }
   if (!isCorner.some(Boolean)) return pts.slice();
 
-  // 3. Сборка результата
+  // 3. Сборка результата.
+  // Радиус каждого угла — максимально возможный (до radiusM): штанга держится
+  // на вылет poleLength и «отстаёт» на старой прямой, поэтому радиус меньше
+  // ~9–10 м даёт крен > порога схода. Соседние углы на общем отрезке не
+  // пересекаются: следующий угол вычитывает занятое из длины отрезка.
   const out: WirePointY[] = [pts[0]!];
+  let pendingInR = 0; // r предыдущего угла, занявшего начало этого отрезка
   for (let i = 1; i < pts.length - 1; i++) {
     const prev = pts[i - 1]!;
     const v = pts[i]!;
@@ -150,17 +159,37 @@ export function smoothWirePolyline(
 
     if (!isCorner[i]) {
       out.push(v);
+      pendingInR = 0;
       continue;
     }
 
     const legPrev = dist(prev.x, prev.z, v.x, v.z);
     const legNext = dist(v.x, v.z, next.x, next.z);
-    const r = Math.min(radiusM, legPrev * maxLegFraction, legNext * maxLegFraction);
+    const turnDeg = cornerTurnDeg(prev, v, next);
+    // Зазоры адаптивные: на длинных ногах — legEndMarginM, на коротких
+    // (после дедупликации бывают ~1 м) — четверть ноги, чтобы угол
+    // всё равно получил дугу, а не остался резким.
+    const mIn = Math.min(legEndMarginM, legPrev * 0.25);
+    const mOut = Math.min(legEndMarginM, legNext * 0.25);
+    const availIn = pendingInR > 0 ? legPrev - pendingInR - ARC_GAP : legPrev - mIn;
+    let availOut: number;
+    if (i + 1 < pts.length - 1 && isCorner[i + 1]) {
+      // Следующая вершина тоже угол: делим общий отрезок пропорционально
+      // углам — крутой угол получает больше места, а мягкий не съедает ногу.
+      const turnNext = cornerTurnDeg(v, pts[i + 1]!, pts[i + 2]!);
+      const share = turnDeg / Math.max(1e-6, turnDeg + turnNext);
+      availOut = (legNext - ARC_GAP) * share;
+    } else {
+      availOut = legNext - mOut;
+    }
+    const r = Math.min(radiusM, availIn, availOut);
     if (r < 0.3) {
-      // Вырожденный угол (сегменты < 0.7 м) — оставляем как есть
+      // Вырожденный угол — оставляем вершину как есть, ничего не заняли
       out.push(v);
+      pendingInR = 0;
       continue;
     }
+    pendingInR = r;
 
     // Точки входа/выхода ЛЕЖАТ на исходных отрезках (точное касание прямых)
     const u1x = (v.x - prev.x) / legPrev;
@@ -178,7 +207,6 @@ export function smoothWirePolyline(
     // Число шагов: (1) по длине контрольного многоугольника (консервативно),
     // (2) по углу — не более ~6° поворота касательной на один сегмент,
     // чтобы физика видела плавный набор yaw, а не скачок.
-    const turnDeg = cornerTurnDeg(prev, v, next);
     const n = Math.max(2, Math.ceil((r + r) / stepM), Math.ceil(turnDeg / 6));
 
     // E заменяет вершину (вершина v в выход НЕ попадает — иначе излом останется)
@@ -223,9 +251,9 @@ export function smoothWireSegments(
   segments: readonly RawWireSegment[],
   options: WireSmoothOptions = {}
 ): PhysicsWireSegment[] {
-  const dedupeEpsM = options.dedupeEpsM ?? DEFAULTS.dedupeEpsM;
-  const key = (x: number, z: number): string =>
-    `${Math.round(x / dedupeEpsM)},${Math.round(z / dedupeEpsM)}`;
+  // Сетка группировки цепочек — фиксированная (0.3 м), не зависит от
+  // dedupeEpsM: ячейки мельче шага дуги, но крупнее шума координат.
+  const key = (x: number, z: number): string => `${Math.round(x / 0.3)},${Math.round(z / 0.3)}`;
 
   // Индекс: точка → сегменты (по номеру конца)
   const at = new Map<string, Array<{ seg: RawWireSegment; end: 1 | 2 }>>();
