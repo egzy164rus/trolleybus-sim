@@ -39,13 +39,17 @@ export function wireGraphToCatenaryConfig(graph: WireGraph): CatenaryConfig {
   const pushSeg = (
     id: string,
     start: { readonly x: number; readonly y: number; readonly z: number },
-    end: { readonly x: number; readonly y: number; readonly z: number }
+    end: { readonly x: number; readonly y: number; readonly z: number },
+    wireSpacingM: number
   ): void => {
     segments.push({
       id,
       start,
       end,
-      wireSpacingM: DEFAULT_WIRE_SPACING_M,
+      // Межосевое расстояние пары проводов — из данных ребра графа (например,
+      // 0.96 м для «Челябы 2»). Хардкод 0.6 «унимал» штанги в воздухе
+      // между нарисованными проводами.
+      wireSpacingM,
       zigzagAmplitudeM: 0,
       zigzagPeriodM: 0
     });
@@ -85,13 +89,14 @@ export function wireGraphToCatenaryConfig(graph: WireGraph): CatenaryConfig {
     switchConsumedEdgeIds.add(mainEdge.id);
     switchConsumedEdgeIds.add(branchEdge.id);
 
+    const inSpacing = inEdge.wireSpacingM;
     const inCps = inEdge.controlPoints;
     let inputNodePos = inFrom.position;
     if (inCps && inCps.length > 0) {
       let prev = inFrom.position;
       for (let k = 0; k < inCps.length; k++) {
         const cp = inCps[k]!;
-        pushSeg(`${inEdge.id}_in_${k}`, prev, cp);
+        pushSeg(`${inEdge.id}_in_${k}`, prev, cp, inSpacing);
         prev = cp;
       }
       inputNodePos = prev;
@@ -104,10 +109,10 @@ export function wireGraphToCatenaryConfig(graph: WireGraph): CatenaryConfig {
       let prev = mainBranchEndPos;
       for (let k = 1; k < mainCps.length; k++) {
         const cp = mainCps[k]!;
-        pushSeg(`${mainEdge.id}_main_${k}`, prev, cp);
+        pushSeg(`${mainEdge.id}_main_${k}`, prev, cp, mainEdge.wireSpacingM);
         prev = cp;
       }
-      pushSeg(`${mainEdge.id}_main_tail`, prev, mainTo.position);
+      pushSeg(`${mainEdge.id}_main_tail`, prev, mainTo.position, mainEdge.wireSpacingM);
     }
 
     const brCps = branchEdge.controlPoints;
@@ -117,10 +122,10 @@ export function wireGraphToCatenaryConfig(graph: WireGraph): CatenaryConfig {
       let prev = branchEndPos;
       for (let k = 1; k < brCps.length; k++) {
         const cp = brCps[k]!;
-        pushSeg(`${branchEdge.id}_br_${k}`, prev, cp);
+        pushSeg(`${branchEdge.id}_br_${k}`, prev, cp, branchEdge.wireSpacingM);
         prev = cp;
       }
-      pushSeg(`${branchEdge.id}_br_tail`, prev, branchTo.position);
+      pushSeg(`${branchEdge.id}_br_tail`, prev, branchTo.position, branchEdge.wireSpacingM);
     }
 
     switches.push({
@@ -131,7 +136,7 @@ export function wireGraphToCatenaryConfig(graph: WireGraph): CatenaryConfig {
       branchEnd: branchEndPos,
       branchSide: swCfg.branchDirection,
       switchMode: isCascadeSwitch ? 'positionPole' : swCfg.mode,
-      wireSpacingM: DEFAULT_WIRE_SPACING_M,
+      wireSpacingM: inSpacing,
       maxPassSpeedKmh: DEFAULT_MAX_PASS_SPEED_KMH,
       lateralSelectThresholdM: DEFAULT_SELECT_THRESHOLD_M
     });
@@ -150,19 +155,21 @@ export function wireGraphToCatenaryConfig(graph: WireGraph): CatenaryConfig {
       let prev = fromNode.position;
       for (let k = 0; k < cps.length; k++) {
         const cp = cps[k]!;
-        pushSeg(`${edge.id}_${k}`, prev, cp);
+        pushSeg(`${edge.id}_${k}`, prev, cp, edge.wireSpacingM);
         prev = cp;
       }
-      pushSeg(`${edge.id}_tail`, prev, toNode.position);
+      pushSeg(`${edge.id}_tail`, prev, toNode.position, edge.wireSpacingM);
     } else {
-      pushSeg(edge.id, fromNode.position, toNode.position);
+      pushSeg(edge.id, fromNode.position, toNode.position, edge.wireSpacingM);
     }
   }
 
   return {
     id: `catenary-${graph.id}`,
     nominalWireHeightM,
-    defaultWireSpacingM: DEFAULT_WIRE_SPACING_M,
+    // Значение по умолчанию — межосевое расстояние первого ребра графа,
+    // чтобы физика штанг и рендер проводов говорили на одном языке.
+    defaultWireSpacingM: graph.edges[0]?.wireSpacingM ?? DEFAULT_WIRE_SPACING_M,
     zigzagAmplitudeM: 0,
     zigzagPeriodM: 0,
     segments,

@@ -48,6 +48,80 @@ function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | 
   return texture;
 }
 
+/** Стиль текстуры планеты грунта: чертёжная сетка (демо) или природа (статичный город). */
+export type GroundStyle = 'road-grid' | 'terrain';
+
+/**
+ * Натуральный грунт: сухая трава, земляные проплешинки, лёгкая пятнистость.
+ * Тайл 10 м (repeat 640 на плоскости 6400) — как у сеточного стиля,
+ * чтобы syncGroundOriginOffset продолжал привязку к мировым координатам.
+ */
+function createTerrainTexture(disposer: RenderDisposer): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  if (typeof canvas.getContext !== 'function') return null;
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Смешиваем зелень и сухую землю (тестовые стабы canvas без градиентов —
+  // тогда просто однотонная трава)
+  if (typeof ctx.createLinearGradient === 'function') {
+    const grad = ctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#7f8f5e');
+    grad.addColorStop(0.5, '#8a8f62');
+    grad.addColorStop(1, '#7a8a5c');
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = '#7f8f5e';
+  }
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 0x2f6e2b1;
+  const rnd = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  // Травяная мозаика
+  for (let i = 0; i < 4200; i++) {
+    const g = rnd();
+    const r = Math.floor(104 + g * 55);
+    const gg = Math.floor(124 + g * 55);
+    const b = Math.floor(66 + g * 42);
+    ctx.fillStyle = `rgb(${r},${gg},${b})`;
+    ctx.fillRect(rnd() * size, rnd() * size, 3, 3);
+  }
+  // Земляные проплешинки
+  for (let i = 0; i < 26; i++) {
+    const cx = rnd() * size;
+    const cy = rnd() * size;
+    const rad = 8 + rnd() * 30;
+    if (typeof ctx.createRadialGradient !== 'function') break;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    g.addColorStop(0, 'rgba(138,120,90,0.34)');
+    g.addColorStop(1, 'rgba(138,120,90,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Камушки
+  for (let i = 0; i < 160; i++) {
+    const v = Math.floor(120 + rnd() * 70);
+    ctx.fillStyle = `rgba(${v},${v - 6},${v - 14},0.5)`;
+    ctx.fillRect(rnd() * size, rnd() * size, 1.5 + rnd() * 2, 1.5 + rnd() * 2);
+  }
+
+  const texture = disposer.track(new THREE.CanvasTexture(canvas));
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(640, 640);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /**
  * Создаёт плоскость дороги строго на высоте simSettings.groundY (без смещений).
  * Также добавляет продольную ось -Z/+Z (белая осевая полоса, при X=0), не поднимая сам groundMesh.
@@ -55,7 +129,8 @@ function createRoadGridTexture(disposer: RenderDisposer): THREE.CanvasTexture | 
 export function createGroundMesh(
   groundY: number,
   disposer: RenderDisposer,
-  buryLanesUnderGround = false
+  buryLanesUnderGround = false,
+  style: GroundStyle = 'road-grid'
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'ground-group';
@@ -63,10 +138,11 @@ export function createGroundMesh(
   const geometry = disposer.track(new THREE.PlaneGeometry(6400, 6400));
   geometry.rotateX(-Math.PI / 2);
 
-  const texture = createRoadGridTexture(disposer);
+  const texture =
+    style === 'terrain' ? createTerrainTexture(disposer) : createRoadGridTexture(disposer);
   const material = disposer.track(
     new THREE.MeshStandardMaterial({
-      color: texture ? 0xffffff : 0x475261,
+      color: texture ? 0xffffff : style === 'terrain' ? 0x7f8f5e : 0x475261,
       map: texture,
       roughness: 0.92,
       metalness: 0.05
@@ -81,6 +157,8 @@ export function createGroundMesh(
   group.add(groundMesh);
 
   // Продольная разметка вдоль оси Север-Юг (-Z / +Z) и жёлтая боковая линия объединены в 1 Mesh.
+  // В статическом городе она закапывается под грунт (buryLanesUnderGround=true)
+  // и не видна — но mesh остаётся в сцене для стабильности draw-call статистики.
   const makeLaneGeo = (x: number, hexColor: number): THREE.BufferGeometry => {
     const g = new THREE.PlaneGeometry(0.18, 600);
     g.rotateX(-Math.PI / 2);

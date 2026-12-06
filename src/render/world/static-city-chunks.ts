@@ -36,6 +36,8 @@ function appendBoxPart(
 
 /** Размер тайла текстуры асфальта в метрах (мировая проекция UV дорог). */
 const ROAD_UV_TILE_M = 8;
+// Палитра крон: от тёмно-изумрудной до светло-весенней (деревья и кусты)
+const TREE_CROWN_GREENS = [0x3f7d3b, 0x4f8f45, 0x567f3a, 0x6b9a4e, 0x3b6e46, 0x467a3f];
 
 function appendQuadStrip(
   target: THREE.BufferGeometry[],
@@ -46,7 +48,8 @@ function appendQuadStrip(
   widthM: number,
   y: number,
   uvOriginX?: number,
-  uvOriginZ?: number
+  uvOriginZ?: number,
+  uvTileM: number = ROAD_UV_TILE_M
 ): void {
   const dx = x2 - x1;
   const dz = z2 - z1;
@@ -60,13 +63,13 @@ function appendQuadStrip(
   const nonIdx = p.index ? p.toNonIndexed() : p;
   if (nonIdx !== p) p.dispose();
   if (uvOriginX !== undefined && uvOriginZ !== undefined) {
-    // Мировая (не зависящая от чанка) проекция UV: текстура асфальта непрерывна
+    // Мировая (не зависящая от чанка) проекция UV: текстура непрерывна
     // через границы чанков и сегментов, без растяжки на стыках.
     const pos = nonIdx.getAttribute('position');
     const uvArr = new Float32Array(pos.count * 2);
     for (let i = 0; i < pos.count; i++) {
-      uvArr[i * 2] = (pos.getX(i) + uvOriginX) / ROAD_UV_TILE_M;
-      uvArr[i * 2 + 1] = (pos.getZ(i) + uvOriginZ) / ROAD_UV_TILE_M;
+      uvArr[i * 2] = (pos.getX(i) + uvOriginX) / uvTileM;
+      uvArr[i * 2 + 1] = (pos.getZ(i) + uvOriginZ) / uvTileM;
     }
     nonIdx.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
   } else {
@@ -230,6 +233,93 @@ function appendWireCylinder(
   target.push(nonIdx);
 }
 
+/** Тротуарная плитка: колони 0.5 м в тайле 2 м (4×4 плитки со швами). */
+function createPavingTexture(disposer: RenderDisposer): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  if (typeof canvas.getContext !== 'function') return null;
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const rng = makeSeededRng(0x51de9a11);
+
+  ctx.fillStyle = '#c9c9c4';
+  ctx.fillRect(0, 0, size, size);
+  // Лёгкая зернистость бетона
+  for (let i = 0; i < 1800; i++) {
+    const g = Math.floor(165 + rng() * 70);
+    ctx.fillStyle = `rgb(${g},${g},${Math.max(0, g - 6)})`;
+    ctx.fillRect(rng() * size, rng() * size, 2, 2);
+  }
+  // Швы плитки (тайл 2 м -> шов каждые 0.5 м)
+  ctx.strokeStyle = 'rgba(105,105,100,0.65)';
+  ctx.lineWidth = 2;
+  const cells = 4;
+  for (let i = 0; i <= cells; i++) {
+    const p = (i * size) / cells;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+
+  const texture = disposer.track(new THREE.CanvasTexture(canvas));
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Газон: пятнистая трава с земляными проплешинами (тайл 4 м). */
+function createGrassTexture(disposer: RenderDisposer): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  if (typeof canvas.getContext !== 'function') return null;
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const rng = makeSeededRng(0x9a22f031);
+
+  ctx.fillStyle = '#7e9260';
+  ctx.fillRect(0, 0, size, size);
+  // Куртины травы
+  for (let i = 0; i < 2600; i++) {
+    const shade = rng();
+    const r = Math.floor(96 + shade * 50);
+    const g = Math.floor(124 + shade * 55);
+    const b = Math.floor(64 + shade * 40);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(rng() * size, rng() * size, 2.2, 2.2);
+  }
+  // Земляные проплешинки
+  for (let i = 0; i < 10; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const r = 12 + rng() * 26;
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    grad.addColorStop(0, 'rgba(140,124,94,0.4)');
+    grad.addColorStop(1, 'rgba(140,124,94,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const texture = disposer.track(new THREE.CanvasTexture(canvas));
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /**
  * Потоковый менеджер секторов 200x200 м для большой статичной карты 1:1.
  * Хранит в сцене только чанки в радиусе [chunkRadius] секторов вокруг троллейбуса;
@@ -248,6 +338,9 @@ export class StaticCityChunkStreamer {
   private readonly sharedDisposer = new RenderDisposer();
   private readonly roadMat: THREE.MeshStandardMaterial;
   private readonly markingMat: THREE.MeshBasicMaterial;
+  private readonly walkMat: THREE.MeshStandardMaterial;
+  private readonly grassMat: THREE.MeshStandardMaterial;
+  private readonly bushMat: THREE.MeshStandardMaterial;
   private readonly wireMat: THREE.MeshStandardMaterial;
   private readonly switchMat: THREE.MeshBasicMaterial;
   private readonly poleMat: THREE.MeshStandardMaterial;
@@ -270,6 +363,7 @@ export class StaticCityChunkStreamer {
   private readonly switchMarkerGeo: THREE.BoxGeometry;
   private readonly trunkGeo: THREE.CylinderGeometry;
   private readonly crownGeo: THREE.ConeGeometry;
+  private readonly bushGeo: THREE.SphereGeometry;
 
   private readonly scratchObj = new THREE.Object3D();
   private readonly scratchColor = new THREE.Color();
@@ -311,6 +405,25 @@ export class StaticCityChunkStreamer {
     this.markingMat = this.sharedDisposer.track(
       new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
     );
+    this.walkMat = this.sharedDisposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xd8d8d2,
+        map: createPavingTexture(this.sharedDisposer),
+        roughness: 0.94,
+        metalness: 0.02
+      })
+    );
+    this.grassMat = this.sharedDisposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xb9cf96,
+        map: createGrassTexture(this.sharedDisposer),
+        roughness: 0.96,
+        metalness: 0
+      })
+    );
+    this.bushMat = this.sharedDisposer.track(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 })
+    );
     this.wireMat = this.sharedDisposer.track(
       new THREE.MeshStandardMaterial({ color: 0x242b34, roughness: 0.5, metalness: 0.55 })
     );
@@ -347,8 +460,9 @@ export class StaticCityChunkStreamer {
     this.trunkMat = this.sharedDisposer.track(
       new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.92 })
     );
+    // Белый базовый цвет — настоящий оттенок задаётся per-instance (setColorAt)
     this.crownMat = this.sharedDisposer.track(
-      new THREE.MeshStandardMaterial({ color: 0x3f7d3b, roughness: 0.88 })
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 })
     );
     this.stopShelterMat = this.sharedDisposer.track(
       new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.6, metalness: 0.25 })
@@ -382,6 +496,7 @@ export class StaticCityChunkStreamer {
     this.switchMarkerGeo = this.sharedDisposer.track(new THREE.BoxGeometry(0.55, 0.32, 0.55));
     this.trunkGeo = this.sharedDisposer.track(new THREE.CylinderGeometry(0.14, 0.22, 1, 5));
     this.crownGeo = this.sharedDisposer.track(new THREE.ConeGeometry(1, 1, 6));
+    this.bushGeo = this.sharedDisposer.track(new THREE.SphereGeometry(1, 7, 5));
   }
 
   public getChunkSizeM(): number {
@@ -609,6 +724,77 @@ export class StaticCityChunkStreamer {
         });
       }
 
+      // Тротуары, газоны и кромочная линия (готовые отрезки из данных,
+      // с разрывами на перекрёстках; микро-eps против z-fighting на стыках)
+      const walkGeos: THREE.BufferGeometry[] = [];
+      const grassGeos: THREE.BufferGeometry[] = [];
+      for (const ov of bucket.overlays) {
+        const ox1 = toLocalX(ov.x1);
+        const oz1 = toLocalZ(ov.z1);
+        const ox2 = toLocalX(ov.x2);
+        const oz2 = toLocalZ(ov.z2);
+        const eps = (Math.abs(Math.sin(ov.x1 * 7.13 + ov.z1 * 3.71)) % 1) * 0.004;
+        if (ov.kind === 'walk') {
+          appendQuadStrip(
+            walkGeos,
+            ox1,
+            oz1,
+            ox2,
+            oz2,
+            ov.widthM,
+            this.groundY + 0.07 + eps,
+            centerX,
+            centerZ,
+            2
+          );
+        } else if (ov.kind === 'grass') {
+          appendQuadStrip(
+            grassGeos,
+            ox1,
+            oz1,
+            ox2,
+            oz2,
+            ov.widthM,
+            this.groundY + 0.05 + eps,
+            centerX,
+            centerZ,
+            4
+          );
+        } else {
+          appendQuadStrip(
+            markGeos,
+            ox1,
+            oz1,
+            ox2,
+            oz2,
+            ov.widthM,
+            this.groundY + 0.028 + eps
+          );
+        }
+      }
+      if (walkGeos.length > 0) {
+        const m = mergeGeometries(walkGeos, false);
+        for (const g of walkGeos) g.dispose();
+        if (m) {
+          m.computeBoundingSphere();
+          const mesh = new THREE.Mesh(chunkDisposer.track(m), this.walkMat);
+          mesh.name = 'chunk-sidewalks';
+          mesh.receiveShadow = true;
+          chunkGroup.add(mesh);
+        }
+      }
+      if (grassGeos.length > 0) {
+        const m = mergeGeometries(grassGeos, false);
+        for (const g of grassGeos) g.dispose();
+        if (m) {
+          m.computeBoundingSphere();
+          const mesh = new THREE.Mesh(chunkDisposer.track(m), this.grassMat);
+          mesh.name = 'chunk-verges';
+          mesh.receiveShadow = true;
+          chunkGroup.add(mesh);
+        }
+      }
+
       if (roadGeos.length > 0) {
         const mergedRoads = mergeGeometries(roadGeos, false);
         for (const g of roadGeos) g.dispose();
@@ -663,6 +849,73 @@ export class StaticCityChunkStreamer {
         armsInst.instanceMatrix.needsUpdate = true;
         lod0Group.add(polesInst, armsInst);
       }
+    }
+
+    // 1.5 Пешеходные переходы («зебры») — полосатая разметка на подходах к перекрёсткам
+    if (bucket.crosswalks.length > 0) {
+      const cwGeos: THREE.BufferGeometry[] = [];
+      for (const cw of bucket.crosswalks) {
+        const lx = toLocalX(cw.x);
+        const lz = toLocalZ(cw.z);
+        const ux = -Math.sin(cw.yawRad); // направление оси дороги (yaw = atan2(-ux,-uz))
+        const uz = -Math.cos(cw.yawRad);
+        const ax = -uz; // поперёк дороги
+        const az = ux;
+        const stripeW = 0.42;
+        const count = Math.max(2, Math.floor(cw.depthM / 0.78));
+        for (let k = 0; k < count; k++) {
+          const along = -cw.depthM * 0.5 + (cw.depthM / count) * (k + 0.5);
+          const cx = lx + ux * along;
+          const cz = lz + uz * along;
+          const half = cw.widthM * 0.5;
+          appendQuadStrip(
+            cwGeos,
+            cx - ax * half,
+            cz - az * half,
+            cx + ax * half,
+            cz + az * half,
+            stripeW,
+            this.groundY + 0.032
+          );
+        }
+      }
+      if (cwGeos.length > 0) {
+        const m = mergeGeometries(cwGeos, false);
+        for (const g of cwGeos) g.dispose();
+        if (m) {
+          m.computeBoundingSphere();
+          const mesh = new THREE.Mesh(chunkDisposer.track(m), this.markingMat);
+          mesh.name = 'chunk-crosswalks';
+          chunkGroup.add(mesh);
+        }
+      }
+    }
+
+    // 1.6 Кусты на газонной полосе (LOD0)
+    if (bucket.bushes.length > 0) {
+      const count = bucket.bushes.length;
+      const bushInst = new THREE.InstancedMesh(this.bushGeo, this.bushMat, count);
+      bushInst.name = 'chunk-bushes';
+      const bushGreens = [0x4c7a3d, 0x557f42, 0x4f8f45, 0x567f3a, 0x6b9a4e, 0x3b6e46];
+      for (let i = 0; i < count; i++) {
+        const b = bucket.bushes[i]!;
+        this.scratchObj.position.set(
+          toLocalX(b.x),
+          this.groundY + b.heightM * 0.32,
+          toLocalZ(b.z)
+        );
+        this.scratchObj.rotation.set(0, 0, 0);
+        this.scratchObj.scale.set(b.radiusM, b.heightM * 0.6, b.radiusM);
+        this.scratchObj.updateMatrix();
+        bushInst.setMatrixAt(i, this.scratchObj.matrix);
+        bushInst.setColorAt(
+          i,
+          this.scratchColor.setHex(bushGreens[i % bushGreens.length] ?? 0x4c7a3d)
+        );
+      }
+      bushInst.instanceMatrix.needsUpdate = true;
+      if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+      lod0Group.add(bushInst);
     }
 
     // 2. Провода КС от узла к узлу: контактная пара + несущий (ферменный) провод
@@ -947,9 +1200,12 @@ export class StaticCityChunkStreamer {
         this.scratchObj.scale.set(t.crownRadiusM, crownH, t.crownRadiusM);
         this.scratchObj.updateMatrix();
         crowns.setMatrixAt(i, this.scratchObj.matrix);
+        const greenIdx = Math.abs(Math.round(t.x * 13 + t.z * 7)) % TREE_CROWN_GREENS.length;
+        crowns.setColorAt(i, this.scratchColor.setHex(TREE_CROWN_GREENS[greenIdx] ?? 0x3f7d3b));
       }
       trunks.instanceMatrix.needsUpdate = true;
       crowns.instanceMatrix.needsUpdate = true;
+      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
       lod0Group.add(trunks, crowns);
     }
 

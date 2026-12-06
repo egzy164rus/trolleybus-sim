@@ -156,6 +156,40 @@ export interface StaticTreePlacement {
   readonly chunkZ: number;
 }
 
+/** Полоса покрытия вдоль дороги: тротуар, газон или кромочная линия разметки. */
+export interface StaticRoadOverlayPlacement {
+  readonly kind: 'walk' | 'grass' | 'edge';
+  readonly x1: number;
+  readonly z1: number;
+  readonly x2: number;
+  readonly z2: number;
+  readonly widthM: number;
+  readonly chunkX: number;
+  readonly chunkZ: number;
+}
+
+/** Пешеходный переход («зебра») у перекрёстка: полоса с полосатой разметкой. */
+export interface StaticCrosswalkPlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+  readonly widthM: number;
+  readonly depthM: number;
+  readonly chunkX: number;
+  readonly chunkZ: number;
+}
+
+/** Куст на газонной полосе между тротуаром и застройкой. */
+export interface StaticBushPlacement {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly radiusM: number;
+  readonly heightM: number;
+  readonly chunkX: number;
+  readonly chunkZ: number;
+}
+
 export interface StaticStopPlacement {
   readonly id: string;
   readonly name: string;
@@ -202,8 +236,11 @@ export interface StaticCityChunkBucket {
   readonly poles: StaticPolePlacement[];
   readonly buildings: StaticBuildingPlacement[];
   readonly trees: StaticTreePlacement[];
+  readonly bushes: StaticBushPlacement[];
   readonly stops: StaticStopPlacement[];
   readonly depots: StaticDepotPlacement[];
+  readonly overlays: StaticRoadOverlayPlacement[];
+  readonly crosswalks: StaticCrosswalkPlacement[];
 }
 
 export interface StaticCityBounds {
@@ -222,8 +259,11 @@ export interface StaticCityWorldData {
   readonly wires: readonly StaticWireLine[];
   readonly buildings: readonly StaticBuildingPlacement[];
   readonly trees: readonly StaticTreePlacement[];
+  readonly bushes: readonly StaticBushPlacement[];
   readonly poles: readonly StaticPolePlacement[];
   readonly stops: readonly StaticStopPlacement[];
   readonly depots: readonly StaticDepotPlacement[];
+  readonly overlays: readonly StaticRoadOverlayPlacement[];
+  readonly crosswalks: readonly StaticCrosswalkPlacement[];
   readonly chunks: ReadonlyMap<string, StaticCityChunkBucket>;
 }

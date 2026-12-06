@@ -9,13 +9,16 @@ import type {
 } from '@config/index';
 import type {
   StaticBuildingPlacement,
+  StaticBushPlacement,
   StaticCityBounds,
   StaticCityChunkBucket,
   StaticCityJson,
   StaticCityNodeRaw,
   StaticCityWorldData,
+  StaticCrosswalkPlacement,
   StaticDepotPlacement,
   StaticPolePlacement,
+  StaticRoadOverlayPlacement,
   StaticRoadSegment,
   StaticStopPlacement,
   StaticSwitchMarker,
@@ -1122,6 +1125,177 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
     }
   }
 
+  // 6.1 Тротуары, газоны и кромочная линия вдоль дорог (с разрывами на перекрёстках)
+  const overlays: StaticRoadOverlayPlacement[] = [];
+  // Просвет до ЧУЖИХ дорог (своя не учитывается — полосы идут внутри неё)
+  const otherRoadClearance = (px: number, pz: number, excludeId: string): number => {
+    const gx = Math.floor(px / ROAD_GRID_CELL);
+    const gz = Math.floor(pz / ROAD_GRID_CELL);
+    let min = Infinity;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = roadGrid.get(`${gx + ox},${gz + oz}`);
+        if (!list) continue;
+        for (const rr of list) {
+          if (rr.id === excludeId) continue;
+          const d = Math.sqrt(pointToSegmentDistSq(px, pz, rr.x1, rr.z1, rr.x2, rr.z2));
+          const c = d - rr.widthM * 0.5;
+          if (c < min) min = c;
+        }
+      }
+    }
+    return min;
+  };
+
+  const OVERLAY_KINDS = [
+    { kind: 'edge' as const, offsetFromEdge: -0.075, widthM: 0.15 },
+    { kind: 'walk' as const, offsetFromEdge: 0.8, widthM: 1.6 },
+    { kind: 'grass' as const, offsetFromEdge: 2.35, widthM: 1.5 }
+  ];
+  const OVERLAY_STEP_M = 2.5;
+
+  for (const r of roadSegments) {
+    if (r.lengthM < 6) continue;
+    const dx = r.x2 - r.x1;
+    const dz = r.z2 - r.z1;
+    const ux = dx / r.lengthM;
+    const uz = dz / r.lengthM;
+    const rx = -uz;
+    const rz = ux;
+    const hw = r.widthM * 0.5;
+    const steps = Math.max(2, Math.ceil(r.lengthM / OVERLAY_STEP_M));
+    const halfT = 0.5 / steps;
+
+    for (const sideSign of [-1, 1] as const) {
+      for (const kd of OVERLAY_KINDS) {
+        const off = (hw + kd.offsetFromEdge) * sideSign;
+        // Пробег по t: склейка соседних образцов, разрывы там, где чужая дорога близко
+        let runStartT = -1;
+        const pointAt = (t: number): [number, number] => [
+          r.x1 + dx * t + rx * off,
+          r.z1 + dz * t + rz * off
+        ];
+        const flushRun = (tEnd: number): void => {
+          if (runStartT < 0) return;
+          const t0 = Math.max(0, runStartT - halfT);
+          const t1 = Math.min(1, tEnd + halfT);
+          runStartT = -1;
+          if ((t1 - t0) * r.lengthM < 2.5) return;
+          const [ax, az] = pointAt(t0);
+          const [bx, bz] = pointAt(t1);
+          const mx = (ax + bx) * 0.5;
+          const mz = (az + bz) * 0.5;
+          overlays.push({
+            kind: kd.kind,
+            x1: ax,
+            z1: az,
+            x2: bx,
+            z2: bz,
+            widthM: kd.widthM,
+            chunkX: chunkCoord(mx),
+            chunkZ: chunkCoord(mz)
+          });
+        };
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const [px, pz] = pointAt(t);
+          const ok = otherRoadClearance(px, pz, r.id) >= 0.4;
+          if (ok && runStartT < 0) runStartT = t;
+          // Граница прогона — между последним прошедшим и первым отказавшим
+          // сэмплом: полоса не заходит в запретную зону (flushRun добавляет halfT).
+          if (!ok && runStartT >= 0) flushRun(t - 2 * halfT);
+        }
+        if (runStartT >= 0) flushRun(1);
+      }
+    }
+  }
+
+  // 6.2 Пешеходные переходы («зебры») на подходах к перекрёсткам (степень узла ≥ 3)
+  const crosswalks: StaticCrosswalkPlacement[] = [];
+  if (hasCorridorFormat && raw.road_corridors) {
+    const junctionDeg = new Map<string, number>();
+    const junctionPos = new Map<string, { x: number; z: number }>();
+    for (const rc of raw.road_corridors) {
+      for (const [jid, jx, jz] of [
+        [rc.from, rc.x1, rc.z1],
+        [rc.to, rc.x2, rc.z2]
+      ] as const) {
+        if (!jid) continue;
+        junctionDeg.set(jid, (junctionDeg.get(jid) ?? 0) + 1);
+        if (!junctionPos.has(jid)) junctionPos.set(jid, { x: jx, z: jz });
+      }
+    }
+    for (const rc of raw.road_corridors) {
+      const lanes = rc.rendered_lanes ?? 6;
+      const laneW = rc.lane_width_m ?? 3.5;
+      const widthM = Math.max(6.0, lanes * laneW);
+      for (const end of ['from', 'to'] as const) {
+        const jid = end === 'from' ? rc.from : rc.to;
+        if (!jid || (junctionDeg.get(jid) ?? 0) < 3) continue;
+        const jp = junctionPos.get(jid)!;
+        const ex = end === 'from' ? rc.x2 : rc.x1;
+        const ez = end === 'from' ? rc.z2 : rc.z1;
+        const dx = ex - jp.x;
+        const dz = ez - jp.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 7) continue; // слишком короткий подход — зебра не поместится
+        const ux = dx / len;
+        const uz = dz / len;
+        // Центр полосы перехода в 2.2 м от стыка (полоса 4.0 м вдоль оси дороги)
+        const cx = jp.x + ux * 2.2;
+        const cz = jp.z + uz * 2.2;
+        crosswalks.push({
+          x: cx,
+          z: cz,
+          yawRad: Math.atan2(-ux, -uz),
+          widthM: widthM - 0.6,
+          depthM: 4.0,
+          chunkX: chunkCoord(cx),
+          chunkZ: chunkCoord(cz)
+        });
+      }
+    }
+  }
+
+  // 6.3 Кусты на газонной полосе (за тротуаром, вне асфальта и зданий)
+  const bushes: StaticBushPlacement[] = [];
+  let bushSeq = 0;
+  for (let rIdx = 0; rIdx < roadSegments.length; rIdx++) {
+    const r = roadSegments[rIdx]!;
+    if (r.lengthM < 18) continue;
+    const dx = r.x2 - r.x1;
+    const dz = r.z2 - r.z1;
+    const ux = dx / r.lengthM;
+    const uz = dz / r.lengthM;
+    const rx = -uz;
+    const rz = ux;
+    const hw = r.widthM * 0.5;
+    const steps = Math.max(1, Math.floor(r.lengthM / 14));
+    for (let s = 0; s < steps; s++) {
+      const t = (s + 0.5) / steps;
+      const bx = r.x1 + dx * t;
+      const bz = r.z1 + dz * t;
+      for (const sideSign of [-1, 1] as const) {
+        const seed = hash2D(bx * 0.23 + sideSign * 11, bz * 0.19 - rIdx);
+        if (seed >= 0.5) continue;
+        const offset = hw + 1.7 + hash2D(bz, bx + sideSign) * 1.1;
+        const tx = bx + rx * sideSign * offset;
+        const tz = bz + rz * sideSign * offset;
+        if (getRoadEdgeClearance(tx, tz).clearanceM < 1.3) continue;
+        if (!treeClearOfBuildings(tx, tz, 1.0)) continue;
+        bushes.push({
+          id: `sc_bush_${bushSeq++}`,
+          x: tx,
+          z: tz,
+          radiusM: 0.45 + hash2D(tx + 3, tz - 3) * 0.45,
+          heightM: 0.55 + hash2D(tz + 5, tx + 5) * 0.5,
+          chunkX: chunkCoord(tx),
+          chunkZ: chunkCoord(tz)
+        });
+      }
+    }
+  }
+
   // 7. Группировка по чанкам 200x200 м
   const chunks = new Map<string, StaticCityChunkBucket>();
   const getOrCreateChunk = (cx: number, cz: number): StaticCityChunkBucket => {
@@ -1138,8 +1312,11 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
         poles: [],
         buildings: [],
         trees: [],
+        bushes: [],
         stops: [],
-        depots: []
+        depots: [],
+        overlays: [],
+        crosswalks: []
       };
       chunks.set(k, bucket);
     }
@@ -1152,6 +1329,9 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
   for (const p of poles) getOrCreateChunk(p.chunkX, p.chunkZ).poles.push(p);
   for (const b of buildings) getOrCreateChunk(b.chunkX, b.chunkZ).buildings.push(b);
   for (const t of trees) getOrCreateChunk(t.chunkX, t.chunkZ).trees.push(t);
+  for (const b of bushes) getOrCreateChunk(b.chunkX, b.chunkZ).bushes.push(b);
+  for (const o of overlays) getOrCreateChunk(o.chunkX, o.chunkZ).overlays.push(o);
+  for (const c of crosswalks) getOrCreateChunk(c.chunkX, c.chunkZ).crosswalks.push(c);
   for (const st of stopsPlacements) getOrCreateChunk(st.chunkX, st.chunkZ).stops.push(st);
   for (const dp of depotsPlacements) getOrCreateChunk(dp.chunkX, dp.chunkZ).depots.push(dp);
 
@@ -1206,9 +1386,12 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
       wires: wireLines,
       buildings,
       trees,
+      bushes,
       poles,
       stops: stopsPlacements,
       depots: depotsPlacements,
+      overlays,
+      crosswalks,
       chunks
     },
     wireGraph,

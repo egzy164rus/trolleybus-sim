@@ -184,12 +184,16 @@ export class TrolleybusRenderer {
     this.sun.shadow.normalBias = 0.025;
     this.scene.add(this.sun, this.sun.target);
 
+    const isStaticCity =
+      simSettings.graphics?.cityRoads === true || simSettings.graphics?.staticCity === true;
     this.groundGroup = createGroundMesh(
       simSettings.groundY,
       this.disposer,
       // В режиме статической карты демо-осевые полосы вдоль X=0/X=2.2 не нужны:
       // они выглядят как случайная разметка поверх реальных улиц «Челябы 2».
-      simSettings.graphics?.cityRoads === true || simSettings.graphics?.staticCity === true
+      isStaticCity,
+      // Грунт во дворах: натуральная земля вместо чертёжной синьки.
+      isStaticCity ? 'terrain' : 'road-grid'
     );
     this.scene.add(this.groundGroup);
 
