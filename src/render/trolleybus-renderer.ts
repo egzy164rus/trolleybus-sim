@@ -277,7 +277,7 @@ export class TrolleybusRenderer {
       disposer: this.disposer,
       groundGroup: this.groundGroup,
       cityRoadGroup: this.cityRoadGroup,
-      timeScale: simSettings.environment?.timeScale ?? 0.005,
+      timeScale: simSettings.environment?.timeScale ?? 0.0018,
       dynamicWeather: simSettings.environment?.dynamicWeather ?? true
     });
 

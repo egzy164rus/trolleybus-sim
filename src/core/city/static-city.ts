@@ -89,10 +89,28 @@ export function pointToSegmentDistSq(
   return ox * ox + oz * oz;
 }
 
+/** Ближайшая точка на отрезке (для выталкивания опор/павильонов с асфальта). */
+export function closestPointOnSegment(
+  px: number,
+  pz: number,
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number
+): { cx: number; cz: number } {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-6) return { cx: x1, cz: z1 };
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / lenSq));
+  return { cx: x1 + dx * t, cz: z1 + dz * t };
+}
+
 const BUILDING_PALETTE = [
-  0xd6cfc2, 0xc9b9a6, 0xbec7d5, 0xd8c3b8, 0xc7d1c4, 0xd4d4d8, 0xcbb79f
+  0xd6cfc2, 0xc9b9a6, 0xbec7d5, 0xd8c3b8, 0xc7d1c4, 0xd4d4d8, 0xcbb79f,
+  0xb9977a, 0xd9c98f, 0xa8b8a0, 0xc4a2a2, 0x9fa8b5
 ];
-const ROOF_PALETTE = [0x475569, 0x64748b, 0x7c2d12, 0x3f4c5e];
+const ROOF_PALETTE = [0x475569, 0x64748b, 0x7c2d12, 0x3f4c5e, 0x556070, 0x8b4a3b];
 
 function fitOrientedBoxFromFootprint(
   footprint: readonly (readonly [number, number])[]
@@ -777,6 +795,58 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
       const dz = nearest.z2 - nearest.z1;
       yaw = Math.atan2(-dx, -dz);
     }
+    // Павильон (полуширина платформы 1.2 м) не должен стоять на проезжей части:
+    // сдвигаем его за кромку асфальта с запасом 0.25 м вдоль нормали от осевой линии.
+    let shelterX = n.x;
+    let shelterZ = n.z;
+    if (nearest) {
+      const { cx: ccx, cz: ccz } = closestPointOnSegment(
+        n.x,
+        n.z,
+        nearest.x1,
+        nearest.z1,
+        nearest.x2,
+        nearest.z2
+      );
+      let nx = n.x - ccx;
+      let nz = n.z - ccz;
+      const nl = Math.hypot(nx, nz);
+      if (nl < 1e-6) {
+        const dx = nearest.x2 - nearest.x1;
+        const dz = nearest.z2 - nearest.z1;
+        const L = Math.hypot(dx, dz) || 1;
+        nx = dz / L;
+        nz = -dx / L;
+      } else {
+        nx /= nl;
+        nz /= nl;
+      }
+      const current = getRoadEdgeClearance(n.x, n.z).clearanceM;
+      const desired = 1.45; // полуширина платформы 1.2 м + запас 0.25 м от кромки
+      if (current < desired) {
+        // Спиральный поиск: от малых радиусов к большим, сначала в направлении
+        // «от дороги» (нормаль от осевой), затем по кругу. Нужен первый просвет ≥ 0.9 м —
+        // нормаль в конце сегмента часто смотрит в продолжение дороги, поэтому
+        // одного сдвига вдоль нормали недостаточно.
+        const prefAngle = Math.atan2(nz, nx);
+        const radii = [1.6, 2.6, 3.6, 5.0, 6.5, 8.0, 9.5, 11.0, 12.5];
+        let found = false;
+        for (const radius of radii) {
+          for (let k = 0; k < 16 && !found; k++) {
+            const sign = k % 2 === 0 ? 1 : -1;
+            const ang = prefAngle + sign * Math.ceil(k / 2) * (Math.PI / 8);
+            const candX = n.x + Math.cos(ang) * radius;
+            const candZ = n.z + Math.sin(ang) * radius;
+            if (getRoadEdgeClearance(candX, candZ).clearanceM >= 0.9) {
+              shelterX = candX;
+              shelterZ = candZ;
+              found = true;
+            }
+          }
+          if (found) break;
+        }
+      }
+    }
     const kind: 'stop' | 'terminal' = n.type === 'terminal' ? 'terminal' : 'stop';
     const label = n.name && n.name.trim().length > 0 ? n.name.trim() : 'Остановка';
     stopsPlacements.push({
@@ -785,6 +855,8 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
       kind,
       x: n.x,
       z: n.z,
+      shelterX,
+      shelterZ,
       yawRad: yaw,
       routes: n.routes ?? [],
       chunkX: chunkCoord(n.x),
@@ -875,16 +947,58 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
     };
   }
 
-  // 4. Опоры (poles из JSON, если есть)
+  // 4. Опоры (poles из JSON): выталкиваем с асфальта на обочину и запоминаем
+  // азимут кронштейна к центру дороги (чтобы кронштейны висели над проезжей частью).
   const poles: StaticPolePlacement[] = [];
   if (Array.isArray(raw.poles)) {
     for (const p of raw.poles) {
+      let px = p.x;
+      let pz = p.z;
+      const clearance = getRoadEdgeClearance(px, pz);
+      let yawRad = 0;
+      if (clearance.nearest && clearance.clearanceM <= 30) {
+        const seg = clearance.nearest;
+        const { cx: ccx, cz: ccz } = closestPointOnSegment(
+          px,
+          pz,
+          seg.x1,
+          seg.z1,
+          seg.x2,
+          seg.z2
+        );
+        // Нормаль «от осевой к опоре»
+        let nx = px - ccx;
+        let nz = pz - ccz;
+        const nl = Math.hypot(nx, nz);
+        if (nl < 1e-6) {
+          // Опора встала на осевую линию — берём правый нормальный вектор сегмента
+          const dx = seg.x2 - seg.x1;
+          const dz = seg.z2 - seg.z1;
+          const L = Math.hypot(dx, dz) || 1;
+          nx = dz / L;
+          nz = -dx / L;
+        } else {
+          nx /= nl;
+          nz /= nl;
+        }
+        // Выталкиваем с проезжей части: центр опоры минимум на 0.45 м за кромкой
+        if (clearance.clearanceM < 0.35) {
+          const target = seg.widthM * 0.5 + 0.45;
+          px = ccx + nx * target;
+          pz = ccz + nz * target;
+          // Если на новом месте чужая дорога вплотную — такую опору не ставим
+          if (getRoadEdgeClearance(px, pz).clearanceM < 0.25) continue;
+        }
+        // Кронштейн: от опоры к ближайшей точке осевой линии
+        yawRad = Math.atan2(-(ccz - pz), ccx - px);
+      }
       poles.push({
-        x: p.x,
-        z: p.z,
+        x: px,
+        z: pz,
         heightM: p.height ?? STATIC_CITY_WIRE_HEIGHT_M,
-        chunkX: chunkCoord(p.x),
-        chunkZ: chunkCoord(p.z)
+        yawRad,
+        chunkX: chunkCoord(px),
+        chunkZ: chunkCoord(pz)
       });
     }
   }
@@ -928,7 +1042,8 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
       }
       if (insideDepot) continue;
 
-      const h = Math.max(4, bRaw.height_m ?? 12);
+      // Высота: из OSM (building:levels/height), иначе процедурная 9–17 м по следу здания
+      const h = Math.max(4, bRaw.height_m ?? 9 + hash2D(box.cx + 7.3, box.cz - 4.1) * 8);
       const colorIdx = Math.floor(hash2D(box.cx, box.cz) * BUILDING_PALETTE.length);
       const roofIdx = Math.floor(hash2D(box.cz, box.cx) * ROOF_PALETTE.length);
       buildings.push({
@@ -949,6 +1064,24 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
   }
 
   // 6. Деревья вдоль дорог (строго за кромкой асфальта и вне зданий)
+  // Проверка «вне зданий»: точка не должна попадать в ориентированный бокс здания
+  // с запасом под крону.
+  const treeClearOfBuildings = (tx: number, tz: number, margin: number): boolean => {
+    for (const b of buildings) {
+      const dx = tx - b.x;
+      const dz = tz - b.z;
+      const c = Math.cos(b.yawRad);
+      const s = Math.sin(b.yawRad);
+      // Обратное преобразование для rotation.y = yaw (см. phase-26 тест по углам бокса)
+      const hx = c * dx - s * dz;
+      const hz = s * dx + c * dz;
+      if (Math.abs(hx) < b.widthM * 0.5 + margin && Math.abs(hz) < b.depthM * 0.5 + margin) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const trees: StaticTreePlacement[] = [];
   let treeSeq = 0;
   for (let rIdx = 0; rIdx < roadSegments.length; rIdx++) {
@@ -971,7 +1104,10 @@ export function buildStaticCityData(raw: StaticCityJson): StaticCityBuildResult 
         const offset = r.widthM * 0.5 + 2.4 + seed * 1.4;
         const tx = bx + rx * sideSign * offset;
         const tz = bz + rz * sideSign * offset;
-        if (getRoadEdgeClearance(tx, tz).clearanceM >= 2.0) {
+        if (
+          getRoadEdgeClearance(tx, tz).clearanceM >= 2.0 &&
+          treeClearOfBuildings(tx, tz, 2.6)
+        ) {
           trees.push({
             id: `sc_tree_${treeSeq++}`,
             x: tx,

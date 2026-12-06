@@ -18,7 +18,7 @@ export interface EnvironmentSystemDeps {
   readonly dynamicWeather?: boolean;
 }
 
-const DAY_CYCLE_SEC = 5.45; // При timeScale = 0.005 полный цикл день–ночь занимает 1090 с (~18.2 мин)
+const DAY_CYCLE_SEC = 5.45; // При timeScale = 0.0018 полный цикл день–ночь занимает ~3028 с (~50.5 мин)
 const CLEAR_DURATION_SEC = 480; // 8 минут ясной погоды (смена погоды не чаще раза в 5 минут)
 const RAIN_DURATION_SEC = 300; // 5 минут дождя
 const AUTO_WEATHER_TRANSITION_SEC = 45; // 45 с плавный переход (в диапазоне 30–60 с)
@@ -40,6 +40,15 @@ function lerp(a: number, b: number, t: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * Плавный фактор дня (0 = ночь, 1 = день) из высоты солнца.
+ * Широкая полоса перехода (-0.30 … 0.42) растягивает сумерки на ~5–7 минут
+ * при стандартном темпе цикла — день/ночь меняется плавно, без рывка.
+ */
+export function sunElevToDayFactor(sunElev: number): number {
+  return smoothstep(-0.3, 0.42, sunElev);
 }
 
 /**
@@ -121,7 +130,7 @@ export class EnvironmentSystem {
     this.sun = deps.sun;
     this.hemi = deps.hemi;
     this.sunOffset = deps.sunOffset;
-    this.timeScale = Math.max(0, deps.timeScale ?? 0.005);
+    this.timeScale = Math.max(0, deps.timeScale ?? 0.0018);
     this.dynamicWeather = deps.dynamicWeather ?? true;
 
     deps.groundGroup.traverse((obj) => {
@@ -286,8 +295,8 @@ export class EnvironmentSystem {
     const angle = this.timeOfDay01 * Math.PI * 2;
     const sunElev = Math.sin(angle); // +1 полдень (0.25), 0 закат/рассвет (0.5 / 0.0), -1 полночь (0.75)
     const sunCos = Math.cos(angle);
-    const dayFactor = smoothstep(-0.18, 0.28, sunElev);
-    const twilightFactor = Math.exp(-Math.pow((sunElev - 0.04) / 0.16, 2));
+    const dayFactor = sunElevToDayFactor(sunElev);
+    const twilightFactor = Math.exp(-Math.pow((sunElev - 0.05) / 0.22, 2));
     this.currentDayFactor = dayFactor;
 
     const nowNight = this.isNight();
@@ -324,14 +333,15 @@ export class EnvironmentSystem {
     this.skyColorScratch.lerp(this.sunsetBgColor, twilightFactor * 0.55);
     this.skyColorScratch.lerp(this.rainBgTint, this.rainIntensity * 0.45 * dayFactor);
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.lerp(this.skyColorScratch, safeDt > 0 ? Math.min(1, safeDt * 4) : 1);
+      // Медленное догоняние цвета неба/тумана (было safeDt*4 — фон «прыгал» на резких переходах)
+      this.scene.background.lerp(this.skyColorScratch, safeDt > 0 ? Math.min(1, safeDt * 1.6) : 1);
     }
 
     this.fogColorScratch.copy(this.nightFogColor).lerp(this.dayFogColor, dayFactor);
     this.fogColorScratch.lerp(this.sunsetFogColor, twilightFactor * 0.55);
     this.fogColorScratch.lerp(this.rainBgTint, this.rainIntensity * 0.5 * dayFactor);
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.lerp(this.fogColorScratch, safeDt > 0 ? Math.min(1, safeDt * 4) : 1);
+      this.scene.fog.color.lerp(this.fogColorScratch, safeDt > 0 ? Math.min(1, safeDt * 1.6) : 1);
       this.scene.fog.near = lerp(130, 65, this.rainIntensity);
       this.scene.fog.far = lerp(440, 250, this.rainIntensity);
     }

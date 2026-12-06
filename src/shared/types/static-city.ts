@@ -162,6 +162,9 @@ export interface StaticStopPlacement {
   readonly kind: 'stop' | 'terminal';
   readonly x: number;
   readonly z: number;
+  /** Позиция павильона/платформы: сдвинута за кромку асфальта, чтобы не стоять на дороге. */
+  readonly shelterX: number;
+  readonly shelterZ: number;
   readonly yawRad: number;
   readonly routes: readonly string[];
   readonly chunkX: number;
@@ -183,6 +186,8 @@ export interface StaticPolePlacement {
   readonly x: number;
   readonly z: number;
   readonly heightM: number;
+  /** Азимут кронштейна: направление «вниз по лучу» к центру дороги (рад, THREE rotation.y). */
+  readonly yawRad: number;
   readonly chunkX: number;
   readonly chunkZ: number;
 }

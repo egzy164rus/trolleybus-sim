@@ -50,7 +50,7 @@
     "livery": "classic"
   },
   "environment": {
-    "timeScale": 0.005,
+    "timeScale": 0.0018,
     "dynamicWeather": true
   }
 }

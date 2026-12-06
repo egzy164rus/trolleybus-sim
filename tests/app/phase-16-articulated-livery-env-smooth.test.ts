@@ -138,11 +138,11 @@ function makeMinimalDom() {
 }
 
 describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & Weather, Smooth Controls & Passengers HUD', () => {
-  it('defaults to ziu9 + classic livery + timeScale 0.005, preserves ZIU-682 GLB nodes, and loads external GLB with wheel/door binding', async () => {
+  it('defaults to ziu9 + classic livery + timeScale 0.0018, preserves ZIU-682 GLB nodes, and loads external GLB with wheel/door binding', async () => {
     expect(simSettings.vehicle?.model).toBe('ziu9');
     expect(simSettings.vehicle?.livery).toBe('classic');
     expect(simSettings.environment?.dynamicWeather).toBe(true);
-    expect(simSettings.environment?.timeScale).toBe(0.005);
+    expect(simSettings.environment?.timeScale).toBe(0.0018);
 
     const validatedCustom = validateSimSettingsConfig({
       ...simSettings,
@@ -289,7 +289,8 @@ describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & We
       expect(LIVERY_PALETTE.modern.bodyMainHex).toBe(0x1d4ed8);
       expect(LIVERY_PALETTE.eco.bodyMainHex).toBe(0x15803d);
 
-      // Проверяем медленный цикл времени суток (при timeScale 0.005 за 60 с меняется лишь ~8% цикла -> полный цикл 12.5 мин)
+      // Проверяем медленный цикл времени суток (при timeScale 0.0018 за 60 с
+      // меняется лишь ~2% цикла -> полный цикл день–ночь ~50.5 мин)
       const env = renderer.getEnvironmentSystem();
       const t0 = env.getTimeOfDay01();
       const focus = new THREE.Vector3(0, 0, 0);
@@ -297,8 +298,8 @@ describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & We
         env.update(0.1, focus);
       }
       const deltaT = (env.getTimeOfDay01() - t0 + 1) % 1;
-      expect(deltaT).toBeGreaterThan(0.05);
-      expect(deltaT).toBeLessThan(0.12);
+      expect(deltaT).toBeGreaterThan(0.012);
+      expect(deltaT).toBeLessThan(0.03);
       // Погода в первые 60 с всё ещё ясная (смена раз в 7 минут)
       expect(env.getRainIntensity()).toBe(0);
     } finally {

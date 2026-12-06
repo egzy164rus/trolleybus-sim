@@ -348,7 +348,7 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
         : {})
     },
     environment: {
-      timeScale: parsed.environment?.timeScale ?? 0.005,
+      timeScale: parsed.environment?.timeScale ?? 0.0018,
       dynamicWeather: parsed.environment?.dynamicWeather ?? true
     }
   };
