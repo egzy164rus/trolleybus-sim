@@ -30,6 +30,8 @@ import {
   type LodManifest
 } from '@core/city/core-map-loader';
 import { buildWireGraphFromCore, coreStartPose } from '@core/city/core-wire-graph';
+import { NewMapSignalSystem } from '@core/traffic/newmap-signals';
+import { RoadWidthIndex } from '@render/world/tiles/road-width-index';
 import { InputSmoother, KeyboardInputSource, mapRawInputToSimCommand } from '@input/index';
 import {
   CrowdAudioPlayer,
@@ -199,6 +201,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     : validateCatenaryConfig(catenaryRaw);
   let staticCityWorld: StaticCityWorldData | undefined;
   let newMapManifest: LodManifest | undefined;
+  /** Индекс ширины проезжейной части: опоры КС к бордюру + фонари из тайлов. */
+  let roadWidthIndex: RoadWidthIndex | undefined;
+  /** Светофоры новой карты на перекрёстках маршрутов (Г→Ж→К по игровому времени). */
+  let newMapSignalSystem: NewMapSignalSystem | null = null;
+  /** Возврат в главное меню (?map=new): остановка цикла и повторный выбор рейса. */
+  let backToMenu: (() => Promise<void>) | undefined;
   let startDepotLabel = 'Стартовая площадка';
   let initialPose: InitialVehiclePose;
   /** Источник тайлов новой карты: игра читает через него же (с офлайн-кэшем). */
@@ -230,6 +238,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     const coreMap = parseCoreMap(coreBytes);
     const manifest = parseLodManifest(new TextDecoder().decode(manifestBytes));
     newMapManifest = manifest;
+    // Ширина дорог из core-коридоров — сразу для опор КС; тайлы (roads)
+    // уточнят индекс при стриминге (см. initTileStreaming ниже).
+    roadWidthIndex = new RoadWidthIndex();
+    roadWidthIndex.addCoreCorridors(coreMap.road_corridors);
 
     updateLoadingOverlay(32, 'Контактная сеть новой карты...');
     wireGraphCfg = buildWireGraphFromCore(coreMap);
@@ -280,6 +292,47 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       yawRad: start.yawRad,
       polesStowed: !isInspectMode,
       initialDoorsOpen: !isInspectMode
+    };
+
+    // Светофоры на перекрёстках выбранного маршрута (данные core.json).
+    newMapSignalSystem = NewMapSignalSystem.build(coreMap, choice.routeId);
+
+    // «В меню»: останавливаем игровой цикл и показываем главное меню заново
+    // (handle.choice одноразовый — нужен НОВЫЙ вызов showMainMenu).
+    let menuReturning = false;
+    backToMenu = async () => {
+      if (menuReturning) return;
+      menuReturning = true;
+      loop?.stop();
+      const again = showMainMenu(
+        Object.keys(coreMap.vehicle_paths),
+        searchParams?.get('route') ?? undefined
+      );
+      void prefetchAllTiles(manifest, newMapTileSource!, {
+        concurrency: 6,
+        onProgress: (p) => again.setOfflineProgress(p.processed, p.total, p.failed)
+      }).catch(() => {});
+      const nextChoice = await again.choice;
+      isInspectMode = isInspectModeQueryEnabled(searchStr) || nextChoice.mode === 'free';
+      const nextStart = coreStartPose(coreMap, nextChoice.routeId);
+      startDepotLabel = `Маршрут ${nextStart.routeId}`;
+      initialPose = {
+        x: nextStart.x,
+        z: nextStart.z,
+        yawRad: nextStart.yawRad,
+        polesStowed: !isInspectMode,
+        initialDoorsOpen: !isInspectMode
+      };
+      freeRoamMode = isInspectMode;
+      newMapSignalSystem = NewMapSignalSystem.build(coreMap, nextChoice.routeId);
+      renderer.getTrafficLightRenderer().initPosts(newMapSignalSystem.getPosts());
+      motorSound.setMuted(isInspectMode);
+      crowdAudio.setMuted(isInspectMode);
+      derailSound.setEnabled(!isInspectMode);
+      input.setHandbrake(!isInspectMode);
+      resetVehicle();
+      menuReturning = false;
+      loop?.start();
     };
   } else if (isStaticCityMode) {
     updateLoadingOverlay(28, 'Загрузка статичной карты города 1:1...');
@@ -355,6 +408,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const input = new KeyboardInputSource();
   input.setHandbrake(!isInspectMode);
   const inputSmoother = new InputSmoother();
+  /** Накопительная педаль газа: шкала0..1 → сила тяги (блок «газ»). */
+  const THROTTLE_RISE_SEC = 1.5;
+  let throttleLevel = 0;
   const renderer = new TrolleybusRenderer(
     canvas,
     vehicleCfg,
@@ -366,6 +422,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     isStaticCityMode ? undefined : cityMapCfg,
     queryModelUrl
   );
+  if (useNewMap) {
+    // Опоры КС: смещение к бордюру по индексу ширины (core-коридоры → тайлы).
+    if (roadWidthIndex) renderer.refreshCatenaryMasts(roadWidthIndex.widthAt);
+    // Демо-фонари вдоль X=0 для newmap неверны — ждём точки из тайлов.
+    renderer.setTileStreetLamps([]);
+  }
   // ?map=new&debug=1: магента-линии contact_polylines поверх сцены —
   // видно, где фактически проходит контактная сеть.
   if (useNewMap && isDebugMode && newMapContactPolylines) {
@@ -385,12 +447,51 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       initialPose.z
     );
   }
+  // --- Новая карта: уточнение индекса дорог и сбор фонарей из тайлов ---
+  const tileLampEntries: { x: number; z: number; inwardX: number; inwardZ: number }[] = [];
+  let mastRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleMastRefresh = (): void => {
+    if (!roadWidthIndex) return;
+    if (mastRefreshTimer !== null) clearTimeout(mastRefreshTimer);
+    mastRefreshTimer = setTimeout(() => {
+      mastRefreshTimer = null;
+      if (roadWidthIndex) renderer.refreshCatenaryMasts(roadWidthIndex.widthAt);
+    }, 300);
+  };
+  const collectTileStreetLamps = (tile: ReturnType<typeof parseTile>): void => {
+    const lamps = tile.layers['street_lamps'];
+    if (!lamps || lamps.length === 0) return;
+    for (const raw of lamps) {
+      const g = (raw as { geometry?: { type?: string; coordinates?: unknown } }).geometry;
+      if (!g || g.type !== 'Point' || !Array.isArray(g.coordinates)) continue;
+      const c = g.coordinates as number[];
+      const x = c[0];
+      const z = c[1];
+      if (x === undefined || z === undefined || !Number.isFinite(x) || !Number.isFinite(z)) {
+        continue;
+      }
+      const inward = roadWidthIndex?.nearestRoadInward(x, z) ?? { x: 0, z: 1 };
+      tileLampEntries.push({ x, z, inwardX: inward.x, inwardZ: inward.z });
+    }
+    renderer.setTileStreetLamps(tileLampEntries);
+  };
+
   if (newMapManifest) {
     // Стриминг тайлов: общий офлайн-first источник (кэш → локальный ./tiles → Яндекс.Диск)
     renderer.initTileStreaming(
       newMapManifest,
       newMapTileSource ?? new OfflineFirstTileSource(createTileSource('auto')),
-      parseTile,
+      (bytes: Uint8Array) => {
+        const tile = parseTile(bytes);
+        try {
+          roadWidthIndex?.addTileRoads(tile);
+          collectTileStreetLamps(tile);
+        } catch (err) {
+          console.warn('[newmap] сбой обработки тайла в хуке:', err);
+        }
+        scheduleMastRefresh();
+        return tile;
+      },
       initialPose.x,
       initialPose.z,
       // Диагностика стриминга: время сборки тайла — в консоль (?map=new)
@@ -465,7 +566,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   renderer.initCityLife(
     // В новой карте демо-остановки не показываем (они в координатах старого города)
     isInspectMode || useNewMap ? { ...stopsCfg, stops: [] } : stopsCfg,
-    trafficLights?.getPosts(),
+    // Посты светофоров: старая карта — TrafficLightSystem, новая — перекрёстки
+    // маршрутов из core.json (3D-модель: столб + корпус с3 огнями).
+    trafficLights?.getPosts() ?? newMapSignalSystem?.getPosts(),
     isCityMode && !isStaticCityMode && !isInspectMode ? cityMapCfg : undefined
   );
   const avgWheelRadiusM =
@@ -566,6 +669,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     input.reset();
     input.setHandbrake(!isInspectMode);
     inputSmoother.reset();
+    throttleLevel = 0;
+    hud?.setThrottleLevel(0);
+    cleanHud.setThrottleLevel(0);
     touchControls?.reset();
     touchControls?.setThrottleDisabled(!isInspectMode);
     touchControls?.setSteeringReturnBoost(nextWear.hasUpgrade('powerSteering'));
@@ -862,6 +968,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         poleSound.unlock();
         garageOverlay?.toggle(shiftEconomy.getSnapshot(), core.getWearSystem().getSnapshot());
       },
+      onBackToMenu: () => {
+        poleSound.unlock();
+        void backToMenu?.();
+      },
       onFinishShift: () => {
         poleSound.unlock();
         const econSnap = shiftEconomy.finishShift();
@@ -963,8 +1073,18 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
             ...kbRaw,
             throttle: throttleBlocked ? 0 : kbRaw.throttle
           };
-      const smoothedRaw = inputSmoother.step(mergedRaw, core.getFixedDtSec());
-      const cmd = mapRawInputToSimCommand(smoothedRaw);
+      const dtFixed = core.getFixedDtSec();
+      // Накопительная педаль газа: тяга плавно нарастает до100% за ~1.5 с;
+      // отпустил газ или нажал тормоз — мгновенный сброс шкалы в0.
+      if (mergedRaw.throttle <= 0.01 || mergedRaw.brake > 0.01) {
+        throttleLevel = 0;
+      } else {
+        throttleLevel = Math.min(1, throttleLevel + dtFixed / THROTTLE_RISE_SEC);
+      }
+      const smoothedRaw = inputSmoother.step(mergedRaw, dtFixed);
+      const cmd = mapRawInputToSimCommand({ ...smoothedRaw, throttle: throttleLevel });
+      hud?.setThrottleLevel(throttleLevel);
+      cleanHud.setThrottleLevel(throttleLevel);
       core.setRainIntensity(renderer.getEnvironmentSystem().getRainIntensity());
       const { curr } = core.step(cmd);
       const dtSec = core.getFixedDtSec();
@@ -1141,7 +1261,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
           `[newmap] vehicle at (${curr.vehicle.position.x.toFixed(1)}, ${curr.vehicle.position.z.toFixed(1)})`
         );
       }
-      renderer.updateCityLife(trafficLights, aiTraffic?.getVehicles() ?? [], freeRoamMode);
+      if (newMapSignalSystem) newMapSignalSystem.simTimeSec = curr.simTimeSec;
+      renderer.updateCityLife(
+        trafficLights ?? newMapSignalSystem,
+        aiTraffic?.getVehicles() ?? [],
+        freeRoamMode
+      );
       renderer.update(prev, curr, alpha);
       renderer.render();
       renderer.getRenderMemoryStats(renderStats);

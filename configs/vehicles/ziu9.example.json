@@ -107,8 +107,8 @@
     "maxSpeedKmh": 65,
     "maxReverseSpeedKmh": 15,
     "gearRatio": 9.8,
-    "throttleRiseRatePerSec": 2.2,
-    "throttleFallRatePerSec": 4.5,
+    "throttleRiseRatePerSec": 10,
+    "throttleFallRatePerSec": 10,
     "regenMaxTorqueNm": 650,
     "regenMinSpeedMps": 1.5
   },

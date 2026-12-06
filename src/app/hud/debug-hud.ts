@@ -33,6 +33,8 @@ export interface DebugHudCallbacks {
   readonly onToggleTutorial?: () => void;
   readonly onToggleMirrors?: () => void;
   readonly onOpenGarage?: () => void;
+  /** Возврат в главное меню (остановка симуляции, повторный выбор рейса). */
+  readonly onBackToMenu?: () => void;
   readonly onFinishShift?: () => void;
   readonly onMaxWear?: () => void;
   readonly onToggleMinimap?: () => void;
@@ -290,6 +292,8 @@ const ICON_MIRRORS =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="7" height="14" rx="2"/><rect x="14" y="5" width="7" height="14" rx="2"/></svg>';
 const ICON_GARAGE =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-6 9 6v11a1 1 0 0 1-1 1h-3v-7H7v7H4a1 1 0 0 1-1-1z"/></svg>';
+const ICON_MENU =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>';
 const ICON_SHIFT =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>';
 const ICON_MAP =
@@ -410,6 +414,8 @@ export class DebugHud {
   private readonly resetBtn: HTMLButtonElement;
   private readonly tutorialBtn: HTMLButtonElement;
   private readonly garageBtn: HTMLButtonElement;
+  private readonly menuBtn: HTMLButtonElement;
+  private readonly throttleBarFill: HTMLSpanElement;
   private readonly finishShiftBtn: HTMLButtonElement;
   private readonly minimapBtn: HTMLButtonElement;
   private readonly freeRoamBtn: HTMLButtonElement;
@@ -595,8 +601,28 @@ export class DebugHud {
     this.routeEl.style.fontSize = '10px';
     this.routeEl.textContent = '';
 
+    // Полоска накопительной педали газа (зелёная; заполняется ~1.5 с)
+    const throttleBar = document.createElement('span');
+    throttleBar.title = 'Педаль газа (шкала тяги)';
+    throttleBar.style.display = 'inline-flex';
+    throttleBar.style.alignItems = 'center';
+    throttleBar.style.width = '56px';
+    throttleBar.style.height = '8px';
+    throttleBar.style.borderRadius = '4px';
+    throttleBar.style.background = 'rgba(15, 23, 42, 0.72)';
+    throttleBar.style.border = '1px solid rgba(148, 163, 184, 0.45)';
+    throttleBar.style.overflow = 'hidden';
+    this.throttleBarFill = document.createElement('span');
+    this.throttleBarFill.style.display = 'block';
+    this.throttleBarFill.style.height = '100%';
+    this.throttleBarFill.style.width = '0%';
+    this.throttleBarFill.style.background = 'linear-gradient(90deg, #16a34a, #4ade80)';
+    this.throttleBarFill.style.transition = 'width 0.12s linear';
+    throttleBar.appendChild(this.throttleBarFill);
+
     this.telemetryBar.append(
       this.speedEl,
+      throttleBar,
       this.gearEl,
       this.tractionEl,
       this.polesEl,
@@ -750,6 +776,14 @@ export class DebugHud {
     );
     this.garageBtn.dataset.hudControl = 'garage';
 
+    this.menuBtn = this.makeIconButton(
+      ICON_MENU,
+      'В меню',
+      'Вернуться в главное меню (остановка симуляции)',
+      () => callbacks.onBackToMenu?.()
+    );
+    this.menuBtn.dataset.hudControl = 'back-to-menu';
+
     this.finishShiftBtn = this.makeIconButton(
       ICON_SHIFT,
       'Завершить смену',
@@ -784,6 +818,7 @@ export class DebugHud {
       this.minimapBtn,
       this.tutorialBtn,
       this.garageBtn,
+      this.menuBtn,
       this.finishShiftBtn,
       this.moreBtn
     );
@@ -1070,6 +1105,14 @@ export class DebugHud {
     const rounded = Math.round(rub);
     this.moneyEl.textContent = `${rounded} ₽`;
     this.moneyEl.style.color = rounded >= 0 ? '#fde047' : '#f87171';
+  }
+
+  /** Шкала накопительной педали газа:0..1 → ширина зелёной полоски. */
+  public setThrottleLevel(level: number): void {
+    const pct = Math.round(Math.max(0, Math.min(1, level)) * 100);
+    if (this.throttleBarFill.dataset.pct === String(pct)) return;
+    this.throttleBarFill.dataset.pct = String(pct);
+    this.throttleBarFill.style.width = `${pct}%`;
   }
 
   public setCanFinishShift(readyInDepotOrTerminal: boolean): void {

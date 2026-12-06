@@ -474,6 +474,22 @@
         color: #7dd3fc;
         letter-spacing: 0.08em;
       }
+      /* Полоска накопительной педали газа (зелёная, заполняется за ~1.5 с) */
+      .hud-throttle {
+        width: 72px;
+        height: 8px;
+        border-radius: 4px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.45);
+        overflow: hidden;
+        align-self: center;
+      }
+      .hud-throttle-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #16a34a, #4ade80);
+        transition: width 0.12s linear;
+      }
       .hud-poles {
         display: flex;
         gap: 8px;
@@ -703,6 +719,9 @@
         </div>
         <span class="hud-speed-value">0</span>
         <span class="hud-speed-unit">км/ч</span>
+        <div class="hud-throttle" title="Педаль газа">
+          <div class="hud-throttle-fill"></div>
+        </div>
       </div>
     </div>
     <div id="rotate-overlay" role="dialog" aria-live="polite" data-ui-control="true">

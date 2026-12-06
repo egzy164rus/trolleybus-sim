@@ -41,6 +41,16 @@ export class CleanHud {
     this.applyPole(this.poleRight, right);
   }
 
+  /** Шкала накопительной педали газа:0..1 → ширина зелёной полоски. */
+  public setThrottleLevel(level: number): void {
+    const fill = this.root.querySelector('.hud-throttle-fill') as HTMLElement | null;
+    if (!fill) return;
+    const pct = Math.round(Math.max(0, Math.min(1, level)) * 100);
+    if (fill.dataset.pct === String(pct)) return;
+    fill.dataset.pct = String(pct);
+    fill.style.width = `${pct}%`;
+  }
+
   private applyPole(node: HTMLElement, state: string): void {
     const mapped: CleanPoleState =
       state === 'on_wire'
