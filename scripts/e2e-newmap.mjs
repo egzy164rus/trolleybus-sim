@@ -22,10 +22,23 @@ page.on('requestfailed', (r) => failedRequests.push(`${r.url().slice(-60)} :: ${
 console.log('goto', url);
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
+// Новое меню (режим/маршрут/троллейбус) — ждём его и жмём «Поехали»
+const menuShown = await page
+  .waitForFunction(() => {
+    const menu = document.getElementById('main-menu');
+    return !!menu && !menu.classList.contains('hidden');
+  }, { timeout: 30000 })
+  .then(() => true)
+  .catch(() => false);
+console.log('menu:', menuShown ? 'OK' : 'TIMEOUT');
+if (menuShown) {
+  await page.click('#menu-start');
+}
+
 // Ждём скрытия loading-overlay (конец startApplication)
 const bootOk = await page
   .waitForFunction(() => document.getElementById('loading-overlay')?.classList.contains('hidden'), {
-    timeout: 30000
+    timeout: 45000
   })
   .then(() => true)
   .catch(() => false);

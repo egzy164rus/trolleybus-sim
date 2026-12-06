@@ -7,6 +7,14 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <title>Троллейбус-Симулятор — ЗиУ-682</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#0b1120" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Троллейбус" />
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="apple-touch-icon" href="./icon.png" />
     <style>
       html,
       body {
@@ -169,20 +177,455 @@
         font-family: inherit;
         cursor: pointer;
       }
+
+      /* ============ Загрузочный экран: логотип + неоновый прогресс ============ */
+      .loading-logo {
+        width: 96px;
+        height: 96px;
+        filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.45));
+        animation: logoFloat 3.2s ease-in-out infinite;
+      }
+      @keyframes logoFloat {
+        0%,
+        100% {
+          transform: translateY(0);
+        }
+        50% {
+          transform: translateY(-7px);
+        }
+      }
+      #loading-percent {
+        font-size: 40px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        font-variant-numeric: tabular-nums;
+        background: linear-gradient(135deg, #38bdf8, #facc15);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .loading-bar-track {
+        position: relative;
+        height: 8px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.16);
+        overflow: hidden;
+        border: 1px solid rgba(56, 189, 248, 0.25);
+        box-shadow: inset 0 0 12px rgba(2, 6, 23, 0.6);
+      }
+      #loading-progress-fill {
+        position: relative;
+        background: linear-gradient(90deg, #0284c7, #38bdf8 55%, #facc15);
+        box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+      }
+      #loading-progress-fill::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          110deg,
+          transparent 20%,
+          rgba(255, 255, 255, 0.45) 50%,
+          transparent 80%
+        );
+        background-size: 200% 100%;
+        animation: barShimmer 1.4s linear infinite;
+      }
+      @keyframes barShimmer {
+        from {
+          background-position: 200% 0;
+        }
+        to {
+          background-position: -200% 0;
+        }
+      }
+
+      /* ============ Главное меню ============ */
+      #main-menu {
+        position: fixed;
+        inset: 0;
+        z-index: 2500;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+        background: radial-gradient(circle at 50% 30%, rgba(30, 41, 59, 0.92) 0%, rgba(2, 6, 23, 0.96) 70%);
+        backdrop-filter: blur(10px);
+        opacity: 1;
+        transition: opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #main-menu.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .menu-panel {
+        width: min(560px, 94vw);
+        max-height: 92vh;
+        overflow-y: auto;
+        padding: 26px 28px 22px;
+        border-radius: 22px;
+        background: linear-gradient(160deg, rgba(15, 23, 42, 0.85), rgba(15, 23, 42, 0.6));
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        box-shadow: 0 24px 80px rgba(2, 6, 23, 0.7), 0 0 42px rgba(56, 189, 248, 0.12);
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        animation: menuRise 460ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @keyframes menuRise {
+        from {
+          opacity: 0;
+          transform: translateY(26px) scale(0.98);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      .menu-head {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .menu-head svg {
+        width: 58px;
+        height: 58px;
+        flex: none;
+        filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.5));
+      }
+      .menu-title {
+        margin: 0;
+        font-size: clamp(20px, 4.5vw, 27px);
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        background: linear-gradient(135deg, #f8fafc, #bae6fd);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .menu-subtitle {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: #7dd3fc;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      .menu-label {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #64748b;
+        margin-bottom: 8px;
+      }
+      .menu-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+      }
+      .menu-card-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        padding: 13px 14px;
+        border-radius: 14px;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        background: rgba(30, 41, 59, 0.55);
+        color: #e2e8f0;
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease,
+          background 160ms ease;
+      }
+      .menu-card-btn .mc-icon {
+        font-size: 20px;
+      }
+      .menu-card-btn .mc-name {
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .menu-card-btn .mc-desc {
+        font-size: 11px;
+        color: #94a3b8;
+        line-height: 1.35;
+      }
+      .menu-card-btn:active {
+        transform: scale(0.97);
+      }
+      .menu-card-btn.active {
+        border-color: #38bdf8;
+        background: rgba(56, 189, 248, 0.12);
+        box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.5), 0 0 22px rgba(56, 189, 248, 0.28);
+      }
+      .menu-card-btn:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+      .menu-card-btn:disabled::after {
+        content: 'скоро';
+        font-size: 10px;
+        color: #facc15;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+      .menu-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .menu-chip {
+        min-width: 54px;
+        padding: 10px 0;
+        border-radius: 12px;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        background: rgba(30, 41, 59, 0.55);
+        color: #cbd5e1;
+        font-size: 17px;
+        font-weight: 800;
+        font-family: inherit;
+        cursor: pointer;
+        transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+      }
+      .menu-chip:active {
+        transform: scale(0.94);
+      }
+      .menu-chip.active {
+        border-color: #facc15;
+        color: #fde68a;
+        box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.5), 0 0 18px rgba(250, 204, 21, 0.3);
+      }
+      .menu-start-btn {
+        margin-top: 4px;
+        padding: 16px;
+        border: none;
+        border-radius: 16px;
+        font-family: inherit;
+        font-size: 19px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        color: #041018;
+        background: linear-gradient(135deg, #38bdf8, #0ea5e9 55%, #22d3ee);
+        box-shadow: 0 10px 34px rgba(14, 165, 233, 0.45);
+        cursor: pointer;
+        animation: startPulse 2.1s ease-in-out infinite;
+        transition: transform 150ms ease, filter 150ms ease;
+      }
+      .menu-start-btn:active {
+        transform: scale(0.98);
+        filter: brightness(1.08);
+      }
+      @keyframes startPulse {
+        0%,
+        100% {
+          box-shadow: 0 10px 34px rgba(14, 165, 233, 0.45), 0 0 0 0 rgba(56, 189, 248, 0.5);
+        }
+        50% {
+          box-shadow: 0 10px 34px rgba(14, 165, 233, 0.45), 0 0 0 12px rgba(56, 189, 248, 0);
+        }
+      }
+      .menu-offline {
+        text-align: center;
+        font-size: 11.5px;
+        color: #64748b;
+        min-height: 15px;
+      }
+
+      /* ============ Чистый HUD: спидометр + штанги ============ */
+      #clean-hud {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        pointer-events: none;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto,
+          sans-serif;
+      }
+      .hud-speedo {
+        position: absolute;
+        right: max(18px, env(safe-area-inset-right));
+        bottom: max(18px, env(safe-area-inset-bottom));
+        display: flex;
+        align-items: baseline;
+        gap: 7px;
+        padding: 10px 18px 8px;
+        border-radius: 18px;
+        background: rgba(2, 6, 23, 0.55);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        box-shadow: 0 0 26px rgba(56, 189, 248, 0.16);
+        backdrop-filter: blur(6px);
+      }
+      .hud-speed-value {
+        font-size: clamp(38px, 7vw, 54px);
+        font-weight: 800;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        color: #e0f2fe;
+        text-shadow: 0 0 18px rgba(56, 189, 248, 0.75);
+        min-width: 2ch;
+        text-align: right;
+      }
+      #clean-hud.hud-fast .hud-speed-value {
+        color: #fef3c7;
+        text-shadow: 0 0 18px rgba(250, 204, 21, 0.75);
+      }
+      .hud-speed-unit {
+        font-size: 13px;
+        font-weight: 700;
+        color: #7dd3fc;
+        letter-spacing: 0.08em;
+      }
+      .hud-poles {
+        position: absolute;
+        top: max(14px, env(safe-area-inset-top));
+        right: max(18px, env(safe-area-inset-right));
+        display: flex;
+        gap: 10px;
+      }
+      .pole-ind {
+        width: 46px;
+        height: 46px;
+        border-radius: 13px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        background: rgba(2, 6, 23, 0.55);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        color: #94a3b8;
+        backdrop-filter: blur(6px);
+        transition: border-color 220ms ease, color 220ms ease, box-shadow 220ms ease;
+      }
+      .pole-ind svg {
+        width: 20px;
+        height: 20px;
+      }
+      .pole-side {
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+      .pole-ind[data-state='on_wire'] {
+        color: #4ade80;
+        border-color: rgba(74, 222, 128, 0.65);
+        box-shadow: 0 0 16px rgba(74, 222, 128, 0.35);
+      }
+      .pole-ind[data-state='dewired'] {
+        color: #f87171;
+        border-color: rgba(248, 113, 113, 0.75);
+        box-shadow: 0 0 18px rgba(248, 113, 113, 0.5);
+        animation: poleAlarm 0.7s ease-in-out infinite;
+      }
+      .pole-ind[data-state='moving'] {
+        color: #facc15;
+        border-color: rgba(250, 204, 21, 0.6);
+        box-shadow: 0 0 14px rgba(250, 204, 21, 0.3);
+      }
+      @keyframes poleAlarm {
+        50% {
+          box-shadow: 0 0 26px rgba(248, 113, 113, 0.85);
+        }
+      }
     </style>
   </head>
   <body>
     <canvas id="viewport"></canvas>
     <div id="loading-overlay" role="status" aria-live="polite" data-ui-control="true">
-      <div class="loading-emblem">
-        <div class="loading-spinner"></div>
-      </div>
+      <svg class="loading-logo" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <line x1="6" y1="10" x2="58" y2="10" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" />
+        <path d="M25 40 L31 13" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" />
+        <path d="M39 40 L33 13" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" />
+        <rect x="14" y="34" width="36" height="20" rx="5" stroke="#38bdf8" stroke-width="2.6" fill="rgba(56,189,248,0.08)" />
+        <rect x="18.5" y="38" width="27" height="7" rx="2.5" fill="rgba(56,189,248,0.4)" />
+        <circle cx="23" cy="55" r="3.2" fill="#0f172a" stroke="#38bdf8" stroke-width="2.2" />
+        <circle cx="41" cy="55" r="3.2" fill="#0f172a" stroke="#38bdf8" stroke-width="2.2" />
+      </svg>
       <div class="loading-title">Троллейбус-Симулятор</div>
-      <div class="loading-subtitle">ЗиУ-682 · Контактная сеть города</div>
+      <div class="loading-subtitle">ЗиУ-682 · Новый город · Контактная сеть</div>
+      <div id="loading-percent">0%</div>
       <div class="loading-bar-track">
         <div id="loading-progress-fill"></div>
       </div>
       <div id="loading-status">Подготовка симуляции...</div>
+    </div>
+    <div id="main-menu" class="hidden" role="dialog" aria-modal="true" aria-hidden="true" data-ui-control="true">
+      <div class="menu-panel">
+        <div class="menu-head">
+          <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <line x1="6" y1="10" x2="58" y2="10" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" />
+            <path d="M25 40 L31 13" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M39 40 L33 13" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" />
+            <rect x="14" y="34" width="36" height="20" rx="5" stroke="#38bdf8" stroke-width="2.6" fill="rgba(56,189,248,0.08)" />
+            <rect x="18.5" y="38" width="27" height="7" rx="2.5" fill="rgba(56,189,248,0.4)" />
+            <circle cx="23" cy="55" r="3.2" fill="#0f172a" stroke="#38bdf8" stroke-width="2.2" />
+            <circle cx="41" cy="55" r="3.2" fill="#0f172a" stroke="#38bdf8" stroke-width="2.2" />
+          </svg>
+          <div>
+            <h1 class="menu-title">Троллейбус-Симулятор</h1>
+            <p class="menu-subtitle">Новый город · офлайн-карта</p>
+          </div>
+        </div>
+        <section>
+          <div class="menu-label">Режим</div>
+          <div class="menu-cards">
+            <button type="button" class="menu-card-btn active" data-mode="career">
+              <span class="mc-icon">📋</span>
+              <span class="mc-name">Карьера</span>
+              <span class="mc-desc">Расписание, пассажиры, экономика смены</span>
+            </button>
+            <button type="button" class="menu-card-btn" data-mode="free">
+              <span class="mc-icon">🕊️</span>
+              <span class="mc-name">Свободный полёт</span>
+              <span class="mc-desc">Без расписания и штрафов — просто езжай</span>
+            </button>
+          </div>
+        </section>
+        <section>
+          <div class="menu-label">Маршрут</div>
+          <div class="menu-chips" id="menu-routes"></div>
+        </section>
+        <section>
+          <div class="menu-label">Троллейбус</div>
+          <div class="menu-cards">
+            <button type="button" class="menu-card-btn active" data-bus="ziu9">
+              <span class="mc-icon">🚎</span>
+              <span class="mc-name">ЗиУ-682</span>
+              <span class="mc-desc">Классика: два токосъёмателя, вместимость 110</span>
+            </button>
+            <button type="button" class="menu-card-btn" data-bus="btz" disabled>
+              <span class="mc-icon">🚌</span>
+              <span class="mc-name">БТЗ-15</span>
+              <span class="mc-desc">Низкопольный, следующее обновление</span>
+            </button>
+          </div>
+        </section>
+        <button type="button" id="menu-start" class="menu-start-btn">Поехали</button>
+        <div id="menu-offline-status" class="menu-offline">Офлайн-загрузка города: —</div>
+      </div>
+    </div>
+    <div id="clean-hud" style="display: none" data-ui-control="true">
+      <div class="hud-poles">
+        <div class="pole-ind" data-side="left" data-state="unknown" title="Левая штанга">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <path d="M7 21 L15 7" />
+            <path d="M15 7 L19 9.5" />
+            <circle cx="7" cy="21" r="1.7" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="pole-side">Л</span>
+        </div>
+        <div class="pole-ind" data-side="right" data-state="unknown" title="Правая штанга">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="transform: scaleX(-1)">
+            <path d="M7 21 L15 7" />
+            <path d="M15 7 L19 9.5" />
+            <circle cx="7" cy="21" r="1.7" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="pole-side">П</span>
+        </div>
+      </div>
+      <div class="hud-speedo">
+        <span class="hud-speed-value">0</span>
+        <span class="hud-speed-unit">км/ч</span>
+      </div>
     </div>
     <div id="rotate-overlay" role="dialog" aria-live="polite" data-ui-control="true">
       <svg class="rotate-icon" viewBox="0 0 64 64" fill="none" stroke="#38bdf8" stroke-width="3">

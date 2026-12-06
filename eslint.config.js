@@ -8,6 +8,23 @@ export default tseslint.config(
     ignores: ['dist/**', 'node_modules/**', 'scripts/**', '.cache/**']
   },
   {
+    // Service Worker и статика public/: глобалы SW-контекста браузера.
+    files: ['public/**/*.js'],
+    languageOptions: {
+      globals: {
+        self: 'readonly',
+        caches: 'readonly',
+        fetch: 'readonly',
+        URL: 'readonly',
+        Response: 'readonly',
+        Request: 'readonly',
+        Headers: 'readonly',
+        console: 'readonly',
+        Promise: 'readonly'
+      }
+    }
+  },
+  {
     files: ['src/shared/**/*.ts'],
     rules: {
       'no-restricted-imports': [

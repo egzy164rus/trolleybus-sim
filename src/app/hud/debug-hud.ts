@@ -53,6 +53,8 @@ export interface HudPerfInfo {
 export interface DebugHudOptions {
   readonly debugHudEnabled?: boolean;
   readonly inspectMode?: boolean;
+  /** false — HUD полностью скрыт (остаётся только data-инспектор). */
+  readonly visible?: boolean;
 }
 
 export interface RoadsideMeasurementSummary {
@@ -463,7 +465,7 @@ export class DebugHud {
     this.root.style.left = '6px';
     this.root.style.right = '6px';
     this.root.style.zIndex = '1000';
-    this.root.style.display = 'flex';
+    this.root.style.display = options?.visible === false ? 'none' : 'flex';
     this.root.style.flexDirection = 'column';
     this.root.style.gap = '4px';
     this.root.style.pointerEvents = 'none';

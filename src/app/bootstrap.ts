@@ -62,6 +62,14 @@ import { MinimapOverlay } from './hud/minimap-overlay';
 import { MirrorsOverlay } from './hud/mirrors-overlay';
 import { PreflightChecklistHud } from './hud/preflight-checklist';
 import { RouteLedHud } from './hud/route-hud';
+import { CleanHud } from './hud/clean-hud';
+import { showMainMenu } from './ui/main-menu';
+import {
+  OfflineFirstTileSource,
+  offlineCachedBytes,
+  prefetchAllTiles,
+  registerServiceWorker
+} from './offline/offline-cache';
 import { RouteSummaryOverlay } from './hud/route-summary';
 import { ShiftSummaryOverlay } from './hud/shift-summary';
 import { TouchControls } from './input/touch-controls';
@@ -77,29 +85,47 @@ function updateLoadingOverlay(percent: number, statusText: string): void {
   if (typeof document === 'undefined') return;
   const fill = document.getElementById('loading-progress-fill');
   const status = document.getElementById('loading-status');
+  const clamped = Math.max(0, Math.min(100, percent));
   if (fill) {
-    fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    fill.style.width = `${clamped}%`;
+  }
+  const percentEl = document.getElementById('loading-percent');
+  if (percentEl) {
+    percentEl.textContent = `${Math.round(clamped)}%`;
   }
   if (status) {
     status.textContent = statusText;
   }
 }
 
+/** Снова показать загрузочный экран (после главного меню, перед стартом). */
+function showLoadingOverlay(): void {
+  if (typeof document === 'undefined') return;
+  window.clearTimeout(loadingHideTimer);
+  const overlay = document.getElementById('loading-overlay');
+  if (!overlay) return;
+  overlay.classList.remove('hidden');
+  overlay.style.display = 'flex';
+}
+
+let loadingHideTimer: number | undefined;
+
 function hideLoadingOverlay(): void {
   if (typeof document === 'undefined') return;
   const overlay = document.getElementById('loading-overlay');
   if (!overlay) return;
   overlay.classList.add('hidden');
-  window.setTimeout(() => {
+  window.clearTimeout(loadingHideTimer);
+  loadingHideTimer = window.setTimeout(() => {
     overlay.style.display = 'none';
   }, 460);
 }
 
-/** lod_manifest.json: локально из public/newmap, иначе — публичная папка Яндекс.Диска. */
-async function fetchLodManifest(): Promise<LodManifest> {
+/** lod_manifest.json текстом: локально из public/newmap, иначе — публичная папка Яндекс.Диска. */
+async function fetchLodManifestText(): Promise<string> {
   try {
     const res = await fetch('./newmap/lod_manifest.json');
-    if (res.ok) return parseLodManifest(await res.text());
+    if (res.ok) return await res.text();
   } catch {
     // fallback на Яндекс ниже
   }
@@ -109,7 +135,7 @@ async function fetchLodManifest(): Promise<LodManifest> {
   if (!file) throw new Error('yandex: нет ссылки на lod_manifest.json');
   const fileRes = await fetch(file);
   if (!fileRes.ok) throw new Error(`yandex download lod_manifest.json: HTTP ${fileRes.status}`);
-  return parseLodManifest(await fileRes.text());
+  return await fileRes.text();
 }
 
 /** core.json.gz: локально из public/newmap, иначе — Яндекс.Диск (resolve+download). */
@@ -131,7 +157,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const searchStr = typeof window !== 'undefined' ? window.location.search : '';
   const isDebugMode = isDebugHudQueryEnabled(searchStr);
-  const isInspectMode = isInspectModeQueryEnabled(searchStr);
+  let isInspectMode = isInspectModeQueryEnabled(searchStr);
   const useDebugCity = searchParams?.get('debugCity') === '1';
   const useDebugRoadside = searchParams?.get('debugRoadside') === '1';
   const queryModelUrl = searchParams?.get('model')?.trim() || undefined;
@@ -168,23 +194,55 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let newMapManifest: LodManifest | undefined;
   let startDepotLabel = 'Стартовая площадка';
   let initialPose: InitialVehiclePose;
+  /** Источник тайлов новой карты: игра читает через него же (с офлайн-кэшем). */
+  let newMapTileSource: OfflineFirstTileSource | undefined;
 
   if (useNewMap) {
     // Старте новой карты: только core.json.gz (провода/маршруты), манифест
     // тайлов и точка старта на маршруте. Тайлы подгружаются стримингом.
     updateLoadingOverlay(20, 'Загрузка core.json.gz и манифеста тайлов...');
-    const [coreBytes, manifest] = await Promise.all([
-      fetchCoreMapBytes(),
-      fetchLodManifest()
+    void registerServiceWorker();
+    const [coreBytes, manifestBytes] = await Promise.all([
+      offlineCachedBytes('newmap/core.json.gz', fetchCoreMapBytes),
+      offlineCachedBytes('newmap/lod_manifest.json', async () =>
+        new TextEncoder().encode(await fetchLodManifestText())
+      )
     ]);
     const coreMap = parseCoreMap(coreBytes);
+    const manifest = parseLodManifest(new TextDecoder().decode(manifestBytes));
     newMapManifest = manifest;
 
     updateLoadingOverlay(32, 'Контактная сеть новой карты...');
     wireGraphCfg = buildWireGraphFromCore(coreMap);
     catenaryCfg = wireGraphToCatenaryConfig(wireGraphCfg);
 
-    const start = coreStartPose(coreMap, searchParams?.get('route') ?? undefined);
+    // Один источник тайлов на всех: игра читает из офлайн-кэша,
+    // претч из меню пишет в тот же кэш (ключи __offline__/…).
+    const tilesParam = searchParams?.get('tiles');
+    const tilesMode = tilesParam === 'local' || tilesParam === 'yandex' ? tilesParam : 'auto';
+    newMapTileSource = new OfflineFirstTileSource(createTileSource(tilesMode));
+
+    // Главное меню (режим / маршрут / троллейбус) — после загрузки core+манифеста
+    // и до RAPIER/симуляции: выбор становится стартовой позой и режимом игры.
+    updateLoadingOverlay(62, 'Город готов — выберите рейс');
+    hideLoadingOverlay();
+    const menu = showMainMenu(
+      Object.keys(coreMap.vehicle_paths),
+      searchParams?.get('route') ?? undefined
+    );
+    // Фоновое скачивание всех тайлов в Cache API — прогресс виден в меню,
+    // после «Поехали» догружается молча (возобновляемо, без срыва претча).
+    void prefetchAllTiles(manifest, newMapTileSource, {
+      concurrency: 6,
+      onProgress: (p) => menu.setOfflineProgress(p.processed, p.total, p.failed)
+    }).catch(() => {});
+
+    const choice = await menu.choice;
+    isInspectMode = isInspectModeQueryEnabled(searchStr) || choice.mode === 'free';
+    showLoadingOverlay();
+    updateLoadingOverlay(68, `Маршрут ${choice.routeId.split('_')[0]} · запуск симуляции`);
+
+    const start = coreStartPose(coreMap, choice.routeId);
     startDepotLabel = `Маршрут ${start.routeId}`;
     initialPose = {
       x: start.x,
@@ -285,12 +343,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     );
   }
   if (newMapManifest) {
-    // Стриминг тайлов: ?tiles=auto (локальный ./tiles → Яндекс.Диск) | local | yandex
-    const tilesParam = searchParams?.get('tiles');
-    const tilesMode = tilesParam === 'local' || tilesParam === 'yandex' ? tilesParam : 'auto';
+    // Стриминг тайлов: общий офлайн-first источник (кэш → локальный ./tiles → Яндекс.Диск)
     renderer.initTileStreaming(
       newMapManifest,
-      createTileSource(tilesMode),
+      newMapTileSource ?? new OfflineFirstTileSource(createTileSource('auto')),
       parseTile,
       initialPose.x,
       initialPose.z,
@@ -303,6 +359,26 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       }
     );
+    // Загрузочный экран не скрываем, пока не соберётся первая сетка 3×3 (9 тайлов).
+    const tileManager = renderer.getTileManager();
+    if (tileManager) {
+      const poll = window.setInterval(() => {
+        const stats = tileManager.getStats();
+        updateLoadingOverlay(
+          74 + Math.min(20, stats.loaded * 2.2),
+          `Город: ${stats.loaded}/9 тайлов первого кольца…`
+        );
+      }, 400);
+      try {
+        await Promise.race([
+          tileManager.waitForIdle(),
+          new Promise((resolve) => window.setTimeout(resolve, 45_000))
+        ]);
+      } finally {
+        window.clearInterval(poll);
+      }
+      updateLoadingOverlay(96, 'Готово к выезду');
+    }
     // Разовая сводка через8 с: сколько тайлов в сцене и сколько треугольников
     // (удобно смотреть в консоли Safari на iPhone при проверке FPS).
     window.setTimeout(() => {
@@ -786,8 +862,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       }
     },
-    { debugHudEnabled: isDebugMode, inspectMode: isInspectMode }
+    { debugHudEnabled: isDebugMode, inspectMode: isInspectMode, visible: isDebugMode }
   );
+  // Чистый HUD (спидометр + индикатор штанг): виден всегда, кроме ?debug=1.
+  const cleanHud = new CleanHud();
+  cleanHud.setVisible(!isDebugMode);
   renderer.setMirrorsEnabled(false);
   mirrorsOverlay.setVisible(false);
   hud.setMirrorsState(false);
@@ -999,6 +1078,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     },
     onRender: (alpha: number) => {
       const { prev, curr } = core.getSnapshots();
+      cleanHud.setSpeedKmh(Math.abs(curr.vehicle.forwardSpeedMps) * 3.6);
+      cleanHud.setPoleStates(curr.poles[0].contactState, curr.poles[1].contactState);
       renderer.updateCityLife(trafficLights, aiTraffic?.getVehicles() ?? [], freeRoamMode);
       renderer.update(prev, curr, alpha);
       renderer.render();
