@@ -114,7 +114,10 @@ function buildStreetLightSpots(cityRoads: boolean, cityMap?: CityMapConfig): Str
 export class StreetLightSystem {
   public readonly group: THREE.Group;
   private readonly lampMat: THREE.MeshStandardMaterial;
-  private readonly spots: readonly StreetLightSpot[];
+  private spots: readonly StreetLightSpot[];
+  private readonly polesInst: THREE.InstancedMesh;
+  private readonly lampsInst: THREE.InstancedMesh;
+  private readonly capacity: number;
   private readonly pointLights: THREE.PointLight[] = [];
   private readonly bestIdx = new Int32Array(POOL_POINT_LIGHTS);
   private readonly bestDistSq = new Float64Array(POOL_POINT_LIGHTS);
@@ -148,10 +151,14 @@ export class StreetLightSystem {
       new THREE.MeshLambertMaterial({ color: 0x475569 })
     );
 
-    const polesInst = new THREE.InstancedMesh(finalPoleGeo, poleMat, this.spots.length);
-    polesInst.name = 'street-light-poles';
-    polesInst.castShadow = false;
-    polesInst.receiveShadow = false;
+    // Ёмкость с запасом: setTileSpots из тайлов может дать больше точек,
+    // чем стартовый набор (демо-полоса / cityMap).
+    this.capacity = Math.max(this.spots.length, 512);
+    this.polesInst = new THREE.InstancedMesh(finalPoleGeo, poleMat, this.capacity);
+    this.polesInst.name = 'street-light-poles';
+    this.polesInst.castShadow = false;
+    this.polesInst.receiveShadow = false;
+    this.polesInst.count = this.spots.length;
 
     // 2. Геометрия плафона светильника
     const lampGeo = disposer.track(new THREE.BoxGeometry(0.32, 0.12, 0.62));
@@ -163,10 +170,13 @@ export class StreetLightSystem {
         roughness: 0.35
       })
     );
-    const lampsInst = new THREE.InstancedMesh(lampGeo, this.lampMat, this.spots.length);
-    lampsInst.name = 'street-light-lamps';
-    lampsInst.castShadow = false;
-    lampsInst.receiveShadow = false;
+    this.lampsInst = new THREE.InstancedMesh(lampGeo, this.lampMat, this.capacity);
+    this.lampsInst.name = 'street-light-lamps';
+    this.lampsInst.castShadow = false;
+    this.lampsInst.receiveShadow = false;
+    this.lampsInst.count = this.spots.length;
+    const polesInst = this.polesInst;
+    const lampsInst = this.lampsInst;
 
     const mat4 = new THREE.Matrix4();
     const pos = new THREE.Vector3();
@@ -207,6 +217,54 @@ export class StreetLightSystem {
 
   public getLightCount(): number {
     return this.spots.length;
+  }
+
+  /**
+   * Точки фонарей из тайлов новой карты (слой street_lamps): заменяет
+   * стартовый набор (демо-полоса вдоль X=0 для newmap неверна).
+   * entries: позиция опоры + единичный вектор кронштейна к проезжей части.
+   */
+  public setTileSpots(
+    entries: readonly { x: number; z: number; inwardX: number; inwardZ: number }[]
+  ): void {
+    const spots: StreetLightSpot[] = [];
+    for (const e of entries) {
+      if (spots.length >= this.capacity) break;
+      const len = Math.hypot(e.inwardX, e.inwardZ);
+      const ix = len > 1e-4 ? e.inwardX / len : 0;
+      const iz = len > 1e-4 ? e.inwardZ / len : 1;
+      spots.push({
+        poleX: e.x,
+        poleZ: e.z,
+        lampX: e.x + ix * ARM_LENGTH_M,
+        lampY: LAMP_HEIGHT_M,
+        lampZ: e.z + iz * ARM_LENGTH_M,
+        yawRad: Math.atan2(ix, iz)
+      });
+    }
+    this.spots = spots;
+
+    const mat4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3(1, 1, 1);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i]!;
+      quat.setFromAxisAngle(yAxis, s.yawRad);
+      pos.set(s.poleX, 0, s.poleZ);
+      mat4.compose(pos, quat, scale);
+      this.polesInst.setMatrixAt(i, mat4);
+      pos.set(s.lampX, s.lampY, s.lampZ);
+      mat4.compose(pos, quat, scale);
+      this.lampsInst.setMatrixAt(i, mat4);
+    }
+    this.polesInst.count = spots.length;
+    this.lampsInst.count = spots.length;
+    this.polesInst.instanceMatrix.needsUpdate = true;
+    this.lampsInst.instanceMatrix.needsUpdate = true;
+    this.polesInst.computeBoundingSphere();
+    this.lampsInst.computeBoundingSphere();
   }
 
   public getNightFactor(): number {

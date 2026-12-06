@@ -8,6 +8,32 @@ export interface CatenaryVisual {
   readonly group: THREE.Group;
   updateSwitches(switches: readonly SwitchSnapshot[]): void;
   setShadowsEnabled(enabled: boolean): void;
+  /**
+   * Пересчитать смещение опор КС к бордюру: offset = ширина/2 + 1.0 м.
+   * widthAt(x, z) — ширина проезжейной части (RoadWidthIndex: core-коридоры +
+   * тайлы). Вызывается при старте и по мере загрузки тайлов.
+   */
+  refreshMasts(widthAt: (x: number, z: number) => number): void;
+}
+
+/** Дефолтная ширина полотна, пока нет данных (м). */
+const DEFAULT_ROAD_WIDTH_M = 7;
+/** Опора стоит на 1 м за краем проезжейной части — на бордюре/тротуаре. */
+const MAST_ROAD_OFFSET_M = 1.0;
+
+/** Якорь опоры: точка на оси сегмента + данные для расчёта смещения. */
+interface MastAnchor {
+  readonly axisX: number;
+  readonly axisZ: number;
+  readonly axisY: number;
+  readonly rightX: number;
+  readonly rightZ: number;
+  readonly dist: number;
+  readonly mastHeight: number;
+  readonly armYaw: number;
+  readonly halfSpacing: number;
+  readonly zigAmp: number;
+  readonly zigPer: number;
 }
 
 interface WireInstanceTransform {
@@ -395,6 +421,7 @@ export function createCatenaryMesh(
   const shadowGeometries: THREE.BufferGeometry[] = [];
   const mastTransforms: Array<{ x: number; y: number; z: number; height: number }> = [];
   const armTransforms: Array<{ x: number; y: number; z: number; yaw: number; length: number }> = [];
+  const mastAnchors: MastAnchor[] = [];
   const isCityScale = catenaryCfg.segments.length > 20;
 
   const hasNearbyMast = (x: number, z: number): boolean => {
@@ -511,31 +538,57 @@ export function createCatenaryMesh(
 
     const mastInterval = zigAmp > 0 && zigPer > 0 ? 15 : 30;
     const mastHeight = seg.start.y + 0.8;
-    const twoPiOverP = zigPer > 0 ? (Math.PI * 2) / zigPer : 0;
 
     const numMasts = Math.floor(segLen / mastInterval);
     const armYaw = Math.atan2(-rightZ, rightX);
     for (let m = 0; m <= numMasts; m++) {
       const dist = m * mastInterval;
-      const px = seg.start.x + ux * dist + rightX * 3.8;
-      const pz = seg.start.z + uz * dist + rightZ * 3.8;
-      if (hasNearbyMast(px, pz)) continue;
-
-      mastTransforms.push({ x: px, y: mastHeight * 0.5, z: pz, height: mastHeight });
-
-      const zigShift = zigAmp > 0 && zigPer > 0 ? zigAmp * Math.sin(twoPiOverP * dist) : 0;
-      const innerEdge = zigShift - halfSpacing - 0.15;
-      const armLen = 3.8 - innerEdge;
-      const armCenterRight = (3.8 + innerEdge) * 0.5;
-      armTransforms.push({
-        x: seg.start.x + ux * dist + rightX * armCenterRight,
-        y: seg.start.y + 0.25,
-        z: seg.start.z + uz * dist + rightZ * armCenterRight,
-        yaw: armYaw,
-        length: armLen
+      // Якорь: позиция опоры считается позже по индексу ширины дороги —
+      // смещение к бордюру (ш/2 + 1.0 м), а не фиксированные 3.8 м.
+      mastAnchors.push({
+        axisX: seg.start.x + ux * dist,
+        axisZ: seg.start.z + uz * dist,
+        axisY: seg.start.y,
+        rightX,
+        rightZ,
+        dist,
+        mastHeight,
+        armYaw,
+        halfSpacing,
+        zigAmp,
+        zigPer
       });
     }
   }
+
+  // Опоры/кронштейны: смещение от оси = ширина полотна/2 + 1.0 м (бордюр).
+  const placeMasts = (widthAt: (x: number, z: number) => number): void => {
+    mastTransforms.length = 0;
+    armTransforms.length = 0;
+    for (const a of mastAnchors) {
+      const offset = widthAt(a.axisX, a.axisZ) * 0.5 + MAST_ROAD_OFFSET_M;
+      const px = a.axisX + a.rightX * offset;
+      const pz = a.axisZ + a.rightZ * offset;
+      if (hasNearbyMast(px, pz)) continue;
+
+      mastTransforms.push({ x: px, y: a.mastHeight * 0.5, z: pz, height: a.mastHeight });
+
+      const twoPiOverP = a.zigPer > 0 ? (Math.PI * 2) / a.zigPer : 0;
+      const zigShift =
+        a.zigAmp > 0 && a.zigPer > 0 ? a.zigAmp * Math.sin(twoPiOverP * a.dist) : 0;
+      const innerEdge = zigShift - a.halfSpacing - 0.15;
+      const armLen = offset - innerEdge;
+      const armCenterRight = (offset + innerEdge) * 0.5;
+      armTransforms.push({
+        x: a.axisX + a.rightX * armCenterRight,
+        y: a.axisY + 0.25,
+        z: a.axisZ + a.rightZ * armCenterRight,
+        yaw: a.armYaw,
+        length: armLen
+      });
+    }
+  };
+  placeMasts(() => DEFAULT_ROAD_WIDTH_M);
 
   const markerIndexById = new Map<string, number>();
   const markerEntries: Array<{ id: string; mat: THREE.MeshBasicMaterial }> = [];
@@ -779,41 +832,59 @@ export function createCatenaryMesh(
     group.add(markersMesh);
   }
 
-  if (mastTransforms.length > 0) {
+  // Ёмкость = числу якорей: refreshMasts может дать другое (за счёт другого
+  // смещения и дедупа) количество опор, но не больше якорей.
+  const mastCapacity = mastAnchors.length;
+  let mastsMesh: THREE.InstancedMesh | null = null;
+  let armsMesh: THREE.InstancedMesh | null = null;
+
+  if (mastCapacity > 0) {
     const unitMastGeo = disposer.track(new THREE.CylinderGeometry(0.11, 0.14, 1, 8));
-    const mastsMesh = new THREE.InstancedMesh(unitMastGeo, mastMat, mastTransforms.length);
+    mastsMesh = new THREE.InstancedMesh(unitMastGeo, mastMat, mastCapacity);
     mastsMesh.name = 'catenary-masts';
     mastsMesh.castShadow = true;
-    for (let i = 0; i < mastTransforms.length; i++) {
-      const mt = mastTransforms[i]!;
-      instPos.set(mt.x, mt.y, mt.z);
-      instQuat.identity();
-      instScale.set(1, mt.height, 1);
-      instMatrix.compose(instPos, instQuat, instScale);
-      mastsMesh.setMatrixAt(i, instMatrix);
-    }
-    mastsMesh.instanceMatrix.needsUpdate = true;
-    mastsMesh.computeBoundingSphere();
+    mastsMesh.count = 0;
     group.add(mastsMesh);
-  }
 
-  if (armTransforms.length > 0) {
     const unitArmGeo = disposer.track(new THREE.BoxGeometry(1, 0.08, 0.08));
-    const armsMesh = new THREE.InstancedMesh(unitArmGeo, mastMat, armTransforms.length);
+    armsMesh = new THREE.InstancedMesh(unitArmGeo, mastMat, mastCapacity);
     armsMesh.name = 'catenary-arms';
     armsMesh.castShadow = true;
-    for (let i = 0; i < armTransforms.length; i++) {
-      const at = armTransforms[i]!;
-      instPos.set(at.x, at.y, at.z);
-      instQuat.setFromAxisAngle(up, at.yaw);
-      instScale.set(at.length, 1, 1);
-      instMatrix.compose(instPos, instQuat, instScale);
-      armsMesh.setMatrixAt(i, instMatrix);
-    }
-    armsMesh.instanceMatrix.needsUpdate = true;
-    armsMesh.computeBoundingSphere();
+    armsMesh.count = 0;
     group.add(armsMesh);
   }
+
+  const writeMastMeshes = (): void => {
+    if (mastsMesh) {
+      const n = Math.min(mastTransforms.length, mastCapacity);
+      for (let i = 0; i < n; i++) {
+        const mt = mastTransforms[i]!;
+        instPos.set(mt.x, mt.y, mt.z);
+        instQuat.identity();
+        instScale.set(1, mt.height, 1);
+        instMatrix.compose(instPos, instQuat, instScale);
+        mastsMesh.setMatrixAt(i, instMatrix);
+      }
+      mastsMesh.count = n;
+      mastsMesh.instanceMatrix.needsUpdate = true;
+      mastsMesh.computeBoundingSphere();
+    }
+    if (armsMesh) {
+      const n = Math.min(armTransforms.length, mastCapacity);
+      for (let i = 0; i < n; i++) {
+        const at = armTransforms[i]!;
+        instPos.set(at.x, at.y, at.z);
+        instQuat.setFromAxisAngle(up, at.yaw);
+        instScale.set(at.length, 1, 1);
+        instMatrix.compose(instPos, instQuat, instScale);
+        armsMesh.setMatrixAt(i, instMatrix);
+      }
+      armsMesh.count = n;
+      armsMesh.instanceMatrix.needsUpdate = true;
+      armsMesh.computeBoundingSphere();
+    }
+  };
+  writeMastMeshes();
 
   if (shadowGeometries.length > 0) {
     const mergedShadows = mergeGeometries(shadowGeometries, false);
@@ -841,6 +912,11 @@ export function createCatenaryMesh(
     group,
     setShadowsEnabled(enabled: boolean): void {
       shadowGroup.visible = enabled;
+    },
+    refreshMasts(widthAt: (x: number, z: number) => number): void {
+      if (mastAnchors.length === 0) return;
+      placeMasts(widthAt);
+      writeMastMeshes();
     },
     updateSwitches(switches: readonly SwitchSnapshot[]): void {
       if (markersMesh) {

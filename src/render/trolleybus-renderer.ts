@@ -354,6 +354,21 @@ export class TrolleybusRenderer {
     return this.streetLightSystem;
   }
 
+  /** Пересчёт смещения опор КС по индексу ширины дорог (бордюр). */
+  public refreshCatenaryMasts(widthAt: (x: number, z: number) => number): void {
+    this.catenaryVisual?.refreshMasts(widthAt);
+  }
+
+  /**
+   * Фонари улиц из тайлов новой карты (слой street_lamps) — вместо
+   * демо-полосы, которая для newmap стоит не в тех координатах.
+   */
+  public setTileStreetLamps(
+    entries: readonly { x: number; z: number; inwardX: number; inwardZ: number }[]
+  ): void {
+    this.streetLightSystem.setTileSpots(entries);
+  }
+
   public getTurnSignalState(): TurnSignalState {
     return this.vehicleVisual.getTurnSignalState();
   }

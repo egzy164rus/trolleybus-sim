@@ -29,6 +29,52 @@ interface VpBlocks {
   readonly blocks?: number[][][];
 }
 
+/**
+ * Проекция точек центра пары на ось vehicle_paths (осевая линия машины).
+ * Сглаживание и асимметрия пары left/right уводят провода вбок (до единиц
+ * метров, на углах — до ~3 м): после проекции осевая проводов строго над
+ * осью маршрута. Точки дальше MAX_SNAP_M от пути не трогаем (защита от
+ * битых данных — не телепортируем провод).
+ */
+function projectOntoVehiclePath(
+  pts: readonly WirePointY[],
+  path: readonly (readonly number[])[]
+): WirePointY[] {
+  if (path.length < 2) return [...pts];
+  const MAX_SNAP_M = 40;
+  const maxSnapSq = MAX_SNAP_M * MAX_SNAP_M;
+  const out: WirePointY[] = [];
+  for (const p of pts) {
+    let bestD2 = Infinity;
+    let bx = p.x;
+    let bz = p.z;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1]!;
+      const b = path[i]!;
+      const ax = a[0]!;
+      const az = a[1]!;
+      const dx = b[0]! - ax;
+      const dz = b[1]! - az;
+      const len2 = dx * dx + dz * dz;
+      let t = len2 > 0 ? ((p.x - ax) * dx + (p.z - az) * dz) / len2 : 0;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const cx = ax + dx * t;
+      const cz = az + dz * t;
+      const ddx = p.x - cx;
+      const ddz = p.z - cz;
+      const d2 = ddx * ddx + ddz * ddz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bx = cx;
+        bz = cz;
+      }
+    }
+    out.push(bestD2 <= maxSnapSq ? { x: bx, z: bz, y: p.y } : p);
+  }
+  return out;
+}
+
 /** Центр пары left/right с индексной ресемплизацией (длины могут отличаться). */
 function pairCenter(
   left: readonly (readonly [number, number])[],
@@ -84,7 +130,11 @@ export function buildWireGraphFromCore(
     }
     if (center.length < 2) continue;
 
-    const pts = smooth ? smoothWirePolyline(center) : center;
+    const smoothed = smooth ? smoothWirePolyline(center) : center;
+    // После сглаживания — жёстко на ось маршрута (осевая линия машины).
+    const pathPts = (core.vehicle_paths as Record<string, VpBlocks>)[routeId]?.blocks?.[0];
+    const pts =
+      pathPts && pathPts.length >= 2 ? projectOntoVehiclePath(smoothed, pathPts) : smoothed;
     const start = pts[0]!;
     const end = pts[pts.length - 1]!;
     const startId = `n-${routeId}-s`;
