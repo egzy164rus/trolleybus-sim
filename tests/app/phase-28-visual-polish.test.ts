@@ -167,7 +167,8 @@ describe('Phase 28: visual polish — no objects on roads, textures, catenary, s
   });
 
   it('uses a slow (~50 min) day cycle with a wide, smooth day/night transition', () => {
-    // Полный цикл = DAY_CYCLE_SEC / timeScale = 5.45 / 0.0018 ≈ 3028 с ≈ 50.5 мин
+    // Полный цикл суток = 1440 с (1 мин реального = 1 час игрового);
+    // timeScale — масштаб относительно штатного 0.0018
     const timeScale = simSettings.environment?.timeScale ?? 1;
     expect(timeScale).toBeLessThanOrEqual(0.002);
     expect(timeScale).toBeGreaterThan(0);

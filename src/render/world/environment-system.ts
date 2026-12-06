@@ -18,7 +18,13 @@ export interface EnvironmentSystemDeps {
   readonly dynamicWeather?: boolean;
 }
 
-const DAY_CYCLE_SEC = 5.45; // При timeScale = 0.0018 полный цикл день–ночь занимает ~3028 с (~50.5 мин)
+/**
+ * Полные игровые сутки в реальных секундах: 1 мин реального времени = 1 час
+ * игрового → сутки = 24 мин реального времени. timeScale из конфига — масштаб
+ * относительно штатного 0.0018 (0.0018 → ровно 1440 с).
+ */
+const DAY_CYCLE_REAL_SEC = 1440;
+const TIME_SCALE_BASE = 0.0018;
 const CLEAR_DURATION_SEC = 480; // 8 минут ясной погоды (смена погоды не чаще раза в 5 минут)
 const RAIN_DURATION_SEC = 300; // 5 минут дождя
 const AUTO_WEATHER_TRANSITION_SEC = 45; // 45 с плавный переход (в диапазоне 30–60 с)
@@ -263,9 +269,11 @@ export class EnvironmentSystem {
       this.targetRainIntensity = 0;
       this.rainIntensity = 0;
     } else {
-      // 1. Течение времени суток
+      // 1. Течение времени суток: плавный цикл, привязанный к игровому
+      // времени (1 мин реального = 1 час игрового), без «случайных» скачков.
       if (this.timeScale > 0 && safeDt > 0) {
-        this.timeOfDay01 = (this.timeOfDay01 + (safeDt * this.timeScale) / DAY_CYCLE_SEC) % 1;
+        const cycleSec = DAY_CYCLE_REAL_SEC * (TIME_SCALE_BASE / this.timeScale);
+        this.timeOfDay01 = (this.timeOfDay01 + safeDt / cycleSec) % 1;
       }
 
       // 2. Цикл погоды (если не переопределён кнопкой в ?debug=1)

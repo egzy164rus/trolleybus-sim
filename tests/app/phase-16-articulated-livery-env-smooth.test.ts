@@ -289,8 +289,8 @@ describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & We
       expect(LIVERY_PALETTE.modern.bodyMainHex).toBe(0x1d4ed8);
       expect(LIVERY_PALETTE.eco.bodyMainHex).toBe(0x15803d);
 
-      // Проверяем медленный цикл времени суток (при timeScale 0.0018 за 60 с
-      // меняется лишь ~2% цикла -> полный цикл день–ночь ~50.5 мин)
+      // Проверяем цикл времени суток: 1 мин реального = 1 час игрового →
+      // полный цикл 1440 с; за 60 с симуляции ~4.2% цикла.
       const env = renderer.getEnvironmentSystem();
       const t0 = env.getTimeOfDay01();
       const focus = new THREE.Vector3(0, 0, 0);
@@ -298,8 +298,8 @@ describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & We
         env.update(0.1, focus);
       }
       const deltaT = (env.getTimeOfDay01() - t0 + 1) % 1;
-      expect(deltaT).toBeGreaterThan(0.012);
-      expect(deltaT).toBeLessThan(0.03);
+      expect(deltaT).toBeGreaterThan(0.03);
+      expect(deltaT).toBeLessThan(0.06);
       // Погода в первые 60 с всё ещё ясная (смена раз в 7 минут)
       expect(env.getRainIntensity()).toBe(0);
     } finally {

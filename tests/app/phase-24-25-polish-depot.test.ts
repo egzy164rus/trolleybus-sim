@@ -189,7 +189,8 @@ describe('Phases 24-25: Smooth catenary, 3D mirrors, salon lights, slow time & D
       });
       expect(renderer.isInteriorLightEnabled()).toBe(true);
 
-      // 24.4: Радикальное замедление времени (~18.2 мин полный цикл, > 5 мин ясной погоды)
+      // 24.4: Цикл по игровому времени (1 мин реального = 1 ч игрового →
+      // сутки = 1440 с), > 5 мин ясной погоды без смены
       const env = renderer.getEnvironmentSystem();
       const t0 = env.getTimeOfDay01();
       const focus = new THREE.Vector3(0, 0, 0);
@@ -197,7 +198,7 @@ describe('Phases 24-25: Smooth catenary, 3D mirrors, salon lights, slow time & D
         env.update(0.1, focus); // 300с = 5 минут
       }
       const delta5Min = (env.getTimeOfDay01() - t0 + 1) % 1;
-      // 300с / 1090с ≈ 0.275 (полный цикл > 15 минут)
+      // 300с / 1440с ≈ 0.208 (полный цикл 24 мин)
       expect(delta5Min).toBeLessThan(0.33);
       // Погода за первые 5 минут не меняется (остаётся ясной)
       expect(env.getRainIntensity()).toBe(0);
