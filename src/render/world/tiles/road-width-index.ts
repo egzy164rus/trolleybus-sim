@@ -171,14 +171,16 @@ export class RoadWidthIndex {
   /**
    * Ширина проезжейной части ближайшей к (x, z) дороги, м.
    * Приоритет — тайлы (фактический меш), затем core-коридоры, иначе дефолт.
+   * Стрелочное свойство — метод отдаётся по ссылке в refreshMasts(widthAt),
+   * `this` должен сохраняться.
    */
-  public widthAt(x: number, z: number): number {
+  public readonly widthAt = (x: number, z: number): number => {
     const tileHit = this.nearestSeg(x, z, true);
     if (tileHit && tileHit.dist <= SEARCH_M) return tileHit.widthM;
     const coreHit = this.nearestSeg(x, z, false);
     if (coreHit && coreHit.dist <= SEARCH_M) return coreHit.widthM;
     return DEFAULT_WIDTH_M;
-  }
+  };
 
   /**
    * Единичный вектор «от точки к осевой ближайшей дороги» — для разворота
