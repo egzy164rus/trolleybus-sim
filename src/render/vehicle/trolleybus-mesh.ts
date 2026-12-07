@@ -7,6 +7,7 @@ import { PoleVisualAnimator } from '../trolleybus/pole-visual';
 import {
   type LoadedVehicleModel,
   type ModelDoorNode,
+  type ModelPoleMount,
   loadVehicleRawScene,
   prepareLoadedVehicleScene
 } from './model-loader';
@@ -20,9 +21,19 @@ export const PARK_MODEL_META: Record<
   'ziu9' | 'ziu682_blue' | 'btz5276',
   { readonly url: string; readonly label: string }
 > = {
-  ziu9: { url: './models/trolleybus.glb', label: 'ЗиУ-682' },
+  ziu9: { url: './models/ziu9.glb', label: 'ЗиУ-682' },
   ziu682_blue: { url: './models/ziu682-blue.glb', label: 'ЗиУ-682Г' },
-  btz5276: { url: './models/btz-5276-04.glb', label: 'БТЗ-5276' }
+  btz5276: { url: './models/btz.glb', label: 'БТЗ-5276' }
+};
+
+/** Резервные URL, если основной файл ещё не загружен в public/models/. */
+const MODEL_URL_FALLBACKS: Record<
+  'ziu9' | 'ziu682_blue' | 'btz5276',
+  readonly string[]
+> = {
+  ziu9: ['./models/trolleybus.glb'],
+  ziu682_blue: [],
+  btz5276: ['./models/btz-5276-04.glb']
 };
 
 export const LIVERY_PALETTE: Record<
@@ -80,6 +91,11 @@ export class TrolleybusVisual {
     new PoleVisualAnimator(),
     new PoleVisualAnimator()
   ];
+  // Штанги из GLB-модели (если ноды найдены) — иначе рисуются процедурные.
+  private modelPoleMounts: [ModelPoleMount | null, ModelPoleMount | null] = [null, null];
+  private readonly poleBaseLocal = new THREE.Vector3();
+  private readonly poleDirLocal = new THREE.Vector3();
+  private readonly chassisInvQuat = new THREE.Quaternion();
   private readonly doors: DoorVisual[] = [];
   private readonly poleLengthM: number;
   private readonly leftBaseLocal = new THREE.Vector3();
@@ -530,19 +546,30 @@ export class TrolleybusVisual {
     this.disposeOtherGlbModels(type);
 
     const primaryUrl = overrideUrl ?? PARK_MODEL_META[type].url;
-    const promise = loadVehicleRawScene(primaryUrl)
-      .then(async (raw) => {
-        if (raw) return raw;
-        if (primaryUrl !== DEFAULT_MODEL_URL) {
-          console.warn(
-            `[TrolleybusVisual] Откат на стандартную модель ${DEFAULT_MODEL_URL} после сбоя ${primaryUrl}`
-          );
-          return loadVehicleRawScene(DEFAULT_MODEL_URL);
+    // Цепочка URL: основной файл (например ziu9.glb) → резервные → стандартный.
+    const urlChain = [primaryUrl];
+    if (!overrideUrl) {
+      for (const u of MODEL_URL_FALLBACKS[type]) {
+        if (!urlChain.includes(u)) urlChain.push(u);
+      }
+      if (!urlChain.includes(DEFAULT_MODEL_URL)) urlChain.push(DEFAULT_MODEL_URL);
+    }
+    const promise = (async () => {
+      for (let i = 0; i < urlChain.length; i++) {
+        const url = urlChain[i]!;
+        const raw = await loadVehicleRawScene(url);
+        if (raw) {
+          if (i > 0) {
+            console.warn(`[TrolleybusVisual] Откат на модель ${url} после сбоя ${primaryUrl}`);
+          }
+          return { raw, url };
         }
-        return null;
-      })
-      .then((raw) => {
-        if (!raw || this.disposed) return null;
+      }
+      return null;
+    })()
+      .then((res) => {
+        if (!res || this.disposed) return null;
+        const { raw, url } = res;
         const localDisposer = new RenderDisposer();
         try {
           const prepared = prepareLoadedVehicleScene(raw, this.cfg, localDisposer);
@@ -554,7 +581,7 @@ export class TrolleybusVisual {
           return prepared;
         } catch (err) {
           localDisposer.disposeAll();
-          console.warn(`[TrolleybusVisual] Ошибка подготовки 3D-модели (${primaryUrl}):`, err);
+          console.warn(`[TrolleybusVisual] Ошибка подготовки 3D-модели (${url}):`, err);
           return null;
         }
       })
@@ -563,6 +590,24 @@ export class TrolleybusVisual {
       });
     this.loadingModels[type] = promise;
     return promise;
+  }
+
+  /**
+   * Ведёт mount-группы штанг из GLB-модели: позиция = основание (base),
+   * поворот — от restDir (покой) к текущему направлению base→shoe.
+   * Кадр: локальный кадр шасси (mount — потомок model.group).
+   */
+  private applyModelPoleMount(index: number, baseWorld: THREE.Vector3, dirWorld: THREE.Vector3): void {
+    const m = this.modelPoleMounts[index];
+    if (!m) return;
+    this.chassisInvQuat.copy(this.chassisGroup.quaternion).invert();
+    this.poleBaseLocal
+      .copy(baseWorld)
+      .sub(this.chassisGroup.position)
+      .applyQuaternion(this.chassisInvQuat);
+    this.poleDirLocal.copy(dirWorld).applyQuaternion(this.chassisInvQuat);
+    m.mount.position.copy(this.poleBaseLocal);
+    m.mount.quaternion.setFromUnitVectors(m.restDir, this.poleDirLocal);
   }
 
   private activateModel(model: LoadedVehicleModel | null, type: VehicleModelType): void {
@@ -574,6 +619,14 @@ export class TrolleybusVisual {
     this.activeModel = model;
     this.modelWheels.length = 0;
     this.modelDoors.length = 0;
+
+    // Штанги: если в GLB нашлись ноды штанг — прячем процедурные и ведём mount'ы.
+    this.modelPoleMounts = model?.poleMounts
+      ? [model.poleMounts[0] ?? null, model.poleMounts[1] ?? null]
+      : [null, null];
+    for (let i = 0; i < this.poles.length; i++) {
+      this.poles[i]!.group.visible = this.modelPoleMounts[i] === null;
+    }
 
     if (model) {
       model.group.visible = true;
@@ -1031,6 +1084,7 @@ export class TrolleybusVisual {
         pVis.group.quaternion.setFromUnitVectors(this.upAxis, this.poleDir);
         pVis.rodMesh.scale.y = this.poleLengthM;
         pVis.shoeMesh.position.set(0, this.poleLengthM, 0);
+        this.applyModelPoleMount(i, this.poleBase, this.poleDir);
         continue;
       }
 
@@ -1049,12 +1103,22 @@ export class TrolleybusVisual {
         pVis.group.quaternion.setFromUnitVectors(this.upAxis, this.poleDir);
         pVis.rodMesh.scale.y = len;
         pVis.shoeMesh.position.set(0, len, 0);
+        this.applyModelPoleMount(i, this.poleBase, this.poleDir);
       } else {
         const localBase = i === 0 ? this.leftBaseLocal : this.rightBaseLocal;
         pVis.group.position.copy(localBase).applyQuaternion(this.interpQuat).add(this.interpPos);
         pVis.group.quaternion.copy(this.interpQuat).multiply(this.stowedFallbackQuat);
         pVis.rodMesh.scale.y = this.poleLengthM;
         pVis.shoeMesh.position.set(0, this.poleLengthM, 0);
+        this.poleBase
+          .copy(localBase)
+          .applyQuaternion(this.interpQuat)
+          .add(this.interpPos);
+        this.poleDir
+          .copy(this.upAxis)
+          .applyQuaternion(this.stowedFallbackQuat)
+          .applyQuaternion(this.interpQuat);
+        this.applyModelPoleMount(i, this.poleBase, this.poleDir);
       }
     }
 

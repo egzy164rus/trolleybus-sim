@@ -34,8 +34,18 @@ export interface LiveryMaterialsTarget {
   readonly skirtAccent: readonly THREE.MeshStandardMaterial[];
 }
 
+/** Привязанная штанга из GLB-модели: монтируется у основания (leftBase/rightBase). */
+export interface ModelPoleMount {
+  /** Группа-основание в кадре шасси; вращается от base к shoe. */
+  readonly mount: THREE.Group;
+  /** Направление «основание → наконечник» штанги в покое (кадр шасси). */
+  readonly restDir: THREE.Vector3;
+}
+
 export interface LoadedVehicleModel {
   readonly group: THREE.Group;
+  /** [left, right]; обе null → работают процедурные штанги. */
+  readonly poleMounts?: readonly [ModelPoleMount | null, ModelPoleMount | null];
   readonly wheels: readonly ModelWheelNode[];
   readonly doors: readonly ModelDoorNode[];
   readonly steeringWheel: ModelSteeringWheelNode | null;
@@ -123,16 +133,148 @@ function isWheelRelatedMesh(obj: THREE.Object3D): obj is THREE.Mesh {
   );
 }
 
-function removeStaticPolesAndArtifacts(root: THREE.Object3D): void {
+function removeStaticPolesAndArtifacts(
+  root: THREE.Object3D,
+  protectedObjs?: ReadonlySet<THREE.Object3D>
+): void {
   const toRemove: THREE.Object3D[] = [];
   root.traverse((obj) => {
-    if (obj !== root && isStaticPoleOrArtifact(obj)) {
+    if (obj !== root && isStaticPoleOrArtifact(obj) && !protectedObjs?.has(obj)) {
       toRemove.push(obj);
     }
   });
   for (const obj of toRemove) {
     obj.parent?.remove(obj);
   }
+}
+
+/** Имена нод-штанг, которые можно привязать к физике PoleSimulation. */
+const POLE_NODE_NAME_RE =
+  /(shtanga|штанг|trolley_pole|pantograph|пантograph|багор|pole[_-]?(left|right|l|r)?|left[_-]?pole|right[_-]?pole)/i;
+
+function findPoleNodes(root: THREE.Object3D): THREE.Object3D[] {
+  const found: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj === root) return;
+    if (POLE_NODE_NAME_RE.test(obj.name)) found.push(obj);
+  });
+  // Ровно две штанги (левая/правая); больше — не интерпретируем.
+  return found.length === 2 ? found : [];
+}
+
+/**
+ * Нормали и антизеркальность: при отрицательном scale.x модель «в зеркале» —
+ * переворачиваем в положительный масштаб и пересчитываем нормали.
+ * Возвращает true, если зеркальность была исправлена.
+ */
+function normalizeModelGeometry(root: THREE.Object3D): boolean {
+  let mirrored = false;
+  if (root.scale.x < 0) {
+    root.scale.x = Math.abs(root.scale.x);
+    mirrored = true;
+  }
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    if (mirrored || !obj.geometry.getAttribute('normal')) {
+      obj.geometry.computeVertexNormals();
+    }
+  });
+  return mirrored;
+}
+
+/**
+ * Привязка нод-штанг из GLB к физике: каждая штанга получает mount-группу
+ * у основания (leftBase/rightBase кадра шасси) и направление restDir
+ * «основание → наконечник» в покое. Дальше рендер вращает mount от base к shoe.
+ * Возвращает [left, right]; если ноды не найдены — [null, null] (процедурные штанги).
+ */
+function bindModelPoles(
+  rootGroup: THREE.Group,
+  poleNodes: readonly THREE.Object3D[],
+  vehicleCfg: TrolleybusConfig
+): [ModelPoleMount | null, ModelPoleMount | null] {
+  if (poleNodes.length !== 2) return [null, null];
+  rootGroup.updateMatrixWorld(true);
+  const rootInv = new THREE.Matrix4().copy(rootGroup.matrixWorld).invert();
+
+  type Side = 'left' | 'right';
+  const assigned: Partial<Record<Side, THREE.Object3D>> = {};
+  for (const node of poleNodes) {
+    const low = node.name.toLowerCase();
+    let side: Side | null = null;
+    if (/(left|лева|лев)/.test(low)) side = 'left';
+    else if (/(right|прав)/.test(low)) side = 'right';
+    if (!side) {
+      // Ориентир: левая штанга при X < 0 (см. комментарий к основаниям в trolleybus-mesh).
+      const box = new THREE.Box3().setFromObject(node).applyMatrix4(rootInv);
+      const c = new THREE.Vector3();
+      box.getCenter(c);
+      side = c.x < 0 ? 'left' : 'right';
+    }
+    if (!assigned[side]) assigned[side] = node;
+  }
+  const leftNode = assigned.left ?? null;
+  const rightNode = assigned.right ?? null;
+  if (!leftNode || !rightNode) return [null, null];
+
+  const bases: Record<Side, THREE.Vector3> = {
+    left: new THREE.Vector3(
+      vehicleCfg.poles.leftBase.x,
+      vehicleCfg.poles.leftBase.y,
+      vehicleCfg.poles.leftBase.z
+    ),
+    right: new THREE.Vector3(
+      vehicleCfg.poles.rightBase.x,
+      vehicleCfg.poles.rightBase.y,
+      vehicleCfg.poles.rightBase.z
+    )
+  };
+
+  const result: [ModelPoleMount | null, ModelPoleMount | null] = [null, null];
+  for (const [idx, node] of ([leftNode, rightNode] as const).entries()) {
+    const side: Side = idx === 0 ? 'left' : 'right';
+    const base = bases[side];
+
+    // Мировая матрица ноды → локальная в кадре rootGroup.
+    const world = node.matrixWorld.clone();
+    const local = rootInv.clone().multiply(world);
+
+    const mount = new THREE.Group();
+    mount.name = `model-pole-${side}`;
+    mount.position.copy(base);
+    rootGroup.add(mount);
+
+    // Репarent с сохранением внешнего вида: node.matrix = translate(-base) * local.
+    node.removeFromParent();
+    mount.add(node);
+    const keep = new THREE.Matrix4().makeTranslation(-base.x, -base.y, -base.z).multiply(local);
+    keep.decompose(node.position, node.quaternion, node.scale);
+
+    // restDir: дальний угол габарита штанги от основания (в кадре mount).
+    rootGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(node).applyMatrix4(
+      new THREE.Matrix4().copy(mount.matrixWorld).invert()
+    );
+    const corners: THREE.Vector3[] = [];
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+      }
+    }
+    let tip = corners[0]!;
+    let best = -Infinity;
+    for (const c of corners) {
+      const d = c.lengthSq();
+      if (d > best) {
+        best = d;
+        tip = c;
+      }
+    }
+    if (tip.lengthSq() < 1e-6) return [null, null];
+    const restDir = tip.clone().normalize();
+    result[idx] = { mount, restDir };
+  }
+  return result;
 }
 
 function trackSceneResources(root: THREE.Object3D, disposer: RenderDisposer): void {
@@ -1471,7 +1613,12 @@ export function prepareLoadedVehicleScene(
   disposer: RenderDisposer
 ): LoadedVehicleModel {
   trackSceneResources(rawScene, disposer);
-  removeStaticPolesAndArtifacts(rawScene);
+  // Нормали + антизеркальность до любых измерений/поворотов.
+  normalizeModelGeometry(rawScene);
+  // Ноды штанг ищем ДО чистки артефактов и защищаем от удаления —
+  // позже они привяжутся к PoleSimulation (см. bindModelPoles).
+  const poleCandidates = findPoleNodes(rawScene);
+  removeStaticPolesAndArtifacts(rawScene, new Set(poleCandidates));
 
   // Сохраняем список всех имён мешей исходной модели (для ?debug=1 инспектора внешних GLB)
   const meshNames: string[] = [];
@@ -1538,6 +1685,7 @@ export function prepareLoadedVehicleScene(
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
   const steeringWheel = bindModelSteeringWheel(orientGroup, disposer);
   const lights = bindModelLights(orientGroup, orientedCenter.x, disposer);
+  const poleMounts = bindModelPoles(rootGroup, poleCandidates, vehicleCfg);
 
   // Поиск 3D-мешей зеркал (например Serkalo_Sad01_steklo_0 / Serkalo_Sad12_steklo_0 в ЗиУ-682Г)
   const mirrorCandidates: Array<{ mesh: THREE.Mesh; centerX: number }> = [];
@@ -1638,6 +1786,7 @@ export function prepareLoadedVehicleScene(
 
   return {
     group: rootGroup,
+    poleMounts,
     wheels: bound.wheels,
     doors: boundDoors,
     steeringWheel,
