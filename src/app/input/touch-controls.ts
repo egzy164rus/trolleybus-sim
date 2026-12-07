@@ -62,7 +62,14 @@ export function stepAnalogPedal(
   return clamp(current - rate * dtSec, 0, 1);
 }
 
-const MAX_WHEEL_ANGLE_DEG = 120;
+/**
+ * Полный выворот виртуального руля = ±720° (2 оборота от центра до упора) —
+ * как в кабине (3D-руль ×18.48 от maxSteerAngleRad). Большой диапазон
+ * снижает «остроту»: на полный угроз нужно вести пальцем2 оборота,
+ * маппинг в [-1..+1] масштабируется автоматически (computeSteerFromWheelAngle).
+ * Передние колёса автобуса при этом ≤ maxSteerAngleRad (≈39°) — не выворачиваются.
+ */
+const MAX_WHEEL_ANGLE_DEG = 720;
 const WHEEL_DEADZONE_DEG = 6;
 const WHEEL_RETURN_TRANSITION = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
 const WHEEL_RETURN_BOOST_TRANSITION = 'transform 95ms cubic-bezier(0.22, 1, 0.36, 1)';
