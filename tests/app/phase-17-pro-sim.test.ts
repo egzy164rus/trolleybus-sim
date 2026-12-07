@@ -5,7 +5,6 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { TractionMotorSound } from '../../src/app/audio/traction-motor-sound';
 import { DebugHud } from '../../src/app/hud/debug-hud';
 import { MirrorsOverlay } from '../../src/app/hud/mirrors-overlay';
-import { PreflightChecklistHud } from '../../src/app/hud/preflight-checklist';
 import { TutorialManager } from '../../src/app/tutorial/tutorial-manager';
 import {
   validateCityMapConfig,
@@ -204,7 +203,7 @@ function makeMinimalDom() {
   };
 }
 
-describe('Phase 17: Depot spawn, Pre-flight checklist, TutorialMode, Mirrors, Motor SFX & Depot switch', () => {
+describe('Phase 17: Depot spawn, TutorialMode, Mirrors, Motor SFX & Depot switch', () => {
   beforeAll(async () => {
     await RAPIER.init();
   });
@@ -255,101 +254,6 @@ describe('Phase 17: Depot spawn, Pre-flight checklist, TutorialMode, Mirrors, Mo
       expect(snap.vehicle.hasTractionPower).toBe(true);
     } finally {
       core.dispose();
-    }
-  });
-
-  it('17.1: PreflightChecklistHud enforces sequential startup steps and unlocks throttle only on Ready', () => {
-    const dom = makeMinimalDom();
-    const wireGraph = generateWireFromMap(cityMapCfg);
-    const catenary = wireGraphToCatenaryConfig(wireGraph);
-    const depotPose = getDepotStartPose(cityMapCfg, 'depot_4_amz');
-
-    const core = new SimulationCore(ziu9, simSettings, catenary, 0, stopsCfg, undefined, {
-      x: depotPose.x,
-      z: depotPose.z,
-      yawRad: depotPose.yawRad,
-      polesStowed: true,
-      initialDoorsOpen: true
-    });
-
-    let handbrakeActive = true;
-    let readyCount = 0;
-    let polesTrigger = false;
-    let doorsTrigger = false;
-
-    const preflight = new PreflightChecklistHud({
-      onToggleMainBreaker: () => {},
-      onRaisePoles: () => {
-        polesTrigger = true;
-      },
-      onCloseDoors: () => {
-        doorsTrigger = true;
-      },
-      onReleaseHandbrake: () => {
-        handbrakeActive = false;
-      },
-      onComplete: () => {
-        readyCount += 1;
-      }
-    });
-
-    try {
-      expect(preflight.isThrottleBlocked()).toBe(true);
-
-      const stepGv = dom.created.find((e) => e.attributes['data-preflight-step'] === 'gv')!;
-      const stepPoles = dom.created.find((e) => e.attributes['data-preflight-step'] === 'poles')!;
-      const stepDoors = dom.created.find((e) => e.attributes['data-preflight-step'] === 'doors')!;
-      const stepHb = dom.created.find((e) => e.attributes['data-preflight-step'] === 'handbrake')!;
-      const readyBtn = dom.created.find((e) => e.attributes['data-preflight-ready'] === 'true')!;
-
-      // Попытка поднять штанги до ГВ игнорируется
-      stepPoles.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(polesTrigger).toBe(false);
-
-      // Шаг 1: ГВ
-      stepGv.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(preflight.getState().mainBreakerOn).toBe(true);
-
-      // Шаг 2: Штанги
-      stepPoles.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(polesTrigger).toBe(true);
-      const reattachSteps = Math.ceil(ziu9.poles.reattachDurationSec * simSettings.fixedHz) + 5;
-      let snap = core.step({ ...IDLE_CMD, handbrake: true, reattachPoles: true }).curr;
-      for (let i = 0; i < reattachSteps; i++) {
-        snap = core.step({ ...IDLE_CMD, handbrake: true }).curr;
-      }
-      preflight.updateFromSnapshot(snap, handbrakeActive);
-      expect(preflight.getState().polesOnWire).toBe(true);
-
-      // Шаг 3: Двери
-      stepDoors.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(doorsTrigger).toBe(true);
-      snap = core.step({ ...IDLE_CMD, handbrake: true, doorCommand: 'close' }).curr;
-      for (let i = 0; i < 400; i++) {
-        snap = core.step({ ...IDLE_CMD, handbrake: true }).curr;
-      }
-      preflight.updateFromSnapshot(snap, handbrakeActive);
-      expect(preflight.getState().doorsClosed).toBe(true);
-
-      // Шаг 4: Ручной тормоз
-      stepHb.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(handbrakeActive).toBe(false);
-      preflight.updateFromSnapshot(snap, handbrakeActive);
-      expect(preflight.allStepsDone()).toBe(true);
-      expect(readyBtn.disabled).toBe(false);
-
-      // До нажатия «Готов к выезду» газ ещё заблокирован
-      expect(preflight.isThrottleBlocked()).toBe(true);
-
-      // Нажимаем «Готов к выезду»
-      readyBtn.dispatchEvent({ type: 'click', stopPropagation: () => {} });
-      expect(readyCount).toBe(1);
-      expect(preflight.isThrottleBlocked()).toBe(false);
-      expect(preflight.isVisible()).toBe(false);
-    } finally {
-      preflight.dispose();
-      core.dispose();
-      dom.restore();
     }
   });
 

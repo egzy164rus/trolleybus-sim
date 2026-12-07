@@ -64,7 +64,6 @@ import { DebugHud, isDebugHudQueryEnabled, isInspectModeQueryEnabled } from './h
 import { GarageOverlay } from './hud/garage-overlay';
 import { MinimapOverlay } from './hud/minimap-overlay';
 import { MirrorsOverlay } from './hud/mirrors-overlay';
-import { PreflightChecklistHud } from './hud/preflight-checklist';
 import { RouteLedHud } from './hud/route-hud';
 import { CleanHud } from './hud/clean-hud';
 import { showMainMenu } from './ui/main-menu';
@@ -207,7 +206,6 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let newMapSignalSystem: NewMapSignalSystem | null = null;
   /** Возврат в главное меню (?map=new): остановка цикла и повторный выбор рейса. */
   let backToMenu: (() => Promise<void>) | undefined;
-  let startDepotLabel = 'Стартовая площадка';
   let initialPose: InitialVehiclePose;
   /** Источник тайлов новой карты: игра читает через него же (с офлайн-кэшем). */
   let newMapTileSource: OfflineFirstTileSource | undefined;
@@ -285,13 +283,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     updateLoadingOverlay(68, `Маршрут ${choice.routeId.split('_')[0]} · запуск симуляции`);
 
     const start = coreStartPose(coreMap, choice.routeId);
-    startDepotLabel = `Маршрут ${start.routeId}`;
     initialPose = {
       x: start.x,
       z: start.z,
       yawRad: start.yawRad,
-      polesStowed: !isInspectMode,
-      initialDoorsOpen: !isInspectMode
+      polesStowed: false,
+      initialDoorsOpen: false
     };
 
     // Светофоры на перекрёстках выбранного маршрута (данные core.json).
@@ -315,13 +312,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const nextChoice = await again.choice;
       isInspectMode = isInspectModeQueryEnabled(searchStr) || nextChoice.mode === 'free';
       const nextStart = coreStartPose(coreMap, nextChoice.routeId);
-      startDepotLabel = `Маршрут ${nextStart.routeId}`;
       initialPose = {
         x: nextStart.x,
         z: nextStart.z,
         yawRad: nextStart.yawRad,
-        polesStowed: !isInspectMode,
-        initialDoorsOpen: !isInspectMode
+        polesStowed: false,
+        initialDoorsOpen: false
       };
       freeRoamMode = isInspectMode;
       newMapSignalSystem = NewMapSignalSystem.build(coreMap, nextChoice.routeId);
@@ -343,7 +339,6 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     catenaryCfg = built.catenary;
     stopsCfg = built.stops;
     cityMapCfg = built.cityMapCompat;
-    startDepotLabel = built.startPose.depotName;
     const requestedRoute = searchParams?.get('route') ?? '7_forward';
     routeCfg =
       built.routes[requestedRoute] ??
@@ -353,19 +348,18 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       x: built.startPose.x,
       z: built.startPose.z,
       yawRad: built.startPose.yawRad,
-      polesStowed: !isInspectMode,
-      initialDoorsOpen: !isInspectMode
+      polesStowed: false,
+      initialDoorsOpen: false
     };
   } else {
     const depotPose = isCityMode ? getDepotStartPose(cityMapCfg, 'depot_4_amz') : null;
-    if (depotPose) startDepotLabel = depotPose.depotName;
     initialPose = depotPose
       ? {
           x: depotPose.x,
           z: depotPose.z,
           yawRad: depotPose.yawRad,
-          polesStowed: !isInspectMode,
-          initialDoorsOpen: !isInspectMode
+          polesStowed: false,
+          initialDoorsOpen: false
         }
       : {
           x: 0,
@@ -433,8 +427,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   if (useNewMap && isDebugMode && newMapContactPolylines) {
     for (const pl of newMapContactPolylines) renderer.addDebugPolyline(pl.points);
     console.log(`[newmap] debug polylines drawn: ${newMapContactPolylines.length}`);
-    // Диагностика: доступ к рендереру из Playwright (скриншоты КС вкл/выкл).
+    // Диагностика: доступ к рендереру и ядру из Playwright (скриншоты КС,
+    // телепорт к перекрёстку для кадра светофоров). Только ?debug=1.
     (globalThis as Record<string, unknown>).__renderer = renderer;
+    (globalThis as Record<string, unknown>).__getCore = () => core;
   }
   if (isInspectMode) {
     renderer.getEnvironmentSystem().setLockedClearDay(true);
@@ -596,7 +592,6 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let shiftSummary: ShiftSummaryOverlay | null = null;
   let garageOverlay: GarageOverlay | null = null;
   let touchControls: TouchControls | null = null;
-  let preflight: PreflightChecklistHud | null = null;
   let tutorial: TutorialManager | null = null;
 
   const unlockAudioOnFirstGesture = (): void => {
@@ -673,9 +668,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     hud?.setThrottleLevel(0);
     cleanHud.setThrottleLevel(0);
     touchControls?.reset();
-    touchControls?.setThrottleDisabled(!isInspectMode);
     touchControls?.setSteeringReturnBoost(nextWear.hasUpgrade('powerSteering'));
-    preflight?.reset();
     tutorial?.stop();
     loop?.resetAccumulator();
     hud?.reset();
@@ -792,48 +785,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   };
 
   if (!isInspectMode) {
-    preflight = new PreflightChecklistHud(
-      {
-        onToggleMainBreaker: (on) => {
-          poleSound.unlock();
-          motorSound.unlock();
-          if (on) {
-            poleSound.playBreakerClick();
-          }
-        },
-        onRaisePoles: () => {
-          poleSound.unlock();
-          input.onKeyDown('KeyP', false);
-          input.onKeyUp('KeyP');
-        },
-        onCloseDoors: () => {
-          poleSound.unlock();
-          poleSound.playDoorPneumatic();
-          input.onKeyDown('KeyE', false);
-          input.onKeyUp('KeyE');
-        },
-        onReleaseHandbrake: () => {
-          poleSound.unlock();
-          poleSound.playPneumaticRelease();
-          input.setHandbrake(false);
-        },
-        onComplete: () => {
-          poleSound.unlock();
-          motorSound.unlock();
-          poleSound.playUiClick();
-          touchControls?.setThrottleDisabled(false);
-        }
-      },
-      startDepotLabel
-    );
-    touchControls.setThrottleDisabled(true);
-
     tutorial = new TutorialManager({
       onStartTutorial: () => {
         poleSound.unlock();
         motorSound.unlock();
-        preflight?.completeImmediately();
-        touchControls?.setThrottleDisabled(false);
         input.reset();
         input.setHandbrake(false);
         inputSmoother.reset();
@@ -857,8 +812,6 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         hud?.setTutorialActive(false);
       }
     });
-  } else {
-    touchControls.setThrottleDisabled(false);
   }
 
   hud = new DebugHud(
@@ -1006,9 +959,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         scheduleSystem.setEnabled(!freeRoamMode);
         hud?.setFreeRoamState(freeRoamMode);
         if (freeRoamMode) {
-          preflight?.completeImmediately();
           input.setHandbrake(false);
-          touchControls?.setThrottleDisabled(false);
           hud?.notifyAlert('🧭 Свободная езда: расписание, пассажиры и штрафы отключены');
         } else {
           hud?.notifyAlert('🚌 Маршрутный режим включён');
@@ -1060,18 +1011,16 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     onStep: () => {
       const kbRaw = input.sample();
       const touchAxes = touchControls?.sampleAxes(core.getFixedDtSec());
-      const throttleBlocked = preflight?.isThrottleBlocked() ?? false;
-      touchControls?.setThrottleDisabled(throttleBlocked);
       const mergedRaw = touchAxes
         ? {
             ...kbRaw,
             steer: Math.abs(touchAxes.steer) > 0 ? touchAxes.steer : kbRaw.steer,
-            throttle: throttleBlocked ? 0 : Math.max(kbRaw.throttle, touchAxes.throttle),
+            throttle: Math.max(kbRaw.throttle, touchAxes.throttle),
             brake: Math.max(kbRaw.brake, touchAxes.brake)
           }
         : {
             ...kbRaw,
-            throttle: throttleBlocked ? 0 : kbRaw.throttle
+            throttle: kbRaw.throttle
           };
       const dtFixed = core.getFixedDtSec();
       // Накопительная педаль газа: тяга плавно нарастает до100% за ~1.5 с;
@@ -1127,7 +1076,6 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         hud?.notifyAlert('🔔 Пропущена остановка по требованию! Штраф -35 ₽');
       }
 
-      preflight?.updateFromSnapshot(curr, input.getHandbrake());
       tutorial?.update(curr, dtSec);
       simClock.advance(dtSec);
       switchTraversalSystem?.step(curr);
@@ -1291,8 +1239,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
           trafficLights,
           trafficVehicles: aiTraffic?.getVehicles() ?? []
         });
-        const tractionActive =
-          curr.vehicle.hasTractionPower && !(preflight?.isThrottleBlocked() ?? false);
+        const tractionActive = curr.vehicle.hasTractionPower;
         motorSound.update(
           curr.vehicle.forwardSpeedMps,
           curr.vehicle.motorTorqueNm,
@@ -1482,7 +1429,6 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     rotateDismissBtn?.removeEventListener('click', onRotateDismiss);
     touchControls?.dispose();
     tutorial?.dispose();
-    preflight?.dispose();
     garageOverlay?.dispose();
     shiftSummary?.dispose();
     minimapOverlay?.dispose();
