@@ -140,7 +140,13 @@ function stripWidth(f: Feat, fallback: number): number {
 /**
  * Ломаная → ленты; при dashPattern рисует «вкл/выкл» сегментами вдоль линии.
  * coords — уже локальные; uvOrigin — мировой центр тайла (непрерывный UV).
+ *
+ * Длинные сегменты режутся на куски ≤ MAX_STRIP_CHUNK_M: один треугольник
+ * на десятки метров при наклоне камеры мерцает с землёй (z-fighting,
+ * «провал» асфальта) — подразделение гасит это без лишней геометрии.
  */
+const MAX_STRIP_CHUNK_M = 10;
+
 function emitPolyline(
   target: THREE.BufferGeometry[],
   coords: readonly number[][],
@@ -160,7 +166,22 @@ function emitPolyline(
     const len = Math.hypot(x2 - x1, z2 - z1);
     if (len < 0.05) continue;
     if (!dash) {
-      appendQuadStrip(target, x1, z1, x2, z2, widthM, y, uvOriginX, uvOriginZ);
+      const chunks = Math.max(1, Math.ceil(len / MAX_STRIP_CHUNK_M));
+      for (let c = 0; c < chunks; c++) {
+        const t0 = c / chunks;
+        const t1 = (c + 1) / chunks;
+        appendQuadStrip(
+          target,
+          x1 + (x2 - x1) * t0,
+          z1 + (z2 - z1) * t0,
+          x1 + (x2 - x1) * t1,
+          z1 + (z2 - z1) * t1,
+          widthM,
+          y,
+          uvOriginX,
+          uvOriginZ
+        );
+      }
       continue;
     }
     const [on, off] = dash;
