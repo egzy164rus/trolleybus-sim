@@ -577,6 +577,30 @@ export class TrolleybusRenderer {
       lineMatT,
       lineCulled,
       scenePos: [this.scene.position.x, this.scene.position.y, this.scene.position.z],
+      tileStats: this.tileManager?.getStats() ?? null,
+      tileGroup: this.tileManager
+        ? {
+            children: this.tileManager.group.children.length,
+            pos0: (() => {
+              const c = this.tileManager.group.children[0];
+              return c ? [c.position.x, c.position.y, c.position.z, c.visible] : null;
+            })(),
+            // Детали группы тайла спавна: дети (геометрия дорог/травы).
+            kids0: (() => {
+              const c = this.tileManager.group.children[0];
+              if (!c) return null;
+              return c.children.map((k) => [
+                k.name || k.type,
+                k.visible,
+                +k.position.x.toFixed(2),
+                +k.position.y.toFixed(2),
+                +k.position.z.toFixed(2)
+              ]);
+            })(),
+            visible: this.tileManager.group.visible,
+            parentVisible: this.tileManager.group.parent?.visible ?? null
+          }
+        : null,
       catenaryGrpPos: cg ? [cg.position.x, cg.position.y, cg.position.z] : null,
       catenaryV0World: catV0,
       catenaryV0Ndc: catNdc
