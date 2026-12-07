@@ -71,10 +71,14 @@ export function createRendererBackend(
   const webGpuAvailable =
     typeof navigator !== 'undefined' && 'gpu' in navigator && navigator.gpu !== undefined;
 
+  // Логарифмический depth-буфер: при near=0.1 и far до 2400 (карта 23 км)
+  // обычный depth на дистанции теряет точность — дорога «проваливалась»
+  // кусками (z-fighting подложки с полосами улиц).
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    powerPreference: 'high-performance'
+    powerPreference: 'high-performance',
+    logarithmicDepthBuffer: true
   });
 
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;

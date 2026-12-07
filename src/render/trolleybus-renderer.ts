@@ -197,7 +197,10 @@ export class TrolleybusRenderer {
       // они выглядят как случайная разметка поверх реальных улиц «Челябы 2».
       isStaticCity,
       // Грунт во дворах: натуральная земля вместо чертёжной синьки.
-      isStaticCity ? 'terrain' : 'road-grid'
+      isStaticCity ? 'terrain' : 'road-grid',
+      // Статический город: подложка опущена на 0.5 м под полосы улиц
+      // (z-fighting «провалов» дороги), в демо грунт = дорога, не трогаем.
+      isStaticCity ? 0.5 : 0
     );
     this.scene.add(this.groundGroup);
 

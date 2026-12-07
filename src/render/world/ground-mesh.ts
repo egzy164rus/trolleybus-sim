@@ -130,10 +130,18 @@ export function createGroundMesh(
   groundY: number,
   disposer: RenderDisposer,
   buryLanesUnderGround = false,
-  style: GroundStyle = 'road-grid'
+  style: GroundStyle = 'road-grid',
+  /**
+   * Визуальное опускание подложки вниз (м). В статическом городе полосы улиц
+   * лежат на +0.015 и опускаются грунта на 0.5 м, чтобы плоскость вообще
+   * не пересекалась с дорогой (z-fighting «провалов» кусками).
+   * В демо-режиме грунт САМ является дорогой (сетка на texture) — не опускаем.
+   */
+  sinkM = 0
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'ground-group';
+  const planeY = groundY - sinkM;
 
   const geometry = disposer.track(new THREE.PlaneGeometry(6400, 6400));
   geometry.rotateX(-Math.PI / 2);
@@ -152,8 +160,8 @@ export function createGroundMesh(
   const groundMesh = new THREE.Mesh(geometry, material);
   groundMesh.name = 'ground-plane';
   groundMesh.receiveShadow = true;
-  // Явно: высота дороги строго равна simSettings.groundY (не +0.01).
-  groundMesh.position.y = groundY;
+  // Явно: высота подложки = simSettings.groundY минус sinkM (в демо sinkM=0).
+  groundMesh.position.y = planeY;
   group.add(groundMesh);
 
   // Продольная разметка вдоль оси Север-Юг (-Z / +Z) и жёлтая боковая линия объединены в 1 Mesh.
@@ -162,7 +170,9 @@ export function createGroundMesh(
   const makeLaneGeo = (x: number, hexColor: number): THREE.BufferGeometry => {
     const g = new THREE.PlaneGeometry(0.18, 600);
     g.rotateX(-Math.PI / 2);
-    g.translate(x, groundY, -250);
+    // Оси лежат на подложке (planeY); при закапывании (bury) mesh уходит
+    // ещё на -0.05 ниже — и в статическом городе остаётся под грунтом.
+    g.translate(x, planeY, -250);
     const nonIdx = g.toNonIndexed();
     g.dispose();
     const count = nonIdx.getAttribute('position').count;

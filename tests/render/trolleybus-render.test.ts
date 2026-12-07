@@ -57,7 +57,13 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
     const core = new SimulationCore(ziu9, simSettings);
     const renderer = new TrolleybusRenderer(null, ziu9, simSettings);
     try {
-      expect(renderer.getGroundPlaneY()).toBe(simSettings.groundY);
+      // В статическом городе (staticCity/cityRoads) подложка визуально опущена
+      // на 0.5 м под полосы улиц (+0.015), чтобы плоскость не пересекалась с
+      // дорогой (z-fighting «провалов»). Физика groundY не меняется — это
+      // подтвержают колёса ниже. В демо (без флагов) подложка = groundY.
+      const isStatic = simSettings.graphics?.staticCity === true ||
+        simSettings.graphics?.cityRoads === true;
+      expect(renderer.getGroundPlaneY()).toBe(isStatic ? simSettings.groundY - 0.5 : simSettings.groundY);
 
       for (let i = 0; i < 240; i++) {
         core.step(IDLE_CMD);
@@ -80,7 +86,7 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
     const core5 = new SimulationCore(ziu9, elevatedSettings);
     const renderer5 = new TrolleybusRenderer(null, ziu9, elevatedSettings);
     try {
-      expect(renderer5.getGroundPlaneY()).toBe(5);
+      expect(renderer5.getGroundPlaneY()).toBe(5 - 0.5); // staticCity: подложка опущена на 0.5 м
       for (let i = 0; i < 240; i++) {
         core5.step(IDLE_CMD);
       }

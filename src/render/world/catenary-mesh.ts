@@ -701,98 +701,52 @@ export function createCatenaryMesh(
   const instQuat = new THREE.Quaternion();
   const instScale = new THREE.Vector3();
 
-  const buildSmoothSplineWires = (
+  /**
+   * Городские провода: прямые цилиндры по сегментам конфига — ТОЧНО как в физике
+   * (StraightWireModel рисует те же start→end). Раньше здесь был CatmullRom-сплайн
+   * по склеенным цепочкам: на изгибах визуальный провод отклонялся от прямой
+   * физики, и штанги (привязанные к физическому проводу) «уезжали» от нарисованного.
+   */
+  const buildStraightWires = (
     name: string,
     items: readonly WireInstanceTransform[],
     mat: THREE.Material
   ): void => {
     if (items.length === 0) return;
 
-    // Склеиваем соединённые сегменты в непрерывные цепочки для плавного скругления CatmullRomCurve3
-    const used = new Uint8Array(items.length);
-    const chains: THREE.Vector3[][] = [];
-    const snapRadiusSq = 0.85 * 0.85;
-
-    for (let i = 0; i < items.length; i++) {
-      if (used[i]) continue;
-      used[i] = 1;
-      const first = items[i]!;
-      const chain: THREE.Vector3[] = [
-        new THREE.Vector3(first.startX, first.startY, first.startZ),
-        new THREE.Vector3(first.endX, first.endY, first.endZ)
-      ];
-
-      // Наращиваем цепочку вперёд
-      let grew = true;
-      while (grew) {
-        grew = false;
-        const tail = chain[chain.length - 1]!;
-        let bestIdx = -1;
-        let bestDistSq = snapRadiusSq;
-        for (let j = 0; j < items.length; j++) {
-          if (used[j]) continue;
-          const cand = items[j]!;
-          const dx = cand.startX - tail.x;
-          const dy = cand.startY - tail.y;
-          const dz = cand.startZ - tail.z;
-          const dSq = dx * dx + dy * dy + dz * dz;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            bestIdx = j;
-          }
-        }
-        if (bestIdx >= 0) {
-          used[bestIdx] = 1;
-          const next = items[bestIdx]!;
-          // Усредняем точку стыка, чтобы исключить малейший разрыв
-          tail.set(
-            (tail.x + next.startX) * 0.5,
-            (tail.y + next.startY) * 0.5,
-            (tail.z + next.startZ) * 0.5
-          );
-          chain.push(new THREE.Vector3(next.endX, next.endY, next.endZ));
-          grew = true;
-        }
-      }
-      chains.push(chain);
-    }
-
     const partGeos: THREE.BufferGeometry[] = [];
     const tmpMat = new THREE.Matrix4();
     const tmpPos = new THREE.Vector3();
     const tmpQuat = new THREE.Quaternion();
-    const tmpScale = new THREE.Vector3(1, 1, 1);
+    const tmpScale = new THREE.Vector3();
+    const dirVec = new THREE.Vector3();
+    // Единичный цилиндр (ось y) клонируется и растягивается на длину сегмента;
+    // +0.08 м на стыках, чтобы не мелькали щели между соприкасающимися концами.
+    const unitCylinder = new THREE.CylinderGeometry(0.026, 0.026, 1, 6, 1, true);
 
-    for (const pts of chains) {
-      if (pts.length >= 3) {
-        const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.25);
-        const totalLen = curve.getLength();
-        const tubularSegs = Math.max(pts.length * 4, Math.min(220, Math.ceil(totalLen / 3.5)));
-        const tube = new THREE.TubeGeometry(curve, tubularSegs, 0.026, 5, false);
-        const nonIdx = tube.index ? tube.toNonIndexed() : tube;
-        if (nonIdx !== tube) tube.dispose();
-        nonIdx.deleteAttribute('uv');
-        partGeos.push(nonIdx);
-      } else {
-        const a = pts[0]!;
-        const b = pts[1]!;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dz = b.z - a.z;
-        const len = Math.hypot(dx, dy, dz);
-        if (len < 0.05) continue;
-        const cyl = new THREE.CylinderGeometry(0.026, 0.026, len + 0.08, 5);
-        tmpPos.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
-        const dirVec = new THREE.Vector3(dx / len, dy / len, dz / len);
-        tmpQuat.setFromUnitVectors(up, dirVec);
-        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-        cyl.applyMatrix4(tmpMat);
-        const nonIdx = cyl.index ? cyl.toNonIndexed() : cyl;
-        if (nonIdx !== cyl) cyl.dispose();
-        nonIdx.deleteAttribute('uv');
-        partGeos.push(nonIdx);
-      }
+    for (const item of items) {
+      const dx = item.endX - item.startX;
+      const dy = item.endY - item.startY;
+      const dz = item.endZ - item.startZ;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.05) continue;
+      dirVec.set(dx / len, dy / len, dz / len);
+      tmpQuat.setFromUnitVectors(up, dirVec);
+      tmpPos.set(
+        (item.startX + item.endX) * 0.5,
+        (item.startY + item.endY) * 0.5,
+        (item.startZ + item.endZ) * 0.5
+      );
+      tmpScale.set(1, len + 0.08, 1);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      const cyl = unitCylinder.clone();
+      cyl.applyMatrix4(tmpMat);
+      const nonIdx = cyl.index ? cyl.toNonIndexed() : cyl;
+      if (nonIdx !== cyl) cyl.dispose();
+      nonIdx.deleteAttribute('uv');
+      partGeos.push(nonIdx);
     }
+    unitCylinder.dispose();
 
     if (partGeos.length === 0) return;
     const merged = mergeGeometries(partGeos, false);
@@ -806,8 +760,8 @@ export function createCatenaryMesh(
   };
 
   if (isCityScale) {
-    buildSmoothSplineWires('catenary-wires-left', leftWireTransforms, leftWireMat);
-    buildSmoothSplineWires('catenary-wires-right', rightWireTransforms, rightWireMat);
+    buildStraightWires('catenary-wires-left', leftWireTransforms, leftWireMat);
+    buildStraightWires('catenary-wires-right', rightWireTransforms, rightWireMat);
   }
 
   let markersMesh: THREE.InstancedMesh | null = null;
