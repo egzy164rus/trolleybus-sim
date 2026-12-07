@@ -57,10 +57,10 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
       new THREE.MeshStandardMaterial({
         color: 0x59626f,
         roughness: 0.9,
-        metalness: 0.04,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1
+        metalness: 0.04
+        // Без polygonOffset: при малых углах chase-камеры сдвиг по наклону depth
+        // (factor -1) продавливал дорогу (+0.015) под плоскость земли (0.0) —
+        // асфальт «исчезал» из-под колёс. Высоты +0.015/+0.025 достаточно.
       })
     ),
     marking: disposer.track(
