@@ -14,6 +14,7 @@
  * smoothWirePolyline) — иначе изломы 90° дают сход штанг.
  */
 import { ungzip } from 'pako';
+import type { RouteConfig, StopsConfig } from '@config/index';
 
 /** Один прямой сегмент провода из `wire_segments`. */
 export interface CoreWireSegment {
@@ -200,4 +201,125 @@ export async function fetchCoreMap<T>(
     throw new Error(`fetch ${url}: HTTP ${res.status}`);
   }
   return parser(new Uint8Array(await res.arrayBuffer()));
+}
+
+
+// ---------------------------------------------------------------------------
+// Остановки и расписание выбранного маршрута (режим «Карьера», ?map=new).
+// ---------------------------------------------------------------------------
+
+/** Узел-остановка из `core.nodes` (type: 'stop' | 'terminal'). */
+interface CoreStopNodeRaw {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly type: string;
+  readonly name?: string;
+  readonly routes?: readonly string[];
+}
+
+/** Запись маршрута в `core.routes` (id вида "7_forward"). */
+interface CoreRouteRaw {
+  readonly name?: string;
+  readonly stops?: readonly string[];
+}
+
+function asStopNode(raw: unknown): CoreStopNodeRaw | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const n = raw as Record<string, unknown>;
+  if (n['type'] !== 'stop' && n['type'] !== 'terminal') return null;
+  if (typeof n['id'] !== 'string' || typeof n['x'] !== 'number' || typeof n['z'] !== 'number') {
+    return null;
+  }
+  return n as unknown as CoreStopNodeRaw;
+}
+
+function asRouteDef(raw: unknown): CoreRouteRaw | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  return raw as CoreRouteRaw;
+}
+
+/** Пара «фильтрованные остановки + расписание маршрута» для SimulationCore. */
+export interface CoreRouteBundle {
+  readonly stops: StopsConfig;
+  readonly route: RouteConfig;
+}
+
+/**
+ * Собирает остановки и расписание ВЫБРАННОГО маршрута из core.json:
+ *
+ *  - порядок — как в `routes[routeId].stops` (это и есть порядок рейса);
+ *  - в StopsConfig попадают ТОЛЬКО узлы этого маршрута — LED-табло,
+ *    автоинформатор (audio) и пассажиры работают по реальным остановкам
+ *    маршрута, а не по всем 208 узлам карты;
+ *  - интервалы расписания — как в статическом городе: 90 с на остановку,
+ *    допуск 45 с;
+ *  - позиция/имя — из `nodes` (name есть у всех 208 остановок core.json).
+ *
+ * Возвращает null, если в маршруте меньше 2 остановок с известной
+ * позицией — тогда вызывающий оставляет прежние stops/route.
+ */
+export function buildCoreRouteBundle(core: CoreMapData, routeId: string): CoreRouteBundle | null {
+  const def = asRouteDef(core.routes[routeId]);
+  const scheduleIds = Array.isArray(def?.stops)
+    ? def!.stops!.filter((s): s is string => typeof s === 'string')
+    : [];
+  if (scheduleIds.length < 2) return null;
+
+  const byId = new Map<string, CoreStopNodeRaw>();
+  for (const raw of core.nodes) {
+    const n = asStopNode(raw);
+    if (n) byId.set(n.id, n);
+  }
+
+  // Расписание задаёт состав и порядок; узел без позиции пропускается.
+  const ordered: CoreStopNodeRaw[] = [];
+  const seen = new Set<string>();
+  for (const id of scheduleIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = byId.get(id);
+    if (node) ordered.push(node);
+  }
+  if (ordered.length < 2) return null;
+
+  const stopsCfgList = ordered.map((node, idx) => {
+    const kind = node.type === 'terminal' ? 'terminal' : 'stop';
+    const prev = ordered[idx - 1] ?? node;
+    const next = ordered[idx + 1] ?? node;
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    // Та же конвенция yaw, что в static-city: локальный «вперёд» = -Z.
+    const forwardYawRad = dx === 0 && dz === 0 ? 0 : Math.atan2(-dx, -dz);
+    return {
+      id: node.id,
+      name: node.name && node.name.trim().length > 0 ? node.name.trim() : 'Остановка',
+      position: { x: node.x, y: 0, z: node.z },
+      lengthM: 18,
+      side: 'right' as const,
+      forwardYawRad,
+      waitingPassengers: kind === 'terminal' ? 12 : 6,
+      alightRatio: kind === 'terminal' ? 1.0 : 0.35
+    };
+  });
+
+  const stops: StopsConfig = {
+    id: `core-stops-${routeId}`,
+    passengerMassKgPerPerson: 75,
+    boardingRatePerSec: 1.5,
+    stops: stopsCfgList
+  };
+
+  const route: RouteConfig = {
+    id: routeId,
+    name: def!.name && def!.name.trim().length > 0 ? def!.name.trim() : routeId,
+    terminalStopId: stopsCfgList[stopsCfgList.length - 1]!.id,
+    stops: stopsCfgList.map((s, idx) => ({
+      stopId: s.id,
+      scheduledTimeSec: (idx + 1) * 90,
+      toleranceSec: 45
+    }))
+  };
+
+  return { stops, route };
 }

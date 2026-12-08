@@ -23,6 +23,7 @@ import {
 } from '@core/index';
 import type { StaticCityJson, StaticCityWorldData } from '@shared/index';
 import {
+  buildCoreRouteBundle,
   parseCoreMap,
   parseLodManifest,
   parseTile,
@@ -279,6 +280,15 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
 
     const choice = await menu.choice;
     isInspectMode = isInspectModeQueryEnabled(searchStr) || choice.mode === 'free';
+    // Остановки и расписание ВЫБРАННОГО маршрута (7/12/14/17): фильтрация
+    // под choice.routeId — LED-табло, автоинформатор (audio) и пассажиры
+    // в «Карьере» работают по реальным остановкам маршрута, а не по всем
+    // узлам карты и не по демо-остановкам route-1.
+    const routeBundle = buildCoreRouteBundle(coreMap, choice.routeId);
+    if (routeBundle) {
+      stopsCfg = routeBundle.stops;
+      routeCfg = routeBundle.route;
+    }
     showLoadingOverlay();
     updateLoadingOverlay(68, `Маршрут ${choice.routeId.split('_')[0]} · запуск симуляции`);
 
@@ -311,6 +321,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       }).catch(() => {});
       const nextChoice = await again.choice;
       isInspectMode = isInspectModeQueryEnabled(searchStr) || nextChoice.mode === 'free';
+      // Смена маршрута в меню — пересобираем остановки/расписание под него
+      // (до resetVehicle: новый SimulationCore создастся с ними).
+      const nextBundle = buildCoreRouteBundle(coreMap, nextChoice.routeId);
+      if (nextBundle) {
+        stopsCfg = nextBundle.stops;
+        routeCfg = nextBundle.route;
+        announcerStops = stopsFromStopsConfig(stopsCfg);
+      }
       const nextStart = coreStartPose(coreMap, nextChoice.routeId);
       initialPose = {
         x: nextStart.x,
@@ -327,6 +345,10 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       derailSound.setEnabled(!isInspectMode);
       input.setHandbrake(!isInspectMode);
       resetVehicle();
+      // Сброс состояния рейса под новый маршрут: объявления уже звучали,
+      // расписание должно начинаться с первой остановки.
+      routeAnnouncer.reset();
+      scheduleSystem.reset();
       menuReturning = false;
       loop?.start();
     };
@@ -579,7 +601,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     return false;
   };
   const routeAnnouncer = new RouteAnnouncer();
-  const announcerStops = stopsFromStopsConfig(stopsCfg);
+  // let: при смене маршрута в «Меню» пересобирается под новый routeId.
+  let announcerStops = stopsFromStopsConfig(stopsCfg);
   const routeHud = isInspectMode ? null : new RouteLedHud();
   const derailToast = isInspectMode ? null : new DerailToast();
   const mirrorsOverlay = new MirrorsOverlay();
