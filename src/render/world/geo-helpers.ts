@@ -2,6 +2,12 @@ import * as THREE from 'three';
 
 /** Размер тайла текстуры асфальта в метрах (мировая проекция UV дорог). */
 export const ROAD_UV_TILE_M = 8;
+/** Газон: метров на тайл текстуры травы (createGrassTexture). */
+export const GRASS_TILE_M = 4;
+/** Фасад: метров на тайл — оконная ячейка3×3 м,2×2 ячейки на холсте. */
+export const FACADE_TILE_M = 6;
+/** Крыша: метров на тайл текстуры рубероида. */
+export const ROOF_TILE_M = 2;
 
 /**
  * Параллелепипед (корпус) → в массив геометрий для mergeGeometries.
@@ -74,6 +80,11 @@ export function appendQuadStrip(
 /**
  * Вертикальная стена вдоль отрезка (x1,z1)→(x2,z2) высоты h от y0.
  * Обе стороны видимы (кольца зданий бывают CW/CCW) — материал с DoubleSide.
+ *
+ * С uvOriginX/Z (мировой центр тайла) генерируются UV фасада в метрах:
+ * u — проекция мировой точки на ось стены (коллинеарные сегменты продолжают
+ * один тайл), v — высота над y0. Так окна3×3 м не растягиваются на больших
+ * стенах (см. FACADE_TILE_M и createFacadeTexture). Без uvOrigin — как раньше.
  */
 export function appendWallStrip(
   target: THREE.BufferGeometry[],
@@ -82,7 +93,9 @@ export function appendWallStrip(
   x2: number,
   z2: number,
   h: number,
-  y0: number
+  y0: number,
+  uvOriginX?: number,
+  uvOriginZ?: number
 ): void {
   const dx = x2 - x1;
   const dz = z2 - z1;
@@ -93,6 +106,20 @@ export function appendWallStrip(
   g.translate((x1 + x2) * 0.5, y0 + h * 0.5, (z1 + z2) * 0.5);
   const nonIdx = g.index ? g.toNonIndexed() : g;
   if (nonIdx !== g) g.dispose();
-  nonIdx.deleteAttribute('uv');
+  if (uvOriginX !== undefined && uvOriginZ !== undefined) {
+    const ux = dx / len;
+    const uz = dz / len;
+    const pos = nonIdx.getAttribute('position');
+    const uvArr = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + uvOriginX;
+      const wz = pos.getZ(i) + uvOriginZ;
+      uvArr[i * 2] = (wx * ux + wz * uz) / FACADE_TILE_M;
+      uvArr[i * 2 + 1] = (pos.getY(i) - y0) / FACADE_TILE_M;
+    }
+    nonIdx.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  } else {
+    nonIdx.deleteAttribute('uv');
+  }
   target.push(nonIdx);
 }

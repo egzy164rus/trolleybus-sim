@@ -24,7 +24,22 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RenderDisposer } from '../../memory/disposer';
-import { appendBoxPart, appendQuadStrip, appendWallStrip } from '../geo-helpers';
+import {
+  appendBoxPart,
+  appendQuadStrip,
+  appendWallStrip,
+  GRASS_TILE_M,
+  ROOF_TILE_M
+} from '../geo-helpers';
+import {
+  createAsphaltTexture,
+  createBarkTexture,
+  createFacadeTexture,
+  createGrassTexture,
+  createLeafTexture,
+  createPavingTexture,
+  createRoofTexture
+} from '../texture-factory';
 
 /**
  * Структурный тип данных тайла (соответствует CoreTileData из core-map-loader;
@@ -52,15 +67,32 @@ export interface TileMaterials {
 
 /** Общие материалы тайлов (создаются один раз на TileManager, освобождаются им же). */
 export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
+  // Процедурные текстуры (CanvasTexture,0 МБ внешних ассетов). В Node/тестах
+  // document нет → фабрики вернут null и материалы останутся на цвете-заглушке.
+  // UV геометрии задаёт масштаб: дороги/тротуары — мировые/8 м (ROAD_UV_TILE_M),
+  // газоны — /4, фасады — /6 (окно3×3), крыши — /2 (см. texture-factory).
+  const asphalt = createAsphaltTexture(disposer);
+  const paving = createPavingTexture(disposer);
+  const grass = createGrassTexture(disposer);
+  const facade = createFacadeTexture(disposer);
+  const roof = createRoofTexture(disposer);
+  const bark = createBarkTexture(disposer);
+  const leaf = createLeafTexture(disposer);
   return {
     road: disposer.track(
       new THREE.MeshStandardMaterial({
-        color: 0x59626f,
-        roughness: 0.9,
+        // Цвет запечён в текстуре; без неё — прежний серый.
+        color: asphalt ? 0xffffff : 0x59626f,
+        map: asphalt,
+        roughnessMap: asphalt,
+        bumpMap: asphalt,
+        bumpScale: 0.22,
+        roughness: asphalt ? 1.0 : 0.9,
         metalness: 0.04
         // Без polygonOffset: при малых углах chase-камеры сдвиг по наклону depth
         // (factor -1) продавливал дорогу (+0.015) под плоскость земли (0.0) —
         // асфальт «исчезал» из-под колёс. Высоты +0.015/+0.025 достаточно.
+        // Логарифмический depth-буфер держит порядок слоёв и с текстурами.
       })
     ),
     marking: disposer.track(
@@ -72,28 +104,68 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
       })
     ),
     sidewalk: disposer.track(
-      new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.94, metalness: 0.02 })
+      new THREE.MeshStandardMaterial({
+        color: paving ? 0xffffff : 0xd8d8d2,
+        map: paving,
+        roughnessMap: paving,
+        bumpMap: paving,
+        bumpScale: 0.12,
+        roughness: paving ? 1.0 : 0.94,
+        metalness: 0.02
+      })
     ),
     grass: disposer.track(
-      new THREE.MeshStandardMaterial({ color: 0xb9cf96, roughness: 0.96, metalness: 0 })
+      new THREE.MeshStandardMaterial({
+        color: grass ? 0xffffff : 0xb9cf96,
+        map: grass,
+        bumpMap: grass,
+        bumpScale: 0.15,
+        roughness: 0.96,
+        metalness: 0
+      })
     ),
     fence: disposer.track(
       new THREE.MeshStandardMaterial({ color: 0x6b6257, roughness: 0.9, metalness: 0.05 })
     ),
     wall: disposer.track(
       new THREE.MeshStandardMaterial({
-        color: 0xc9bcaa,
-        roughness: 0.88,
+        color: facade ? 0xffffff : 0xc9bcaa,
+        map: facade,
+        bumpMap: facade,
+        bumpScale: 0.06,
+        roughness: 0.9,
         metalness: 0,
         side: THREE.DoubleSide
       })
     ),
-    roof: disposer.track(new THREE.MeshStandardMaterial({ color: 0x8a7f74, roughness: 0.9 })),
+    roof: disposer.track(
+      new THREE.MeshStandardMaterial({
+        color: roof ? 0xffffff : 0x8a7f74,
+        map: roof,
+        bumpMap: roof,
+        bumpScale: 0.25,
+        roughness: 0.95
+      })
+    ),
     trunk: disposer.track(
-      new THREE.MeshStandardMaterial({ color: 0x6d5340, roughness: 0.95, metalness: 0 })
+      new THREE.MeshStandardMaterial({
+        color: bark ? 0xffffff : 0x6d5340,
+        map: bark,
+        bumpMap: bark,
+        bumpScale: 0.3,
+        roughness: 0.95,
+        metalness: 0
+      })
     ),
     crown: disposer.track(
-      new THREE.MeshStandardMaterial({ color: 0x4f8f45, roughness: 0.9, metalness: 0 })
+      new THREE.MeshStandardMaterial({
+        color: leaf ? 0xffffff : 0x4f8f45,
+        map: leaf,
+        bumpMap: leaf,
+        bumpScale: 0.4,
+        roughness: 0.95,
+        metalness: 0
+      })
     ),
     stopPole: disposer.track(
       new THREE.MeshStandardMaterial({ color: 0x3d4450, roughness: 0.6, metalness: 0.4 })
@@ -234,6 +306,30 @@ function addMergedMesh(
   parent.add(mesh);
 }
 
+/**
+ * Планарный мировой UV (XZ → uv) для горизонтальных полигонов (газон, крыша):
+ * текстура непрерывна через границы тайлов, масштаб — tileM метров на тайл.
+ */
+function setPlanarWorldUv(geo: THREE.BufferGeometry, originX: number, originZ: number, tileM: number): void {
+  const pos = geo.getAttribute('position');
+  const uvArr = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvArr[i * 2] = (pos.getX(i) + originX) / tileM;
+    uvArr[i * 2 + 1] = (pos.getZ(i) + originZ) / tileM;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+}
+
+/** Масштабирование существующего UV (например, родного UV сферы/цилиндра). */
+function scaleUv(geo: THREE.BufferGeometry, sx: number, sy: number): void {
+  const uv = geo.getAttribute('uv');
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy);
+  }
+  uv.needsUpdate = true;
+}
+
 export interface BuiltTile {
   readonly group: THREE.Group;
   readonly disposer: RenderDisposer;
@@ -322,7 +418,8 @@ export function buildTileGroup(
     geo.translate(0, Y_GRASS, 0);
     const nonIdx = geo.index ? geo.toNonIndexed() : geo;
     if (nonIdx !== geo) geo.dispose();
-    nonIdx.deleteAttribute('uv');
+    // Мировой UV травы: текстура газона непрерывна через тайлы (GRASS_TILE_M).
+    setPlanarWorldUv(nonIdx, cx, cz, GRASS_TILE_M);
     grassGeos.push(nonIdx);
   }
 
@@ -340,7 +437,17 @@ export function buildTileGroup(
     for (let i = 1; i < footprint.length; i++) {
       const a = footprint[i - 1]!;
       const b = footprint[i]!;
-      appendWallStrip(wallGeos, lx(a[0]!), lz(a[1]!), lx(b[0]!), lz(b[1]!), h, groundY);
+      appendWallStrip(
+        wallGeos,
+        lx(a[0]!),
+        lz(a[1]!),
+        lx(b[0]!),
+        lz(b[1]!),
+        h,
+        groundY,
+        cx,
+        cz
+      );
     }
     // Крыша: контур в плоскости XZ (shape y = −z), rotateX → горизонтально.
     const shape = new THREE.Shape(footprint.map((p) => new THREE.Vector2(lx(p[0]!), -lz(p[1]!))));
@@ -349,7 +456,8 @@ export function buildTileGroup(
     roof.translate(0, groundY + h, 0);
     const nonIdx = roof.index ? roof.toNonIndexed() : roof;
     if (nonIdx !== roof) roof.dispose();
-    nonIdx.deleteAttribute('uv');
+    // Мировой UV рубероида (ROOF_TILE_M) — крошка не растягивается.
+    setPlanarWorldUv(nonIdx, cx, cz, ROOF_TILE_M);
     roofGeos.push(nonIdx);
   }
 
@@ -363,7 +471,8 @@ export function buildTileGroup(
     trunk.translate(lx(p[0]!), groundY + trunkH * 0.5, lz(p[1]!));
     const nt = trunk.index ? trunk.toNonIndexed() : trunk;
     if (nt !== trunk) trunk.dispose();
-    nt.deleteAttribute('uv');
+    // UV цилиндра сохраняются и масштабируются — кора тайлится, а не тянется.
+    scaleUv(nt, 2, 2);
     trunkGeos.push(nt);
 
     const crown = new THREE.SphereGeometry(r, 7, 5);
@@ -371,7 +480,8 @@ export function buildTileGroup(
     crown.translate(lx(p[0]!), groundY + trunkH + r * 0.55, lz(p[1]!));
     const nc = crown.index ? crown.toNonIndexed() : crown;
     if (nc !== crown) crown.dispose();
-    nc.deleteAttribute('uv');
+    // Сфера: родной UV ×3 — листовые кластеры не растягиваются на больших кронах.
+    scaleUv(nc, 3, 3);
     crownGeos.push(nc);
   }
 

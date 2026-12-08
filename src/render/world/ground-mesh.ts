@@ -67,12 +67,13 @@ function createTerrainTexture(disposer: RenderDisposer): THREE.CanvasTexture | n
   if (!ctx) return null;
 
   // Смешиваем зелень и сухую землю (тестовые стабы canvas без градиентов —
-  // тогда просто однотонная трава)
+  // тогда просто однотонная трава). Цвета темнее газонов (createGrassTexture),
+  // чтобы зелёные полигоны green_areas читались на фоне подложки.
   if (typeof ctx.createLinearGradient === 'function') {
     const grad = ctx.createLinearGradient(0, 0, size, size);
-    grad.addColorStop(0, '#7f8f5e');
-    grad.addColorStop(0.5, '#8a8f62');
-    grad.addColorStop(1, '#7a8a5c');
+    grad.addColorStop(0, '#6b7a4e');
+    grad.addColorStop(0.5, '#757e52');
+    grad.addColorStop(1, '#67754c');
     ctx.fillStyle = grad;
   } else {
     ctx.fillStyle = '#7f8f5e';
@@ -84,12 +85,12 @@ function createTerrainTexture(disposer: RenderDisposer): THREE.CanvasTexture | n
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  // Травяная мозаика
+  // Травяная мозаика (темнее прежней на ~15 %)
   for (let i = 0; i < 4200; i++) {
     const g = rnd();
-    const r = Math.floor(104 + g * 55);
-    const gg = Math.floor(124 + g * 55);
-    const b = Math.floor(66 + g * 42);
+    const r = Math.floor(88 + g * 48);
+    const gg = Math.floor(106 + g * 48);
+    const b = Math.floor(56 + g * 36);
     ctx.fillStyle = `rgb(${r},${gg},${b})`;
     ctx.fillRect(rnd() * size, rnd() * size, 3, 3);
   }
@@ -100,8 +101,8 @@ function createTerrainTexture(disposer: RenderDisposer): THREE.CanvasTexture | n
     const rad = 8 + rnd() * 30;
     if (typeof ctx.createRadialGradient !== 'function') break;
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    g.addColorStop(0, 'rgba(138,120,90,0.34)');
-    g.addColorStop(1, 'rgba(138,120,90,0)');
+    g.addColorStop(0, 'rgba(116,100,76,0.34)');
+    g.addColorStop(1, 'rgba(116,100,76,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
@@ -109,7 +110,7 @@ function createTerrainTexture(disposer: RenderDisposer): THREE.CanvasTexture | n
   }
   // Камушки
   for (let i = 0; i < 160; i++) {
-    const v = Math.floor(120 + rnd() * 70);
+    const v = Math.floor(104 + rnd() * 62);
     ctx.fillStyle = `rgba(${v},${v - 6},${v - 14},0.5)`;
     ctx.fillRect(rnd() * size, rnd() * size, 1.5 + rnd() * 2, 1.5 + rnd() * 2);
   }
