@@ -468,6 +468,50 @@
         color: #fef3c7;
         text-shadow: 0 0 18px rgba(250, 204, 21, 0.75);
       }
+      /* Автономный ход (Синара): кнопка скрыта, пока конфиг не даст
+         hasAutonomousMode; шкала заряда видна только в режиме. */
+      #hud-auto-btn {
+        position: absolute;
+        right: max(12px, env(safe-area-inset-right));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        padding: 9px 13px;
+        border-radius: 12px;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        background: rgba(2, 6, 23, 0.62);
+        color: #bae6fd;
+        font-size: 12px;
+        font-weight: 700;
+        font-family: inherit;
+        pointer-events: auto;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #hud-auto-btn.active {
+        border-color: rgba(74, 222, 128, 0.65);
+        color: #bbf7d0;
+        box-shadow: 0 0 14px rgba(74, 222, 128, 0.35);
+      }
+      #hud-battery {
+        position: absolute;
+        right: max(12px, env(safe-area-inset-right));
+        bottom: calc(max(12px, env(safe-area-inset-bottom)) + 46px);
+        width: 100px;
+        height: 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(148, 163, 184, 0.45);
+        background: rgba(2, 6, 23, 0.62);
+        overflow: hidden;
+        pointer-events: none;
+      }
+      #hud-battery-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #22c55e, #4ade80);
+        border-radius: 5px;
+        transition: width 0.25s linear;
+      }
+      #hud-battery-fill.low {
+        background: linear-gradient(90deg, #ef4444, #f87171);
+      }
       .hud-speed-unit {
         font-size: 13px;
         font-weight: 700;
@@ -722,6 +766,14 @@
         <div class="hud-throttle" title="Педаль газа">
           <div class="hud-throttle-fill"></div>
         </div>
+      </div>
+      <!-- Автономный ход (Синара): видна только при hasAutonomousMode в конфиге. -->
+      <button id="hud-auto-btn" type="button" data-ui-control="true" style="display:none">
+        Автономный ход
+      </button>
+      <!-- Шкала заряда виртуального аккумулятора: видна в автономном ходе. -->
+      <div id="hud-battery" data-ui-control="true" style="display:none" title="Аккумулятор">
+        <div id="hud-battery-fill"></div>
       </div>
     </div>
     <div id="rotate-overlay" role="dialog" aria-live="polite" data-ui-control="true">

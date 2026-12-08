@@ -36,6 +36,9 @@ export function validateTrolleybusConfig(raw: unknown): TrolleybusConfig {
   if (typeof raw['name'] !== 'string' || raw['name'].length === 0) {
     issues.push('name должен быть непустой строкой');
   }
+  if (raw['hasAutonomousMode'] !== undefined && typeof raw['hasAutonomousMode'] !== 'boolean') {
+    issues.push('hasAutonomousMode должен быть boolean');
+  }
 
   const dim = raw['dimensions'];
   if (!isRecord(dim)) {

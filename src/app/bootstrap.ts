@@ -346,9 +346,11 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       input.setHandbrake(!isInspectMode);
       resetVehicle();
       // Сброс состояния рейса под новый маршрут: объявления уже звучали,
-      // расписание должно начинаться с первой остановки.
+      // расписание должно начинаться с первой остановки. Автономный ход
+      // выключается вместе со старым ядром симуляции.
       routeAnnouncer.reset();
       scheduleSystem.reset();
+      cleanHud.setAutonomousActive(false);
       menuReturning = false;
       loop?.start();
     };
@@ -998,6 +1000,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   // Чистый HUD (спидометр + индикатор штанг): виден всегда, кроме ?debug=1.
   const cleanHud = new CleanHud();
   cleanHud.setVisible(!isDebugMode);
+  // Автономный ход (Синара): кнопка в HUD есть, но скрыта, пока конфиг
+  // троллейбуса не задаст hasAutonomousMode (ziu9 — без режима).
+  cleanHud.setAutonomousAvailable(vehicleCfg.hasAutonomousMode === true);
+  cleanHud.onAutonomousToggle(() => {
+    const next = !core.getAutonomousState().active;
+    core.setAutonomousMode(next);
+    cleanHud.setAutonomousActive(next);
+  });
   // Диагностика КС: логируем каждое изменение contactState штанг.
   let lastPoleLog = '';
   let loggedVehiclePos = false;
@@ -1221,6 +1231,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const { prev, curr } = core.getSnapshots();
       cleanHud.setSpeedKmh(Math.abs(curr.vehicle.forwardSpeedMps) * 3.6);
       cleanHud.setPoleStates(curr.poles[0].contactState, curr.poles[1].contactState);
+      cleanHud.setBatteryPct(core.getAutonomousState().batteryPct);
       const poleKey = `${curr.poles[0].contactState}/${curr.poles[1].contactState}`;
       if (poleKey !== lastPoleLog) {
         lastPoleLog = poleKey;

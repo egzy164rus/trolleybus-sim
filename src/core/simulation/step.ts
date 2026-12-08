@@ -63,6 +63,16 @@ export class SimulationCore {
   private lastDerailAtS: number | null = null;
   private rainIntensity = 0;
   private freeRoamMode = false;
+  /**
+   * Автономный ход (Синара, архитектура): штанги принудительно убраны
+   * (findTrailingContact игнорируется), тяга берётся из виртуального
+   * аккумулятора `autonomousBatteryPct` (%). Включается только при
+   * `hasAutonomousMode: true` в конфиге троллейбуса — кнопка в HUD скрыта.
+   */
+  private autonomousMode = false;
+  private autonomousBatteryPct = 100;
+  /** Переиспользуемый объект состояния — getAutonomousState без аллокаций. */
+  private readonly autonomousState = { active: false, batteryPct: 100 };
   private stopRequested = false;
   private stopRequestIgnored = false;
   private stopRequestEvaluatedStopId: string | null = null;
@@ -202,6 +212,28 @@ export class SimulationCore {
 
   public getFixedDtSec(): number {
     return this.fixedDtSec;
+  }
+
+  /** Разряд виртуального аккумулятора при автономном ходе, %/с при полном газе. */
+  private static readonly AUTONOMOUS_DRAIN_PER_SEC_PCT = 0.4;
+
+  /**
+   * Включает/выключает режим автономного хода: при включении штанги
+   * опускаются (lower), reattach игнорируется, тяга — из аккумулятора.
+   */
+  public setAutonomousMode(enabled: boolean): void {
+    if (this.autonomousMode === enabled) return;
+    this.autonomousMode = enabled;
+    console.log(
+      `[autonomous] mode → ${enabled ? 'ON' : 'OFF'} | battery=${this.autonomousBatteryPct.toFixed(0)}%`
+    );
+  }
+
+  /** Состояние автономного хода для HUD (шкала заряда). Объект переиспользуется. */
+  public getAutonomousState(): { active: boolean; batteryPct: number } {
+    this.autonomousState.active = this.autonomousMode;
+    this.autonomousState.batteryPct = this.autonomousBatteryPct;
+    return this.autonomousState;
   }
 
   public setTractionPower(hasPower: boolean): void {
@@ -420,6 +452,15 @@ export class SimulationCore {
       curr.stopState.ratingScore = this.stopsDoors.applyPenalty(comfortRes.penaltyApplied);
     }
 
+    // Виртуальный аккумулятор автономного хода: разряд при педали газа.
+    if (this.autonomousMode && command.throttle > 0) {
+      this.autonomousBatteryPct = Math.max(
+        0,
+        this.autonomousBatteryPct -
+          command.throttle * SimulationCore.AUTONOMOUS_DRAIN_PER_SEC_PCT * dt
+      );
+    }
+
     if (this.hasCatenaryPhysics && this.wireModel) {
       if (command.reattachPoles) {
         console.log(
@@ -427,9 +468,14 @@ export class SimulationCore {
         );
       }
       const isDrawingCurrent =
-        this.leftPole.isOnWire() && this.rightPole.isOnWire() && command.throttle > 0.1;
+        this.leftPole.isOnWire() && this.rightPole.isOnWire() && command.throttle > 0;
       this.wireModel.updateSwitchApproaches(curr.vehicle.position, isDrawingCurrent);
 
+      // Автономный ход: штанги принудительно в 'stowed' (наш lowerRequested
+      // возвращает их вниз), reattach блокируется — findTrailingContact
+      // в этом режиме не вызывается.
+      const poleReattach = command.reattachPoles && !this.autonomousMode;
+      const poleLower = command.lowerPoles || this.autonomousMode;
       const leftRes = this.leftPole.step(
         dt,
         curr.vehicle.position,
@@ -437,8 +483,8 @@ export class SimulationCore {
         newForwardSpeed,
         curr.vehicle.linearVelocity.y,
         this.wireModel,
-        command.reattachPoles,
-        command.lowerPoles,
+        poleReattach,
+        poleLower,
         curr.poles[0],
         isDrawingCurrent
       );
@@ -449,8 +495,8 @@ export class SimulationCore {
         newForwardSpeed,
         curr.vehicle.linearVelocity.y,
         this.wireModel,
-        command.reattachPoles,
-        command.lowerPoles,
+        poleReattach,
+        poleLower,
         curr.poles[1],
         isDrawingCurrent
       );
@@ -580,6 +626,11 @@ export class SimulationCore {
     curr.vehicle.steerAngleRad = steerAngleRad;
     curr.vehicle.reverseGear = command.reverseGear;
     curr.vehicle.handbrakeActive = brakeOut.handbrakeActive;
+    // Автономный ход: тяга определяется зарядом виртуального аккумулятора,
+    // а не контактом штанг с КС (штанги в этом режиме убраны).
+    if (this.autonomousMode) {
+      this.drivetrain.setTractionPower(this.autonomousBatteryPct > 0);
+    }
     curr.vehicle.hasTractionPower = this.drivetrain.getTractionPower();
     curr.vehicle.motorTorqueNm = driveOut.motorTorqueNm;
     curr.vehicle.regenBrakeTorqueNm = driveOut.regenBrakeTorqueNm;
@@ -660,8 +711,11 @@ export class SimulationCore {
 
     this.stopsDoors.setAllDoorsOpen(Boolean(pose.initialDoorsOpen));
 
+    // Автономный ход: штанги всегда стартуют убранными (без контакта с КС).
     const nextPoleState =
-      this.hasCatenaryPhysics && !pose.polesStowed ? 'on_wire' : 'stowed';
+      this.hasCatenaryPhysics && !pose.polesStowed && !this.autonomousMode
+        ? 'on_wire'
+        : 'stowed';
     this.leftPole.resetState(nextPoleState);
     this.rightPole.resetState(nextPoleState);
 
@@ -682,7 +736,7 @@ export class SimulationCore {
         0,
         this.wireModel,
         false,
-        false,
+        this.autonomousMode,
         buf.poles[0],
         false
       );
@@ -694,17 +748,20 @@ export class SimulationCore {
         0,
         this.wireModel,
         false,
-        false,
+        this.autonomousMode,
         buf.poles[1],
         false
       );
       this.wireModel.copySwitchSnapshotsInto(buf.switches);
-      const hasPower = this.leftPole.isOnWire() && this.rightPole.isOnWire();
+      const hasPower = this.autonomousMode
+        ? this.autonomousBatteryPct > 0
+        : this.leftPole.isOnWire() && this.rightPole.isOnWire();
       this.drivetrain.setTractionPower(hasPower);
       buf.vehicle.hasTractionPower = hasPower;
     } else {
-      this.drivetrain.setTractionPower(false);
-      buf.vehicle.hasTractionPower = false;
+      const autoPower = this.autonomousMode && this.autonomousBatteryPct > 0;
+      this.drivetrain.setTractionPower(autoPower);
+      buf.vehicle.hasTractionPower = autoPower;
     }
 
     this.stopsDoors.step(

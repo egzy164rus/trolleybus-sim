@@ -118,6 +118,12 @@ export interface PolesConfig {
 export interface TrolleybusConfig {
   readonly id: string;
   readonly name: string;
+  /**
+   * Есть ли у троллейбуса режим автономного хода (Синара): тяга от
+   * виртуального аккумулятора, штанги убираются. Кнопка «Автономный ход»
+   * в HUD показывается только при true (по умолчанию скрыта).
+   */
+  readonly hasAutonomousMode?: boolean;
   readonly dimensions: TrolleybusDimensionsConfig;
   readonly mass: TrolleybusMassConfig;
   readonly wheels: readonly WheelConfig[];

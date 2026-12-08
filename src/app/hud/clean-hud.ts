@@ -13,6 +13,15 @@ export class CleanHud {
   private readonly poleLeft: HTMLElement;
   private readonly poleRight: HTMLElement;
   private lastKmh = -1;
+  /** Кнопка «Автономный ход»: скрыта, пока конфиг не даёт hasAutonomousMode. */
+  private readonly autoBtn: HTMLElement | null;
+  /** Шкала заряда виртуального аккумулятора: видна только в автономном ходе. */
+  private readonly batteryEl: HTMLElement | null;
+  private readonly batteryFill: HTMLElement | null;
+  private autoAvailable = false;
+  private autoActive = false;
+  private lastBatteryPct = -1;
+  private autonomousToggleCb: (() => void) | null = null;
 
   public constructor() {
     this.root = document.getElementById('clean-hud') as HTMLDivElement;
@@ -20,7 +29,57 @@ export class CleanHud {
     this.speedValue = this.root.querySelector('.hud-speed-value') as HTMLElement;
     this.poleLeft = this.root.querySelector('.pole-ind[data-side="left"]') as HTMLElement;
     this.poleRight = this.root.querySelector('.pole-ind[data-side="right"]') as HTMLElement;
+    this.autoBtn = this.root.querySelector('#hud-auto-btn');
+    this.batteryEl = this.root.querySelector('#hud-battery');
+    this.batteryFill = this.root.querySelector('#hud-battery-fill');
+    this.autoBtn?.addEventListener('click', () => {
+      this.autonomousToggleCb?.();
+    });
     // Видимостью управляет bootstrap: чистый HUD скрыт при ?debug=1.
+  }
+
+  /**
+   * Доступность режима автономного хода (конфиг hasAutonomousMode).
+   * Кнопка остаётся скрытой, пока available=false (все текущие модели).
+   */
+  public setAutonomousAvailable(available: boolean): void {
+    this.autoAvailable = available;
+    this.syncAutonomousVisibility();
+  }
+
+  /** Активен ли автономный ход сейчас (включает ярлык и шкалу заряда). */
+  public setAutonomousActive(active: boolean): void {
+    if (this.autoActive === active) return;
+    this.autoActive = active;
+    this.autoBtn?.classList.toggle('active', active);
+    this.syncAutonomousVisibility();
+  }
+
+  /** Заряд виртуального аккумулятора, % (перерисовка при изменении ≥1%). */
+  public setBatteryPct(pct: number): void {
+    const rounded = Math.max(0, Math.min(100, Math.round(pct)));
+    if (rounded === this.lastBatteryPct) return;
+    this.lastBatteryPct = rounded;
+    if (this.batteryFill) {
+      this.batteryFill.style.width = `${rounded}%`;
+      this.batteryFill.classList.toggle('low', rounded <= 20);
+    }
+    this.batteryEl?.setAttribute('title', `Аккумулятор: ${rounded}%`);
+  }
+
+  /** Колбэк нажатия «Автономный ход» (переключение режима в core). */
+  public onAutonomousToggle(cb: () => void): void {
+    this.autonomousToggleCb = cb;
+  }
+
+  private syncAutonomousVisibility(): void {
+    if (this.autoBtn) {
+      this.autoBtn.style.display = this.autoAvailable ? '' : 'none';
+    }
+    if (this.batteryEl) {
+      // Шкала заряда имеет смысл только в автономном ходе.
+      this.batteryEl.style.display = this.autoActive ? '' : 'none';
+    }
   }
 
   public setVisible(visible: boolean): void {
