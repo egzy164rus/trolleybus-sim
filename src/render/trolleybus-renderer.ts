@@ -890,6 +890,8 @@ export class TrolleybusRenderer {
     );
     // Светильники на опорах КС гаснут/горят вместе с уличными фонарями.
     this.catenaryVisual?.setNightFactor(this.streetLightSystem.getNightFactor());
+    // Блок2: окна домов зажигаются вместе с уличными фонарями.
+    this.tileManager?.setNightFactor(this.streetLightSystem.getNightFactor());
     this.depotRenderer.update(
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position

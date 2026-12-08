@@ -79,6 +79,86 @@ function wrapped(
   if (x > size - r && y > size - r) draw(x - size, y - size);
 }
 
+/**
+ * Блок2: normal-map из яркости исходного холста (Sobel + wrap по краям —
+ * бесшовность тайлинга сохраняется). Тёмное = впадина, светлое = выступ:
+ * асфальт/плиты/трава/крыша/кора получают рельеф без новых ассетов.
+ * Один проход box-blur перед Sobel сглаживает зерно, чтобы нормали не шумели.
+ * В Node/тестах (нет document) возвращает null.
+ */
+export function deriveNormalMap(
+  disposer: RenderDisposer,
+  srcTex: THREE.CanvasTexture,
+  strength = 1.2,
+  maxSize = 256
+): THREE.CanvasTexture | null {
+  // Работает и с null-текстурой (Node/тесты) и с null image.
+  const src = (srcTex?.image ?? undefined) as HTMLCanvasElement | undefined;
+  if (!src || typeof src.getContext !== 'function') return null;
+  const srcSize = src.width;
+  if (srcSize <= 0 || src.height !== srcSize) return null;
+  // Даунскейл (drawImage — быстрый C-путь): для дороги/тротуара/травы/крыши
+  // 256² хватает (3 см/тексель), а CPU-проход Sobel дешевле в 4 раза —
+  // старт сцены на iPhone не «замирает». Фасад просим в полном разрешении.
+  let readCanvas = src;
+  let size = srcSize;
+  if (srcSize > maxSize) {
+    const small = makeCanvas(maxSize);
+    if (!small) return null;
+    small.ctx.drawImage(src, 0, 0, maxSize, maxSize);
+    readCanvas = small.canvas;
+    size = maxSize;
+  }
+  const sctx = readCanvas.getContext('2d');
+  if (!sctx) return null;
+  const img = sctx.getImageData(0, 0, size, size);
+  const d = img.data;
+  const h = new Float32Array(size * size);
+  for (let i = 0; i < size * size; i++) {
+    const o = i * 4;
+    h[i] = (d[o]! * 0.299 + d[o + 1]! * 0.587 + d[o + 2]! * 0.114) / 255;
+  }
+  // Box-blur 3×3 с wrap.
+  const blur = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const ym = ((y - 1 + size) % size) * size;
+    const y0 = y * size;
+    const yp = ((y + 1) % size) * size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      blur[y0 + x] =
+        (h[ym + xm]! + h[ym + x]! + h[ym + xp]! +
+          h[y0 + xm]! + h[y0 + x]! + h[y0 + xp]! +
+          h[yp + xm]! + h[yp + x]! + h[yp + xp]!) / 9;
+    }
+  }
+  const out = makeCanvas(size);
+  if (!out) return null;
+  const octx = out.ctx;
+  const oimg = octx.createImageData(size, size);
+  const od = oimg.data;
+  for (let y = 0; y < size; y++) {
+    const ym = ((y - 1 + size) % size) * size;
+    const yp = ((y + 1) % size) * size;
+    const y0 = y * size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (blur[y0 + xp]! - blur[y0 + xm]!) * strength;
+      const dy = (blur[yp + x]! - blur[ym + x]!) * strength;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const o = (y0 + x) * 4;
+      od[o] = (-dx * inv * 0.5 + 0.5) * 255;
+      od[o + 1] = (dy * inv * 0.5 + 0.5) * 255;
+      od[o + 2] = (inv * 0.5 + 0.5) * 255;
+      od[o + 3] = 255;
+    }
+  }
+  octx.putImageData(oimg, 0, 0);
+  return finishTexture(disposer, out.canvas, false);
+}
+
 /** Мелкая крапинка (fillRect) с бесшовным дублированием. */
 function speck(
   ctx: CanvasRenderingContext2D,
@@ -325,16 +405,45 @@ export function createGrassTexture(disposer: RenderDisposer): THREE.CanvasTextur
 // Фасад (панельный дом)
 // ---------------------------------------------------------------------------
 
+/** Набор карт фасада (Блок2): цвет + рельеф + металл/шероховатость/ночной emissive окон. */
+export interface FacadeTextures {
+  readonly map: THREE.CanvasTexture;
+  readonly normalMap: THREE.CanvasTexture | null;
+  readonly metalnessMap: THREE.CanvasTexture;
+  readonly roughnessMap: THREE.CanvasTexture;
+  readonly emissiveMap: THREE.CanvasTexture;
+}
+
 /**
  * Панельный дом: бетон с швами панелей, окна3×3 м с рамами/стёклами,
  * подоконники и балконы. Холст512 =6 м (FACADE_TILE_M), оконная ячейка
  * 256 px =3 м → текстура не растягивается на больших стенах (UV в метрах).
+ *
+ * Блок2: параллельно рисуются маски окон —
+ *  metalnessMap: стёкла белые (металл → отражения env), бетон чёрный;
+ *  roughnessMap: бетон светлый (~0.9), стёкла тёмные (~0.15, гладкие);
+ *  emissiveMap: ~45% окон тёплым светом (ночью светятся через emissiveIntensity);
+ *  normalMap: Sobel из яркости (окна вдавлены, рамы выступают).
  */
-export function createFacadeTexture(disposer: RenderDisposer): THREE.CanvasTexture | null {
+export function createFacadeTexture(disposer: RenderDisposer): FacadeTextures | null {
   const c = makeCanvas(512);
   if (!c) return null;
   const { ctx } = c;
+  const metalC = makeCanvas(512);
+  const roughC = makeCanvas(512);
+  const emissiveC = makeCanvas(512);
+  if (!metalC || !roughC || !emissiveC) return null;
+  const mctx = metalC.ctx;
+  const rctx = roughC.ctx;
+  const ectx = emissiveC.ctx;
+  mctx.fillStyle = '#000000';
+  mctx.fillRect(0, 0, 512, 512);
+  rctx.fillStyle = '#e6e6e6';
+  rctx.fillRect(0, 0, 512, 512);
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, 512, 512);
   const rnd = mulberry32(0xface11ade);
+  const rndE = mulberry32(0x1a2b3c4d);
 
   // Бетонная база.
   ctx.fillStyle = '#c4baa9';
@@ -400,6 +509,19 @@ export function createFacadeTexture(disposer: RenderDisposer): THREE.CanvasTextu
       }
       ctx.fillRect(wx, wy, winW, winH);
 
+      // Блок2 — маски стекла: металл (отражение env), гладкая шероховатость.
+      mctx.fillStyle = '#f2f2f2';
+      mctx.fillRect(wx, wy, winW, winH);
+      rctx.fillStyle = '#262626';
+      rctx.fillRect(wx, wy, winW, winH);
+      // Ночной emissive: ~45% окон тёплые (отдельный ГПСЧ — не ломает
+      // детерминизм основного холста). Рамы/переплёт остаются тёмными.
+      if (rndE() > 0.55) {
+        const warm = rndE() > 0.3 ? '255,214,150' : '255,236,196';
+        ectx.fillStyle = `rgb(${warm})`;
+        ectx.fillRect(wx + 2, wy + 2, winW - 4, winH - 4);
+      }
+
       // Блик отражения (диагональ).
       ctx.fillStyle = 'rgba(214,230,244,0.16)';
       ctx.beginPath();
@@ -409,10 +531,19 @@ export function createFacadeTexture(disposer: RenderDisposer): THREE.CanvasTextu
       ctx.closePath();
       ctx.fill();
 
-      // Переплёт.
+      // Переплёт (на масках — неметаллическая крашеная рама).
       ctx.fillStyle = '#eae6dc';
       ctx.fillRect(wx + winW / 2 - 2, wy, 4, winH);
       ctx.fillRect(wx, wy + winH / 2 - 2, winW, 4);
+      mctx.fillStyle = '#000000';
+      mctx.fillRect(wx + winW / 2 - 2, wy, 4, winH);
+      mctx.fillRect(wx, wy + winH / 2 - 2, winW, 4);
+      rctx.fillStyle = '#d0d0d0';
+      rctx.fillRect(wx + winW / 2 - 2, wy, 4, winH);
+      rctx.fillRect(wx, wy + winH / 2 - 2, winW, 4);
+      ectx.fillStyle = '#000000';
+      ectx.fillRect(wx + winW / 2 - 2, wy, 4, winH);
+      ectx.fillRect(wx, wy + winH / 2 - 2, winW, 4);
 
       // Балкон (~35% ячеек): лента с ограждением под окном.
       if (rnd() > 0.65) {
@@ -435,7 +566,12 @@ export function createFacadeTexture(disposer: RenderDisposer): THREE.CanvasTextu
     }
   }
 
-  return finishTexture(disposer, c.canvas);
+  const map = finishTexture(disposer, c.canvas);
+  const metalnessMap = finishTexture(disposer, metalC.canvas, false);
+  const roughnessMap = finishTexture(disposer, roughC.canvas, false);
+  const emissiveMap = finishTexture(disposer, emissiveC.canvas);
+  const normalMap = deriveNormalMap(disposer, map, 1.6, 512);
+  return { map, normalMap, metalnessMap, roughnessMap, emissiveMap };
 }
 
 // ---------------------------------------------------------------------------

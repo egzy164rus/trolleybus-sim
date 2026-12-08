@@ -38,7 +38,8 @@ import {
   createGrassTexture,
   createLeafTexture,
   createPavingTexture,
-  createRoofTexture
+  createRoofTexture,
+  deriveNormalMap
 } from '../texture-factory';
 
 /**
@@ -79,6 +80,9 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
   // document нет → фабрики вернут null и материалы останутся на цвете-заглушке.
   // UV геометрии задаёт масштаб: дороги/тротуары — мировые/8 м (ROAD_UV_TILE_M),
   // газоны — /4, фасады — /6 (окно3×3), крыши — /2 (см. texture-factory).
+  // Блок2: normal maps выводятся из яркости тех же холстов (Sobel, wrap) —
+  // 0 дополнительных ассетов; bumpMap заменён normalMap (дешевле: 1 сэмпл
+  // вместо 3 у bump).
   const asphalt = createAsphaltTexture(disposer);
   const paving = createPavingTexture(disposer);
   const grass = createGrassTexture(disposer);
@@ -86,6 +90,13 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
   const roof = createRoofTexture(disposer);
   const bark = createBarkTexture(disposer);
   const leaf = createLeafTexture(disposer);
+  // Крупные поверхности — normal map 256² (даунскейл, дешевле в 4 раза);
+  // фасад — 512² (границы окон/рам) — см. deriveNormalMap.
+  const asphaltN = asphalt ? deriveNormalMap(disposer, asphalt, 1.0) : null;
+  const pavingN = paving ? deriveNormalMap(disposer, paving, 1.0) : null;
+  const grassN = grass ? deriveNormalMap(disposer, grass, 0.8) : null;
+  const roofN = roof ? deriveNormalMap(disposer, roof, 0.9) : null;
+  const barkN = bark ? deriveNormalMap(disposer, bark, 1.2) : null;
   return {
     road: disposer.track(
       new THREE.MeshStandardMaterial({
@@ -93,8 +104,8 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
         color: asphalt ? 0xffffff : 0x59626f,
         map: asphalt,
         roughnessMap: asphalt,
-        bumpMap: asphalt,
-        bumpScale: 0.22,
+        normalMap: asphaltN,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: asphalt ? 1.0 : 0.9,
         metalness: 0.04
         // Без polygonOffset: при малых углах chase-камеры сдвиг по наклону depth
@@ -116,8 +127,8 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
         color: paving ? 0xffffff : 0xd8d8d2,
         map: paving,
         roughnessMap: paving,
-        bumpMap: paving,
-        bumpScale: 0.12,
+        normalMap: pavingN,
+        normalScale: new THREE.Vector2(0.45, 0.45),
         roughness: paving ? 1.0 : 0.94,
         metalness: 0.02
       })
@@ -126,8 +137,8 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
       new THREE.MeshStandardMaterial({
         color: grass ? 0xffffff : 0xb9cf96,
         map: grass,
-        bumpMap: grass,
-        bumpScale: 0.15,
+        normalMap: grassN,
+        normalScale: new THREE.Vector2(0.5, 0.5),
         roughness: 0.96,
         metalness: 0
       })
@@ -135,14 +146,22 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
     fence: disposer.track(
       new THREE.MeshStandardMaterial({ color: 0x6b6257, roughness: 0.9, metalness: 0.05 })
     ),
+    // Блок2: стёкла окон — металл (metalnessMap) с гладкой шероховатостью
+    // (roughnessMap): днём отражают PMREM-окружение; ночью ~45% окон светятся
+    // (emissiveMap × emissiveIntensity, управляется TileManager.setNightFactor).
     wall: disposer.track(
       new THREE.MeshStandardMaterial({
         color: facade ? 0xffffff : 0xc9bcaa,
-        map: facade,
-        bumpMap: facade,
-        bumpScale: 0.06,
-        roughness: 0.9,
-        metalness: 0,
+        map: facade?.map ?? null,
+        normalMap: facade?.normalMap ?? null,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        metalnessMap: facade?.metalnessMap ?? null,
+        roughnessMap: facade?.roughnessMap ?? null,
+        roughness: facade ? 1.0 : 0.9,
+        metalness: facade ? 1.0 : 0,
+        emissiveMap: facade?.emissiveMap ?? null,
+        emissive: facade ? 0xffffff : 0x000000,
+        emissiveIntensity: 0,
         side: THREE.DoubleSide
       })
     ),
@@ -150,8 +169,8 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
       new THREE.MeshStandardMaterial({
         color: roof ? 0xffffff : 0x8a7f74,
         map: roof,
-        bumpMap: roof,
-        bumpScale: 0.25,
+        normalMap: roofN,
+        normalScale: new THREE.Vector2(0.8, 0.8),
         roughness: 0.95
       })
     ),
@@ -159,8 +178,8 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
       new THREE.MeshStandardMaterial({
         color: bark ? 0xffffff : 0x6d5340,
         map: bark,
-        bumpMap: bark,
-        bumpScale: 0.3,
+        normalMap: barkN,
+        normalScale: new THREE.Vector2(0.9, 0.9),
         roughness: 0.95,
         metalness: 0
       })

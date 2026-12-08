@@ -114,6 +114,7 @@ export class TileManager {
   private lastTz = Number.NaN;
   private lastOriginX = Number.NaN;
   private lastOriginZ = Number.NaN;
+  private lastNightFactor = Number.NaN;
 
   private idleResolvers: Array<() => void> = [];
 
@@ -154,6 +155,17 @@ export class TileManager {
   public async waitForIdle(): Promise<void> {
     if (this.activeLoads === 0 && this.queue.length === 0) return;
     await new Promise<void>((resolve) => this.idleResolvers.push(resolve));
+  }
+
+  /**
+   * Блок2: ночной фактор 0..1 → окна домов (emissiveMap фасада) разгораются.
+   * Общие материалы тайлов едины для всех тайлов — один вызов на кадр.
+   */
+  public setNightFactor(night: number): void {
+    const n = Math.max(0, Math.min(1, night));
+    if (n === this.lastNightFactor) return;
+    this.lastNightFactor = n;
+    this.materials.wall.emissiveIntensity = n * 1.15;
   }
 
   public getStats(): TileManagerStats {
