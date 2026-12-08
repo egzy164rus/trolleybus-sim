@@ -45,6 +45,11 @@ import {
 import { createGroundMesh, syncGroundOriginOffset } from './world/ground-mesh';
 import { OriginShiftManager } from './world/origin-shift';
 import { StaticCityChunkStreamer } from './world/static-city-chunks';
+import {
+  NewMapTrafficSystem,
+  type TrafficCorridorInput
+} from './world/newmap-traffic';
+import { PedestrianSystem, type SidewalkPathInput } from './world/pedestrian-system';
 import { TileManager, type TileManagerEvent, type TileManifest } from './world/tiles/tile-manager';
 import type { TileSource } from './world/tiles/tile-source';
 import type { TileData } from './world/tiles/tile-geometry';
@@ -85,6 +90,9 @@ export class TrolleybusRenderer {
   private readonly passengerRenderer: PassengerRenderer;
   private readonly trafficLightRenderer: TrafficLightRenderer;
   private readonly trafficVehicleRenderer: TrafficVehicleRenderer;
+  /** Блок4: трафик по коридорам core (новая карта) + пешеходы на тротуарах. */
+  private readonly newMapTraffic = new NewMapTrafficSystem();
+  private readonly pedestrianSystem: PedestrianSystem;
   private readonly wheelSplashSystem: WheelSplashSystem;
   private readonly depotRenderer: DepotUpgradeRenderer;
   private readonly environmentSystem: EnvironmentSystem;
@@ -286,6 +294,8 @@ export class TrolleybusRenderer {
     this.passengerRenderer = new PassengerRenderer(this.disposer);
     this.trafficLightRenderer = new TrafficLightRenderer(this.disposer);
     this.trafficVehicleRenderer = new TrafficVehicleRenderer(this.disposer);
+    this.pedestrianSystem = new PedestrianSystem(this.disposer);
+    this.scene.add(this.pedestrianSystem.group);
     this.wheelSplashSystem = new WheelSplashSystem(this.disposer);
     this.depotRenderer = new DepotUpgradeRenderer(this.disposer);
     this.scene.add(
@@ -709,7 +719,28 @@ export class TrolleybusRenderer {
   ): void {
     this.passengerRenderer.setFreeRoam(freeRoam);
     this.trafficLightRenderer.update(trafficLights);
-    this.trafficVehicleRenderer.update(trafficVehicles);
+    // Новая карта: машины ведёт NewMapTrafficSystem (update()), а не sim-трафик.
+    if (!this.newMapTraffic.isActive()) {
+      this.trafficVehicleRenderer.update(trafficVehicles);
+    }
+  }
+
+  /** Блок4: коридоры дорог из core.json — источник движения машин. */
+  public setTrafficCorridors(corridors: readonly TrafficCorridorInput[]): void {
+    this.newMapTraffic.setCorridors(corridors);
+  }
+
+  /** Блок4: тротуары из тайла (слой sidewalks) — маршруты пешеходов. */
+  public setTileSidewalkPaths(entries: readonly SidewalkPathInput[]): void {
+    this.pedestrianSystem.addSidewalkPaths(entries);
+  }
+
+  public getNewMapTraffic(): NewMapTrafficSystem {
+    return this.newMapTraffic;
+  }
+
+  public getPedestrianSystem(): PedestrianSystem {
+    return this.pedestrianSystem;
   }
 
   public getPassengerRenderer(): PassengerRenderer {
@@ -864,6 +895,12 @@ export class TrolleybusRenderer {
       // (empirically рисуются в кадре) — их сдвигаем отдельно через
       // shiftDebugPolylines при необходимости.
       this.catenaryVisual?.group.position.set(-ox, 0, -oz);
+      this.pedestrianSystem.group.position.set(-ox, 0, -oz);
+      // Блок4: трафик и пешеходы симулируются в мировых координатах.
+      if (this.newMapTraffic.isActive()) {
+        this.trafficVehicleRenderer.update(this.newMapTraffic.update(envDtSec, wx, wz));
+      }
+      this.pedestrianSystem.update(envDtSec, wx, wz);
     }
 
     const desiredFar =

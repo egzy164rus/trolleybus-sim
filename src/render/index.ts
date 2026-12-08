@@ -106,3 +106,5 @@ export { TrafficLightRenderer } from './world/traffic-light-renderer';
 export { TrafficVehicleRenderer } from './world/traffic-vehicle-renderer';
 export { WheelSplashSystem } from './world/wheel-splash-system';
 export { TrolleybusRenderer } from './trolleybus-renderer';
+export type { TrafficCorridorInput } from './world/newmap-traffic';
+export type { SidewalkPathInput } from './world/pedestrian-system';

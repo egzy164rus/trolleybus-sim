@@ -76,6 +76,8 @@ export class TrafficVehicleRenderer {
     this.bodyMesh.name = 'ai-traffic-bodies';
     this.bodyMesh.count = 0;
     this.bodyMesh.frustumCulled = false;
+    // Тень от корпуса (InstancedMesh — один draw в теневом проходе).
+    this.bodyMesh.castShadow = true;
 
     this.trimMesh = new THREE.InstancedMesh(trimGeo, trimMat, MAX_TRAFFIC_CARS);
     this.trimMesh.name = 'ai-traffic-trims';

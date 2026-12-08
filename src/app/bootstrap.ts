@@ -40,12 +40,30 @@ import {
   DerailToast,
   createTileSource,
   TrolleybusRenderer,
+  type TrafficCorridorInput,
+  type SidewalkPathInput,
   WearAudioPlayer,
   YandexDiskTileSource,
   yandexResourceUrl,
   YANDEX_PUBLIC_KEY,
   fetchWithTimeout
 } from '@render/index';
+
+/** Сдвиг полилинии вбок (off > 0 — вправо по ходу), углы сглажены усреднением. */
+function offsetPolyline(pts: readonly (readonly [number, number])[], off: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)]!;
+    const b = pts[Math.min(pts.length - 1, i + 1)]!;
+    let dx = b[0] - a[0];
+    let dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    out.push([pts[i]![0] - dz * off, pts[i]![1] + dx * off]);
+  }
+  return out;
+}
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
 import roadsideRaw from '../../configs/roadside.json';
@@ -212,6 +230,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let newMapTileSource: OfflineFirstTileSource | undefined;
   /** contact_polylines для отладочных линий поверх сцены (?debug=1). */
   let newMapContactPolylines: readonly CoreContactPolyline[] | undefined;
+  // Блок4: коридоры дорог → трафик InstancedMesh (общие полосы; транзитная
+  // полоса занята троллейбусом — см. NewMapTrafficSystem).
+  let newMapTrafficCorridors: TrafficCorridorInput[] = [];
 
   if (useNewMap) {
     // Старте новой карты: только core.json.gz (провода/маршруты), манифест
@@ -246,6 +267,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     wireGraphCfg = buildWireGraphFromCore(coreMap);
     catenaryCfg = wireGraphToCatenaryConfig(wireGraphCfg);
     newMapContactPolylines = coreMap.contact_polylines;
+    newMapTrafficCorridors = coreMap.road_corridors.map((r) => ({
+      x1: r.x1,
+      z1: r.z1,
+      x2: r.x2,
+      z2: r.z2,
+      laneWidthM: r.lane_width_m ?? 3.5,
+      twoWay: (r as { osm_oneway?: string }).osm_oneway !== 'yes'
+    }));
     // Диагностика контактной сети (?map=new): видно в консоли Safari/DevTools.
     console.log(
       `[newmap] wireGraph edges: ${wireGraphCfg.edges.length} | catenary segments: ${catenaryCfg.segments.length}` +
@@ -445,6 +474,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     if (roadWidthIndex) renderer.refreshCatenaryMasts(roadWidthIndex.widthAt);
     // Демо-фонари вдоль X=0 для newmap неверны — ждём точки из тайлов.
     renderer.setTileStreetLamps([]);
+    renderer.setTrafficCorridors(newMapTrafficCorridors);
   }
   // ?map=new&debug=1: магента-линии contact_polylines поверх сцены —
   // видно, где фактически проходит контактная сеть.
@@ -495,6 +525,42 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     }
     renderer.setTileStreetLamps(tileLampEntries);
   };
+  // Блок4: маршруты пешеходов — обочины дорог тайла. Слой sidewalks почти
+  // целиком состоит из «sidewalk_buffer» (подложка под асфальтом, линии лежат
+  // на осях дорог), поэтому пешеходы ходят вдоль дорог на расстоянии
+  // ширина/2 + 1.2 м (по покрытию/бордюру). Для выделенной проезжей части
+  // (centerline_offset_m ≠ 0) берём только внешнюю сторону.
+  const collectTileWalkways = (tile: ReturnType<typeof parseTile>): void => {
+    const roads = tile.layers['roads'];
+    if (!Array.isArray(roads) || roads.length === 0) return;
+    const entries: SidewalkPathInput[] = [];
+    for (const raw of roads) {
+      const g = (raw as { geometry?: { type?: string; coordinates?: unknown } }).geometry;
+      if (!g || g.type !== 'LineString' || !Array.isArray(g.coordinates)) continue;
+      const style = (raw as { style?: { width_m?: unknown } }).style;
+      const styleW = style?.width_m;
+      const widthM = typeof styleW === 'number' && styleW > 2 ? styleW : 7;
+      const pts: Array<[number, number]> = [];
+      for (const c of g.coordinates as number[][]) {
+        const x = c[0];
+        const z = c[1];
+        if (x !== undefined && z !== undefined && Number.isFinite(x) && Number.isFinite(z)) {
+          const last = pts[pts.length - 1];
+          if (last && Math.hypot(last[0] - x, last[1] - z) < 1) continue;
+          pts.push([x, z]);
+        }
+      }
+      if (pts.length < 2) continue;
+      const centerOffset = (raw as { centerline_offset_m?: unknown }).centerline_offset_m;
+      const sides =
+        typeof centerOffset === 'number' && centerOffset !== 0 ? [centerOffset > 0 ? 1 : -1] : [1, -1];
+      const id = String((raw as { id?: unknown }).id ?? `${pts[0]![0]},${pts[0]![1]}`);
+      for (const side of sides) {
+        entries.push({ id: `${id}:${side > 0 ? 'R' : 'L'}`, points: offsetPolyline(pts, (widthM / 2 + 1.2) * side) });
+      }
+    }
+    if (entries.length > 0) renderer.setTileSidewalkPaths(entries);
+  };
 
   if (newMapManifest) {
     // Стриминг тайлов: общий офлайн-first источник (кэш → локальный ./tiles → Яндекс.Диск)
@@ -506,6 +572,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         try {
           roadWidthIndex?.addTileRoads(tile);
           collectTileStreetLamps(tile);
+          collectTileWalkways(tile);
         } catch (err) {
           console.warn('[newmap] сбой обработки тайла в хуке:', err);
         }
