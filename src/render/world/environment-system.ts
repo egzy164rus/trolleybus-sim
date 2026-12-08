@@ -304,9 +304,11 @@ export class EnvironmentSystem {
     const sunElev = Math.sin(angle); // +1 полдень (0.25), 0 закат/рассвет (0.5 / 0.0), -1 полночь (0.75)
     const sunCos = Math.cos(angle);
     const dayFactor = sunElevToDayFactor(sunElev);
-    // Блок1: IBL-окружение (PMREM) ярко светит днём и почти гаснет ночью —
-    // иначе «комнатный» env светил бы в темноте и портил ночь.
-    this.scene.environmentIntensity = lerp(0.15, 1, dayFactor);
+    // Блок1: IBL-окружение (PMREM) светит днём умеренно и почти гаснет ночью —
+    // иначе «комнатный» env светил бы в темноте и портил ночь. Дневной потолок
+    // 0.42 (вместо 1.0): env+hemi заливали тени вровень с грунтом — A/B
+    // дифф фиксировал тени, но в кадре они были неотличимы от освещённого.
+    this.scene.environmentIntensity = lerp(0.15, 0.42, dayFactor);
     const twilightFactor = Math.exp(-Math.pow((sunElev - 0.05) / 0.22, 2));
     this.currentDayFactor = dayFactor;
 
@@ -334,11 +336,11 @@ export class EnvironmentSystem {
     // 4. Плавная интерполяция света (sun + hemi) и цвета фона/тумана
     this.sun.color.copy(this.nightSunColor).lerp(this.daySunColor, dayFactor);
     this.sun.color.lerp(this.sunsetSunColor, twilightFactor * 0.65);
-    this.sun.intensity = lerp(0.24, 2.2, dayFactor) * (1 - this.rainIntensity * 0.48);
+    this.sun.intensity = lerp(0.24, 3.1, dayFactor) * (1 - this.rainIntensity * 0.48);
 
     this.hemi.color.copy(this.nightHemiSky).lerp(this.dayHemiSky, dayFactor);
     this.hemi.groundColor.copy(this.nightHemiGround).lerp(this.dayHemiGround, dayFactor);
-    this.hemi.intensity = lerp(0.32, 1.15, dayFactor) * (1 - this.rainIntensity * 0.24);
+    this.hemi.intensity = lerp(0.32, 0.45, dayFactor) * (1 - this.rainIntensity * 0.24);
 
     this.skyColorScratch.copy(this.nightBgColor).lerp(this.dayBgColor, dayFactor);
     this.skyColorScratch.lerp(this.sunsetBgColor, twilightFactor * 0.55);
