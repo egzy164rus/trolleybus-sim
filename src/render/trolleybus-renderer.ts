@@ -50,6 +50,7 @@ import {
   type TrafficCorridorInput
 } from './world/newmap-traffic';
 import { PedestrianSystem, type SidewalkPathInput } from './world/pedestrian-system';
+import { PostFx, resolvePostFxTier } from './backend/post-fx';
 import { TileManager, type TileManagerEvent, type TileManifest } from './world/tiles/tile-manager';
 import type { TileSource } from './world/tiles/tile-source';
 import type { TileData } from './world/tiles/tile-geometry';
@@ -93,6 +94,8 @@ export class TrolleybusRenderer {
   /** Блок4: трафик по коридорам core (новая карта) + пешеходы на тротуарах. */
   private readonly newMapTraffic = new NewMapTrafficSystem();
   private readonly pedestrianSystem: PedestrianSystem;
+  /** Блок5: пост-обработка основной камеры (SMAA + Bloom + Output). */
+  private postFx: PostFx | null = null;
   private readonly wheelSplashSystem: WheelSplashSystem;
   private readonly depotRenderer: DepotUpgradeRenderer;
   private readonly environmentSystem: EnvironmentSystem;
@@ -152,6 +155,23 @@ export class TrolleybusRenderer {
     }
     this.shadowsEnabled = this.shadowProfile.enabled;
     this.groundY = simSettings.groundY;
+    // Блок5: пост-обработка (SMAA + Bloom + OutputPass). На мобильном тире
+    // (pointer: coarse) — только MSAA-мишень, см. resolvePostFxTier. В
+    // headless-тестах renderer — мок без getSize/getPixelRatio → без PostFx.
+    if (
+      this.renderer &&
+      simSettings.graphics?.postFx !== false &&
+      typeof this.renderer.getSize === 'function' &&
+      typeof this.renderer.getPixelRatio === 'function'
+    ) {
+      this.postFx = new PostFx(
+        this.renderer,
+        this.scene,
+        this.camera,
+        resolvePostFxTier(this.shadowProfile.isMobileCoarse),
+        this.disposer
+      );
+    }
 
     // Процедурное дневное небо (Sky) в пределах camera.far
     this.sky = new Sky();
@@ -849,6 +869,12 @@ export class TrolleybusRenderer {
     this.camera.aspect = safeW / safeH;
     this.camera.updateProjectionMatrix();
     this.renderer?.setSize(safeW, safeH, false);
+    this.postFx?.setSize(safeW, safeH);
+  }
+
+  /** Блок5: доступ к пост-обработке (тесты/диагностика). */
+  public getPostFx(): PostFx | null {
+    return this.postFx;
   }
 
   /**
@@ -926,9 +952,12 @@ export class TrolleybusRenderer {
       this.vehicleVisual.chassisGroup.position
     );
     // Светильники на опорах КС гаснут/горят вместе с уличными фонарями.
-    this.catenaryVisual?.setNightFactor(this.streetLightSystem.getNightFactor());
+    const nightFactor = this.streetLightSystem.getNightFactor();
+    this.catenaryVisual?.setNightFactor(nightFactor);
     // Блок2: окна домов зажигаются вместе с уличными фонарями.
-    this.tileManager?.setNightFactor(this.streetLightSystem.getNightFactor());
+    this.tileManager?.setNightFactor(nightFactor);
+    // Блок5: ночью Bloom ярче (фонари/окна), днём — едва заметен.
+    this.postFx?.setNightFactor(nightFactor);
     this.depotRenderer.update(
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position
@@ -1026,7 +1055,11 @@ export class TrolleybusRenderer {
     }
 
     if (!this.mirrorsEnabled) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.postFx) {
+        this.postFx.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
       return;
     }
 
@@ -1041,7 +1074,11 @@ export class TrolleybusRenderer {
 
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, viewW, viewH);
-    this.renderer.render(this.scene, this.camera);
+    if (this.postFx) {
+      this.postFx.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     const isNarrow = viewW < 640;
     const mw = isNarrow ? 84 : 108;
@@ -1206,6 +1243,8 @@ export class TrolleybusRenderer {
     this.vehicleVisual.dispose();
     this.chunkStreamer?.dispose();
     this.tileManager?.dispose();
+    this.postFx?.dispose();
+    this.postFx = null;
     this.disposer.disposeAll();
     this.renderer?.dispose();
   }

@@ -119,6 +119,9 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
       if (graphics['staticCity'] !== undefined && typeof graphics['staticCity'] !== 'boolean') {
         issues.push('graphics.staticCity должен быть boolean');
       }
+      if (graphics['postFx'] !== undefined && typeof graphics['postFx'] !== 'boolean') {
+        issues.push('graphics.postFx должен быть boolean');
+      }
       if (graphics['chunkRadius'] !== undefined) {
         const cr = graphics['chunkRadius'];
         if (typeof cr !== 'number' || !Number.isInteger(cr) || cr < 1 || cr > 5) {

@@ -38,6 +38,8 @@ export interface GraphicsSettingsConfig {
   readonly cityRoads?: boolean;
   readonly cityDetails?: boolean;
   readonly staticCity?: boolean;
+  /** Блок5: пост-обработка (SMAA + Bloom на десктопе, MSAA на мобильном). По умолчанию true. */
+  readonly postFx?: boolean;
   readonly chunkRadius?: number;
   readonly roadsideBudget?: RoadsideBudgetConfig;
 }
