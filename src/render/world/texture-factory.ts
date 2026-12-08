@@ -528,8 +528,9 @@ export function createBarkTexture(disposer: RenderDisposer): THREE.CanvasTexture
 }
 
 /**
- * Листва кроны: кляксы-листовые кластеры в зелёной палитре с просветами.
- * Холст256, UV сферы масштабируются ×3 в tile-geometry.
+ * Листва для Cross-Billboard (Блок3): силуэт кроны на ПРОЗРАЧНОМ фоне —
+ * материал рендерится с alphaTest, свет и тени проходят сквозь просветы.
+ * Холст256 = вся плоскость кроны (UV плоскости 0..1, без тайлинга).
  */
 export function createLeafTexture(disposer: RenderDisposer): THREE.CanvasTexture | null {
   const c = makeCanvas(256);
@@ -537,32 +538,41 @@ export function createLeafTexture(disposer: RenderDisposer): THREE.CanvasTexture
   const { ctx } = c;
   const rnd = mulberry32(0x1eaf011);
 
-  ctx.fillStyle = '#3d7a33';
-  ctx.fillRect(0, 0, 256, 256);
+  const greens = ['#4f9a3f', '#356b2c', '#56a847', '#468a3a', '#2f5f28', '#63b350'];
+  const blob = (x: number, y: number, r: number, col: string): void => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
 
-  // Кластеры листвы.
-  const greens = ['#4f9a3f', '#356b2c', '#56a847', '#468a3a', '#2f5f28'];
-  for (let i = 0; i < 320; i++) {
-    const x = rnd() * 256;
-    const y = rnd() * 256;
-    const r = 4 + rnd() * 13;
-    const col = greens[Math.floor(rnd() * greens.length)]!;
-    wrapped(256, x, y, r, (px, py) => {
-      ctx.fillStyle = col;
-      ctx.globalAlpha = 0.45 + rnd() * 0.4;
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    });
+  // Силуэт: крупные перекрывающиеся кластеры, плотнее к центру —
+  // рваные края чисто отсечёт alphaTest (0.45).
+  for (let i = 0; i < 140; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = Math.sqrt(rnd()) * 94;
+    const x = 128 + Math.cos(ang) * rad;
+    const y = 128 + Math.sin(ang) * rad * 0.94;
+    blob(x, y, 15 + rnd() * 30, greens[Math.floor(rnd() * greens.length)]!);
   }
-  // Просветы-тени.
-  for (let i = 0; i < 500; i++) {
-    speck(ctx, 256, rnd() * 256, rnd() * 256, 2, 2, 'rgba(24,46,22,0.55)');
+  // Мелкие листья-крапины: фактура внутри силуэта.
+  for (let i = 0; i < 240; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = Math.sqrt(rnd()) * 112;
+    const x = 128 + Math.cos(ang) * rad;
+    const y = 128 + Math.sin(ang) * rad;
+    blob(x, y, 3 + rnd() * 7, rnd() > 0.5 ? '#2c5a26' : '#6cc25a');
   }
-  // Солнечные блики на верхних листиках.
-  for (let i = 0; i < 340; i++) {
-    speck(ctx, 256, rnd() * 256, rnd() * 256, 1, 1, 'rgba(150,204,110,0.7)');
+  // Тени-просветы и солнечные блики.
+  for (let i = 0; i < 130; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = Math.sqrt(rnd()) * 104;
+    blob(
+      128 + Math.cos(ang) * rad,
+      128 + Math.sin(ang) * rad,
+      4 + rnd() * 9,
+      rnd() > 0.45 ? 'rgba(24,46,22,0.85)' : 'rgba(150,204,110,0.9)'
+    );
   }
 
   return finishTexture(disposer, c.canvas);

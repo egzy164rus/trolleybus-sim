@@ -63,6 +63,14 @@ export interface TileMaterials {
   readonly crown: THREE.MeshStandardMaterial;
   readonly stopPole: THREE.MeshStandardMaterial;
   readonly stopSign: THREE.MeshBasicMaterial;
+  /** Блок3: каркас павильонов остановок (тёмный металл). */
+  readonly shelterFrame: THREE.MeshStandardMaterial;
+  /** Блок3: стеклянные панели павильонов. */
+  readonly shelterGlass: THREE.MeshStandardMaterial;
+  /** Блок3: скамейки (дерево). */
+  readonly bench: THREE.MeshStandardMaterial;
+  /** Блок3: таблички дорожных знаков (цвет — vertex colors). */
+  readonly signPlate: THREE.MeshStandardMaterial;
 }
 
 /** Общие материалы тайлов (создаются один раз на TileManager, освобождаются им же). */
@@ -164,13 +172,42 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
         bumpMap: leaf,
         bumpScale: 0.4,
         roughness: 0.95,
-        metalness: 0
+        metalness: 0,
+        // Блок3: текстура кроны с прозрачным фоном — просветы листвы
+        // пропускают свет (и тени рисуются «дырчатым» силуэтом).
+        alphaTest: 0.45,
+        side: THREE.DoubleSide
       })
     ),
     stopPole: disposer.track(
       new THREE.MeshStandardMaterial({ color: 0x3d4450, roughness: 0.6, metalness: 0.4 })
     ),
-    stopSign: disposer.track(new THREE.MeshBasicMaterial({ color: 0x2f6fd4 }))
+    stopSign: disposer.track(new THREE.MeshBasicMaterial({ color: 0x2f6fd4 })),
+    // Блок3: павильоны остановок — каркас, стекло, скамейка; знаки — vertex colors.
+    shelterFrame: disposer.track(
+      new THREE.MeshStandardMaterial({ color: 0x565c66, roughness: 0.55, metalness: 0.55 })
+    ),
+    shelterGlass: disposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xbcd6e8,
+        transparent: true,
+        opacity: 0.28,
+        roughness: 0.1,
+        metalness: 0.1,
+        side: THREE.DoubleSide
+      })
+    ),
+    bench: disposer.track(
+      new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.8, metalness: 0 })
+    ),
+    signPlate: disposer.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.5,
+        metalness: 0,
+        vertexColors: true
+      })
+    )
   };
 }
 
@@ -201,6 +238,81 @@ function pointCoord(f: Feat): number[] | null {
 
 function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/**
+ * Направление «от точки к ближайшей точке ломаной» (к проезжей части) —
+ * для ориентации павильонов и знаков на остановках (Блок3).
+ * Если точка почти на оси дороги — перпендикуляр к касательной.
+ */
+function pathFacing(
+  path: readonly number[][],
+  px: number,
+  pz: number
+): { fx: number; fz: number } | null {
+  let bestD = Infinity;
+  let bx = 0;
+  let bz = 0;
+  let tx = 0;
+  let tz = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1]!;
+    const b = path[i]!;
+    const ax = a[0]!;
+    const az = a[1]!;
+    const dx = b[0]! - ax;
+    const dz = b[1]! - az;
+    const l2 = dx * dx + dz * dz;
+    if (l2 < 1e-9) continue;
+    let t = ((px - ax) * dx + (pz - az) * dz) / l2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = ax + dx * t;
+    const qz = az + dz * t;
+    const d = (qx - px) * (qx - px) + (qz - pz) * (qz - pz);
+    if (d < bestD) {
+      bestD = d;
+      bx = qx;
+      bz = qz;
+      const il = 1 / Math.sqrt(l2);
+      tx = dx * il;
+      tz = dz * il;
+    }
+  }
+  if (bestD === Infinity) return null;
+  const fx = bx - px;
+  const fz = bz - pz;
+  const len = Math.sqrt(fx * fx + fz * fz);
+  if (len < 0.3) return { fx: -tz, fz: tx };
+  return { fx: fx / len, fz: fz / len };
+}
+
+/** Бокс с вершинным цветом (знаки): цвет в атрибуте, материал один на все. */
+function appendColoredBox(
+  target: THREE.BufferGeometry[],
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  yawRad: number,
+  color: THREE.Color
+): void {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (yawRad !== 0) g.rotateY(yawRad);
+  g.translate(x, y, z);
+  const nonIdx = g.index ? g.toNonIndexed() : g;
+  if (nonIdx !== g) g.dispose();
+  nonIdx.deleteAttribute('uv');
+  const pos = nonIdx.getAttribute('position');
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    colors[i * 3] = color.r;
+    colors[i * 3 + 1] = color.g;
+    colors[i * 3 + 2] = color.b;
+  }
+  nonIdx.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  target.push(nonIdx);
 }
 
 /** Стиль ленты: ширина из style.width_m / width_m / w_m. */
@@ -365,6 +477,11 @@ export function buildTileGroup(
   const crownGeos: THREE.BufferGeometry[] = [];
   const stopPoleGeos: THREE.BufferGeometry[] = [];
   const stopSignGeos: THREE.BufferGeometry[] = [];
+  // Блок3: павильоны остановок, скамейки, таблички дорожных знаков.
+  const shelterFrameGeos: THREE.BufferGeometry[] = [];
+  const shelterGlassGeos: THREE.BufferGeometry[] = [];
+  const benchGeos: THREE.BufferGeometry[] = [];
+  const signPlateGeos: THREE.BufferGeometry[] = [];
 
   const lx = (wx: number): number => wx - cx;
   const lz = (wz: number): number => wz - cz;
@@ -379,9 +496,16 @@ export function buildTileGroup(
   const Y_FENCE = groundY + 0.03;
 
   // --- Дороги, тротуары, пути, разметка, зебры ---
+  // Локальные ломаные дорог по id — для ориентации павильонов/знаков к проезжей.
+  const roadPaths = new Map<string, number[][]>();
   for (const f of layer(tile, 'roads')) {
     const c = lineCoords(f);
-    if (c) emitPolyline(roadGeos, c.map((p) => [lx(p[0]!), lz(p[1]!)]), stripWidth(f, 7), Y_ROAD, cx, cz);
+    if (c) {
+      const local = c.map((p) => [lx(p[0]!), lz(p[1]!)]);
+      emitPolyline(roadGeos, local, stripWidth(f, 7), Y_ROAD, cx, cz);
+      const rid = f['id'];
+      if (typeof rid === 'string') roadPaths.set(rid, local);
+    }
   }
   for (const f of layer(tile, 'road_polylines')) {
     const c = lineCoords(f);
@@ -479,14 +603,26 @@ export function buildTileGroup(
     scaleUv(nt, 2, 2);
     trunkGeos.push(nt);
 
-    const crown = new THREE.SphereGeometry(r, 7, 5);
-    crown.scale(1, 0.8, 1);
-    crown.translate(lx(p[0]!), groundY + trunkH + r * 0.55, lz(p[1]!));
-    const nc = crown.index ? crown.toNonIndexed() : crown;
-    if (nc !== crown) crown.dispose();
-    // Сфера: родной UV ×3 — листовые кластеры не растягиваются на больших кронах.
-    scaleUv(nc, 3, 3);
-    crownGeos.push(nc);
+    // Крона — Cross-Billboard (Блок3): две пересекающиеся плоскости
+    // с альфа-текстурой кроны. Дешевле сферы (2 плоскости vs ~70 граней),
+    // силуэт живее, тени и свет проходят сквозь просветы (alphaTest).
+    const bw = r * 2;
+    const bh = r * 1.7;
+    const cy = groundY + trunkH + r * 0.85;
+    const bp1 = new THREE.PlaneGeometry(bw, bh);
+    bp1.translate(lx(p[0]!), cy, lz(p[1]!));
+    const bp2 = new THREE.PlaneGeometry(bw, bh);
+    bp2.rotateY(Math.PI / 2);
+    bp2.translate(lx(p[0]!), cy, lz(p[1]!));
+    const nb = mergeGeometries([bp1, bp2], false);
+    bp1.dispose();
+    bp2.dispose();
+    if (nb) {
+      // UV плоскости 0..1 — текстура кроны заполняет плоскость целиком.
+      const nc = nb.index ? nb.toNonIndexed() : nb;
+      if (nc !== nb) nb.dispose();
+      crownGeos.push(nc);
+    }
   }
 
   // --- Остановки: столб + табличка ---
@@ -502,6 +638,74 @@ export function buildTileGroup(
     np.deleteAttribute('uv');
     stopPoleGeos.push(np);
     appendBoxPart(stopSignGeos, 0.6, 0.45, 0.06, px, groundY + 3.1, pz);
+
+    // Блок3: павильон (shelter=yes) и скамейка (bench=yes) из данных тайла,
+    // развёрнуты лицом к дороге по nearest_road_id.
+    const tags = (f.tags ?? {}) as Record<string, unknown>;
+    const wantShelter = tags['shelter'] === 'yes';
+    const wantBench = tags['bench'] === 'yes';
+    if (!wantShelter && !wantBench) continue;
+    const roadId = typeof f['nearest_road_id'] === 'string' ? f['nearest_road_id'] : null;
+    const path = roadId ? roadPaths.get(roadId) : undefined;
+    const face = path ? pathFacing(path, px, pz) : null;
+    // Локальный −Z смотрит «к дороге» (конвенция forward = −Z).
+    const yaw = face ? Math.atan2(-face.fx, -face.fz) : 0;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const wx = (ox: number, oz: number): number => px + ox * cos + oz * sin;
+    const wz = (ox: number, oz: number): number => pz - ox * sin + oz * cos;
+
+    if (wantShelter) {
+      // Стойки + крыша (каркас), задняя и боковые стекла; +Z — от дороги.
+      appendBoxPart(
+        shelterFrameGeos, 0.07, 1.95, 0.07, wx(-0.97, -0.6), groundY + 0.98, wz(-0.97, -0.6), yaw
+      );
+      appendBoxPart(
+        shelterFrameGeos, 0.07, 1.95, 0.07, wx(0.97, -0.6), groundY + 0.98, wz(0.97, -0.6), yaw
+      );
+      appendBoxPart(shelterFrameGeos, 2.0, 0.09, 1.35, wx(0, 0.05), groundY + 1.98, wz(0, 0.05), yaw);
+      appendBoxPart(shelterGlassGeos, 1.9, 1.7, 0.05, wx(0, 0.62), groundY + 1.0, wz(0, 0.62), yaw);
+      appendBoxPart(
+        shelterGlassGeos, 0.05, 1.7, 0.75, wx(-0.97, 0.28), groundY + 1.0, wz(-0.97, 0.28), yaw
+      );
+      appendBoxPart(
+        shelterGlassGeos, 0.05, 1.7, 0.75, wx(0.97, 0.28), groundY + 1.0, wz(0.97, 0.28), yaw
+      );
+    }
+    if (wantBench) {
+      // Скамейка лицом к дороге: спинка со стороны +Z (от дороги).
+      appendBoxPart(benchGeos, 1.5, 0.07, 0.4, wx(0, 0.45), groundY + 0.44, wz(0, 0.45), yaw);
+      appendBoxPart(benchGeos, 1.5, 0.5, 0.06, wx(0, 0.63), groundY + 0.72, wz(0, 0.63), yaw);
+      appendBoxPart(
+        shelterFrameGeos, 0.06, 0.4, 0.36, wx(-0.6, 0.45), groundY + 0.2, wz(-0.6, 0.45), yaw
+      );
+      appendBoxPart(
+        shelterFrameGeos, 0.06, 0.4, 0.36, wx(0.6, 0.45), groundY + 0.2, wz(0.6, 0.45), yaw
+      );
+    }
+  }
+
+  // --- Дорожные знаки (Блок3): столб + табличка в цвет style.color ---
+  for (const f of layer(tile, 'traffic_signs')) {
+    const p = pointCoord(f);
+    if (!p) continue;
+    const px = lx(p[0]!);
+    const pz = lz(p[1]!);
+    const pole = new THREE.CylinderGeometry(0.04, 0.04, 2.3, 6);
+    pole.translate(px, groundY + 1.15, pz);
+    const np = pole.index ? pole.toNonIndexed() : pole;
+    if (np !== pole) pole.dispose();
+    np.deleteAttribute('uv');
+    stopPoleGeos.push(np);
+    const roadId = typeof f['nearest_road_id'] === 'string' ? f['nearest_road_id'] : null;
+    const path = roadId ? roadPaths.get(roadId) : undefined;
+    const face = path ? pathFacing(path, px, pz) : null;
+    const yaw = face ? Math.atan2(-face.fx, -face.fz) : 0;
+    const style = f.style as Record<string, unknown> | undefined;
+    const hex = typeof style?.color === 'string' ? style.color : '#c03030';
+    const col = new THREE.Color();
+    col.setStyle(hex);
+    appendColoredBox(signPlateGeos, 0.5, 0.5, 0.05, px, groundY + 2.0, pz, yaw, col);
   }
 
   addMergedMesh(group, disposer, roadGeos, materials.road, 'tile-roads', { receive: true });
@@ -532,6 +736,15 @@ export function buildTileGroup(
     cast: true
   });
   addMergedMesh(group, disposer, stopSignGeos, materials.stopSign, 'tile-stop-signs');
+  // Блок3: павильоны, скамейки, дорожные знаки.
+  addMergedMesh(group, disposer, shelterFrameGeos, materials.shelterFrame, 'tile-shelter-frames', {
+    cast: true
+  });
+  addMergedMesh(group, disposer, shelterGlassGeos, materials.shelterGlass, 'tile-shelter-glass', {
+    receive: true
+  });
+  addMergedMesh(group, disposer, benchGeos, materials.bench, 'tile-benches', { cast: true });
+  addMergedMesh(group, disposer, signPlateGeos, materials.signPlate, 'tile-sign-plates');
 
   return { group, disposer };
 }

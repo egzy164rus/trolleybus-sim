@@ -888,6 +888,8 @@ export class TrolleybusRenderer {
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position
     );
+    // Светильники на опорах КС гаснут/горят вместе с уличными фонарями.
+    this.catenaryVisual?.setNightFactor(this.streetLightSystem.getNightFactor());
     this.depotRenderer.update(
       this.environmentSystem.getDayFactor(),
       this.vehicleVisual.chassisGroup.position

@@ -14,6 +14,8 @@ export interface CatenaryVisual {
    * тайлы). Вызывается при старте и по мере загрузки тайлов.
    */
   refreshMasts(widthAt: (x: number, z: number) => number): void;
+  /** Ночь0..1: светильники на опорах КС (эмиссия) — синхронно с фонарями улиц. */
+  setNightFactor(night: number): void;
 }
 
 /** Дефолтная ширина полотна, пока нет данных (м). */
@@ -420,6 +422,8 @@ export function createCatenaryMesh(
   const rightWireTransforms: WireInstanceTransform[] = [];
   const shadowGeometries: THREE.BufferGeometry[] = [];
   const mastTransforms: Array<{ x: number; y: number; z: number; height: number }> = [];
+  /** Светильники на опорах (Блок3): головка luminaires чуть в сторону проезжей. */
+  const lampTransforms: Array<{ x: number; y: number; z: number; yaw: number }> = [];
   const armTransforms: Array<{ x: number; y: number; z: number; yaw: number; length: number }> = [];
   const mastAnchors: MastAnchor[] = [];
   const isCityScale = catenaryCfg.segments.length > 20;
@@ -565,6 +569,7 @@ export function createCatenaryMesh(
   const placeMasts = (widthAt: (x: number, z: number) => number): void => {
     mastTransforms.length = 0;
     armTransforms.length = 0;
+    lampTransforms.length = 0;
     for (const a of mastAnchors) {
       const offset = widthAt(a.axisX, a.axisZ) * 0.5 + MAST_ROAD_OFFSET_M;
       const px = a.axisX + a.rightX * offset;
@@ -572,6 +577,14 @@ export function createCatenaryMesh(
       if (hasNearbyMast(px, pz)) continue;
 
       mastTransforms.push({ x: px, y: a.mastHeight * 0.5, z: pz, height: a.mastHeight });
+      // Светильник: головка у верха опоры, подана в сторону проезжей части
+      // (mast стоит на rightX-смещении от оси → дорога в сторону −right).
+      lampTransforms.push({
+        x: px - a.rightX * 0.62,
+        y: a.mastHeight - 0.28,
+        z: pz - a.rightZ * 0.62,
+        yaw: a.armYaw
+      });
 
       const twoPiOverP = a.zigPer > 0 ? (Math.PI * 2) / a.zigPer : 0;
       const zigShift =
@@ -791,6 +804,17 @@ export function createCatenaryMesh(
   const mastCapacity = mastAnchors.length;
   let mastsMesh: THREE.InstancedMesh | null = null;
   let armsMesh: THREE.InstancedMesh | null = null;
+  let lampsMesh: THREE.InstancedMesh | null = null;
+  // Светильники КС: днём тёмный корпус, ночью — тёплая эмиссия (как у фонарей).
+  const lampHeadMat = disposer.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x2e3238,
+      emissive: 0xffd27a,
+      emissiveIntensity: 0,
+      roughness: 0.5,
+      metalness: 0.35
+    })
+  );
 
   if (mastCapacity > 0) {
     const unitMastGeo = disposer.track(new THREE.CylinderGeometry(0.11, 0.14, 1, 8));
@@ -806,6 +830,13 @@ export function createCatenaryMesh(
     armsMesh.castShadow = true;
     armsMesh.count = 0;
     group.add(armsMesh);
+
+    const unitLampGeo = disposer.track(new THREE.BoxGeometry(0.62, 0.15, 0.24));
+    lampsMesh = new THREE.InstancedMesh(unitLampGeo, lampHeadMat, mastCapacity);
+    lampsMesh.name = 'catenary-lamp-heads';
+    lampsMesh.castShadow = true;
+    lampsMesh.count = 0;
+    group.add(lampsMesh);
   }
 
   const writeMastMeshes = (): void => {
@@ -837,6 +868,20 @@ export function createCatenaryMesh(
       armsMesh.instanceMatrix.needsUpdate = true;
       armsMesh.computeBoundingSphere();
     }
+    if (lampsMesh) {
+      const n = Math.min(lampTransforms.length, mastCapacity);
+      for (let i = 0; i < n; i++) {
+        const lt = lampTransforms[i]!;
+        instPos.set(lt.x, lt.y, lt.z);
+        instQuat.setFromAxisAngle(up, lt.yaw);
+        instScale.set(1, 1, 1);
+        instMatrix.compose(instPos, instQuat, instScale);
+        lampsMesh.setMatrixAt(i, instMatrix);
+      }
+      lampsMesh.count = n;
+      lampsMesh.instanceMatrix.needsUpdate = true;
+      lampsMesh.computeBoundingSphere();
+    }
   };
   writeMastMeshes();
 
@@ -866,6 +911,9 @@ export function createCatenaryMesh(
     group,
     setShadowsEnabled(enabled: boolean): void {
       shadowGroup.visible = enabled;
+    },
+    setNightFactor(night: number): void {
+      lampHeadMat.emissiveIntensity = night * 3.4;
     },
     refreshMasts(widthAt: (x: number, z: number) => number): void {
       if (mastAnchors.length === 0) return;
