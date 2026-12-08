@@ -304,6 +304,9 @@ export class EnvironmentSystem {
     const sunElev = Math.sin(angle); // +1 полдень (0.25), 0 закат/рассвет (0.5 / 0.0), -1 полночь (0.75)
     const sunCos = Math.cos(angle);
     const dayFactor = sunElevToDayFactor(sunElev);
+    // Блок1: IBL-окружение (PMREM) ярко светит днём и почти гаснет ночью —
+    // иначе «комнатный» env светил бы в темноте и портил ночь.
+    this.scene.environmentIntensity = lerp(0.15, 1, dayFactor);
     const twilightFactor = Math.exp(-Math.pow((sunElev - 0.05) / 0.22, 2));
     this.currentDayFactor = dayFactor;
 

@@ -294,7 +294,8 @@ function addMergedMesh(
   disposer: RenderDisposer,
   geos: THREE.BufferGeometry[],
   mat: THREE.Material,
-  name: string
+  name: string,
+  opts?: { readonly cast?: boolean; readonly receive?: boolean }
 ): void {
   if (geos.length === 0) return;
   const merged = mergeGeometries(geos, false);
@@ -303,6 +304,9 @@ function addMergedMesh(
   merged.computeBoundingSphere();
   const mesh = new THREE.Mesh(disposer.track(merged), mat);
   mesh.name = name;
+  // Блок1: дома/деревья отбрасывают тени на асфальт, поверхности их принимают.
+  mesh.castShadow = opts?.cast ?? false;
+  mesh.receiveShadow = opts?.receive ?? false;
   parent.add(mesh);
 }
 
@@ -500,17 +504,33 @@ export function buildTileGroup(
     appendBoxPart(stopSignGeos, 0.6, 0.45, 0.06, px, groundY + 3.1, pz);
   }
 
-  addMergedMesh(group, disposer, roadGeos, materials.road, 'tile-roads');
-  addMergedMesh(group, disposer, sidewalkGeos, materials.sidewalk, 'tile-sidewalks');
-  addMergedMesh(group, disposer, pathGeos, materials.sidewalk, 'tile-paths');
+  addMergedMesh(group, disposer, roadGeos, materials.road, 'tile-roads', { receive: true });
+  addMergedMesh(group, disposer, sidewalkGeos, materials.sidewalk, 'tile-sidewalks', {
+    receive: true
+  });
+  addMergedMesh(group, disposer, pathGeos, materials.sidewalk, 'tile-paths', { receive: true });
   addMergedMesh(group, disposer, markingGeos, materials.marking, 'tile-markings');
-  addMergedMesh(group, disposer, grassGeos, materials.grass, 'tile-grass');
-  addMergedMesh(group, disposer, fenceGeos, materials.fence, 'tile-fences');
-  addMergedMesh(group, disposer, wallGeos, materials.wall, 'tile-walls');
-  addMergedMesh(group, disposer, roofGeos, materials.roof, 'tile-roofs');
-  addMergedMesh(group, disposer, trunkGeos, materials.trunk, 'tile-trunks');
-  addMergedMesh(group, disposer, crownGeos, materials.crown, 'tile-crowns');
-  addMergedMesh(group, disposer, stopPoleGeos, materials.stopPole, 'tile-stop-poles');
+  addMergedMesh(group, disposer, grassGeos, materials.grass, 'tile-grass', { receive: true });
+  addMergedMesh(group, disposer, fenceGeos, materials.fence, 'tile-fences', {
+    cast: true,
+    receive: true
+  });
+  addMergedMesh(group, disposer, wallGeos, materials.wall, 'tile-walls', {
+    cast: true,
+    receive: true
+  });
+  addMergedMesh(group, disposer, roofGeos, materials.roof, 'tile-roofs', {
+    cast: true,
+    receive: true
+  });
+  addMergedMesh(group, disposer, trunkGeos, materials.trunk, 'tile-trunks', { cast: true });
+  addMergedMesh(group, disposer, crownGeos, materials.crown, 'tile-crowns', {
+    cast: true,
+    receive: true
+  });
+  addMergedMesh(group, disposer, stopPoleGeos, materials.stopPole, 'tile-stop-poles', {
+    cast: true
+  });
   addMergedMesh(group, disposer, stopSignGeos, materials.stopSign, 'tile-stop-signs');
 
   return { group, disposer };

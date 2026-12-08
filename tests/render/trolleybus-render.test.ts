@@ -265,15 +265,16 @@ describe('render/TrolleybusRenderer (groundY, wheel contact, cameras, zero-alloc
   });
 
   it('configures daytime Sky, shadows, shadowMapType profile, and keeps poles/wires visible in chase camera during turns', () => {
-    // 1. Проверка профиля shadowMapType='auto': Basic 1024 на мобильном, PCF 2048 на десктопе.
+    // 1. Профиль shadowMapType='auto' (Блок1): PCFSoft на обоих —
+    //    мягкие тени, карта1024 на мобильном,2048 на десктопе.
     const mobileProfile = resolveShadowProfile(simSettings.graphics, true);
     expect(mobileProfile.enabled).toBe(true);
-    expect(mobileProfile.type).toBe(THREE.BasicShadowMap);
+    expect(mobileProfile.type).toBe(THREE.PCFSoftShadowMap);
     expect(mobileProfile.mapSize).toBe(1024);
 
     const desktopProfile = resolveShadowProfile(simSettings.graphics, false);
     expect(desktopProfile.enabled).toBe(true);
-    expect(desktopProfile.type).toBe(THREE.PCFShadowMap);
+    expect(desktopProfile.type).toBe(THREE.PCFSoftShadowMap);
     expect(desktopProfile.mapSize).toBe(2048);
 
     const core = new SimulationCore(ziu9, simSettings, testWire, 0, testStops);

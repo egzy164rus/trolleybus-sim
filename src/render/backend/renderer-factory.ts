@@ -29,7 +29,8 @@ export function detectMobileCoarse(): boolean {
 
 /**
  * Вычисляет профиль теней по конфигу и устройству:
- * - 'auto': BasicShadowMap (1024) на мобильных (pointer: coarse), PCFShadowMap (2048) на десктопе;
+ * - 'auto': PCFSoftShadowMap (мягкие тени, Блок1 «фотореализм») —
+ *   1024 на мобильных (pointer: coarse), 2048 на десктопе;
  * - явные 'basic' или 'pcf' применяются принудительно.
  */
 export function resolveShadowProfile(
@@ -50,10 +51,11 @@ export function resolveShadowProfile(
     type = THREE.PCFShadowMap;
     mapSize = requestedSize;
   } else if (isMobileCoarse) {
-    type = THREE.BasicShadowMap;
+    // Мягкие тени (PCFSoft) и на мобильных — карта меньше (1024), чтобы летать.
+    type = THREE.PCFSoftShadowMap;
     mapSize = Math.min(requestedSize, 1024);
   } else {
-    type = THREE.PCFShadowMap;
+    type = THREE.PCFSoftShadowMap;
     mapSize = requestedSize;
   }
 
@@ -90,7 +92,8 @@ export function createRendererBackend(
   renderer.shadowMap.type = shadowProfile.type;
 
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.72;
+  //1.0 — нативная яркость ACES (Блок1): цвета без «пластикового» пересвета.
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const isWebGL2 = renderer.capabilities.isWebGL2;

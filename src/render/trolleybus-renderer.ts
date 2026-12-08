@@ -56,6 +56,7 @@ import { TrafficLightRenderer } from './world/traffic-light-renderer';
 import { TrafficVehicleRenderer } from './world/traffic-vehicle-renderer';
 import { WheelSplashSystem } from './world/wheel-splash-system';
 import { createWireGraphDebugMesh } from './world/wire-graph-debug-mesh';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 /**
  * Единая точка входа слоя render.
@@ -172,21 +173,51 @@ export class TrolleybusRenderer {
     this.hemi = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 1.15);
     this.scene.add(this.hemi);
 
-    // Солнечный свет с компактным динамическим shadow-фрустумом ±28 м вокруг троллейбуса
+    // Солнечный свет с динамическим shadow-фрустумом ±100 м вокруг троллейбуса
+    // (Блок1: тени от домов и деревьев в радиусе ~100 м, камера следует за игроком).
     this.sun = new THREE.DirectionalLight(0xfff7ed, 2.2);
     this.sun.name = 'sun-light';
     this.sun.position.copy(this.sunOffset);
     this.sun.castShadow = this.shadowsEnabled;
     this.sun.shadow.mapSize.set(this.shadowProfile.mapSize, this.shadowProfile.mapSize);
-    this.sun.shadow.camera.left = -28;
-    this.sun.shadow.camera.right = 28;
-    this.sun.shadow.camera.top = 28;
-    this.sun.shadow.camera.bottom = -28;
+    this.sun.shadow.camera.left = -100;
+    this.sun.shadow.camera.right = 100;
+    this.sun.shadow.camera.top = 100;
+    this.sun.shadow.camera.bottom = -100;
     this.sun.shadow.camera.near = 5;
-    this.sun.shadow.camera.far = 115;
+    // Дальность: длина offset солнца (~49 м) + диагональ коробки (~283 м) + запас.
+    this.sun.shadow.camera.far = 360;
     this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.025;
+    // При коробке200 м нормаль-сдвиг чуть больше, чтобы не было «плавающих» теней.
+    this.sun.shadow.normalBias = 0.04;
     this.scene.add(this.sun, this.sun.target);
+
+    // Блок1: процедурный IBL — RoomEnvironment → PMREM. Металл и стекло
+    // (окна, кузов, хром) ловят реалистичные блики; интенсивность по суткам
+    // глушит EnvironmentSystem (ночь =0.15, день =1.0).
+    if (this.renderer) {
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const room = new RoomEnvironment();
+        const envTarget = pmrem.fromScene(room, 0.04);
+        this.scene.environment = envTarget.texture;
+        this.disposer.track(envTarget);
+        room.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          const mat = mesh.material;
+          if (Array.isArray(mat)) {
+            for (const m of mat) m.dispose();
+          } else if (mat) {
+            (mat as THREE.Material).dispose();
+          }
+        });
+        pmrem.dispose();
+      } catch (err) {
+        // Мок-рендерер в тестах или неполный WebGL-контекст — IBL не критичен.
+        console.warn('[render] PMREM-окружение не создано:', err);
+      }
+    }
 
     const isStaticCity =
       simSettings.graphics?.cityRoads === true || simSettings.graphics?.staticCity === true;
