@@ -282,29 +282,27 @@ describe.runIf(HAS_REAL_MAP)('реальные данные newmap/', () => {
     expect(Number.isFinite(start.yawRad)).toBe(true);
     expect(start.routeId).toBe('7_forward');
 
-    // Спавн примагничен к дорожному полотну: точка пути проецируется
-    // на ближайший маршрутный corridor — автобус не встаёт в траву.
-    const distToRoad = Math.min(
-      ...core.road_corridors
-        .filter((c) => c.route_refs?.includes('7_forward') ?? false)
-        .map((c) => {
-          const dx = c.x2 - c.x1;
-          const dz = c.z2 - c.z1;
-          const len2 = dx * dx + dz * dz;
-          const t =
-            len2 > 0
-              ? Math.max(
-                  0,
-                  Math.min(1, ((start.x - c.x1) * dx + (start.z - c.z1) * dz) / len2)
-                )
-              : 0;
-          return Math.hypot(start.x - (c.x1 + t * dx), start.z - (c.z1 + t * dz));
-        })
-    );
-    // Старт уведён внутрь маршрута (≥15 м от крайней точки): иначе у самого
-    // начала линии нет провода ПОЗАДИ машины, и подъём штанг не находил
-    // контакт (findTrailingContact — MISS).
-    expect(distToRoad).toBeLessThan(3);
+    // Спавн стоит на полотне (не в траве), но не на оси дороги: маршрут
+    // идёт по выделенной полосе (+3.5 м от центра), там же провода — иначе
+    // штанги висят над соседней полосой и сходят.
+    let nearest: { dist: number; halfW: number } | null = null;
+    for (const c of core.road_corridors) {
+      if (!(c.route_refs?.includes('7_forward') ?? false)) continue;
+      const dx = c.x2 - c.x1;
+      const dz = c.z2 - c.z1;
+      const len2 = dx * dx + dz * dz;
+      const t =
+        len2 > 0
+          ? Math.max(0, Math.min(1, ((start.x - c.x1) * dx + (start.z - c.z1) * dz) / len2))
+          : 0;
+      const dist = Math.hypot(start.x - (c.x1 + t * dx), start.z - (c.z1 + t * dz));
+      const halfW = ((c.rendered_lanes ?? 4) * (c.lane_width_m ?? 3.5)) / 2;
+      if (!nearest || dist < nearest.dist) nearest = { dist, halfW };
+    }
+    expect(nearest).not.toBeNull();
+    // На асфальте (с запасом до кромки), но не по центру дороги.
+    expect(nearest!.dist).toBeLessThan(nearest!.halfW - 0.5);
+    expect(nearest!.dist).toBeGreaterThan(2);
     const vp = core.vehicle_paths['7_forward'] as { blocks?: number[][][] } | undefined;
     const firstPt = vp?.blocks?.[0]?.[0];
     expect(firstPt).toBeDefined();

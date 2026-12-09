@@ -114,7 +114,7 @@ export class EnvironmentSystem {
   private readonly rainBgTint = new THREE.Color(0x64748b);
   private readonly skyColorScratch = new THREE.Color();
 
-  private readonly dayFogColor = new THREE.Color(0xd8e6f2);
+  private readonly dayFogColor = new THREE.Color(0xc9dcf0);
   private readonly sunsetFogColor = new THREE.Color(0xe09f7d);
   private readonly nightFogColor = new THREE.Color(0x0f172a);
   private readonly fogColorScratch = new THREE.Color();
@@ -327,20 +327,20 @@ export class EnvironmentSystem {
       (skyUniforms['sunPosition'].value as THREE.Vector3).copy(this.sunDirScratch);
     }
     if (skyUniforms['turbidity']) {
-      skyUniforms['turbidity'].value = lerp(3.5, 9.5, Math.max(twilightFactor, this.rainIntensity));
+      skyUniforms['turbidity'].value = lerp(1.9, 9.5, Math.max(twilightFactor, this.rainIntensity));
     }
     if (skyUniforms['rayleigh']) {
-      skyUniforms['rayleigh'].value = lerp(0.5, 1.6, dayFactor) + twilightFactor * 0.9;
+      skyUniforms['rayleigh'].value = lerp(2.0, 1.6, dayFactor) + twilightFactor * 0.9;
     }
 
     // 4. Плавная интерполяция света (sun + hemi) и цвета фона/тумана
     this.sun.color.copy(this.nightSunColor).lerp(this.daySunColor, dayFactor);
     this.sun.color.lerp(this.sunsetSunColor, twilightFactor * 0.65);
-    this.sun.intensity = lerp(0.24, 3.1, dayFactor) * (1 - this.rainIntensity * 0.48);
+    this.sun.intensity = lerp(0.24, 2.75, dayFactor) * (1 - this.rainIntensity * 0.48);
 
     this.hemi.color.copy(this.nightHemiSky).lerp(this.dayHemiSky, dayFactor);
     this.hemi.groundColor.copy(this.nightHemiGround).lerp(this.dayHemiGround, dayFactor);
-    this.hemi.intensity = lerp(0.32, 0.45, dayFactor) * (1 - this.rainIntensity * 0.24);
+    this.hemi.intensity = lerp(0.32, 0.55, dayFactor) * (1 - this.rainIntensity * 0.24);
 
     this.skyColorScratch.copy(this.nightBgColor).lerp(this.dayBgColor, dayFactor);
     this.skyColorScratch.lerp(this.sunsetBgColor, twilightFactor * 0.55);
@@ -355,8 +355,9 @@ export class EnvironmentSystem {
     this.fogColorScratch.lerp(this.rainBgTint, this.rainIntensity * 0.5 * dayFactor);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.lerp(this.fogColorScratch, safeDt > 0 ? Math.min(1, safeDt * 1.6) : 1);
-      this.scene.fog.near = lerp(130, 65, this.rainIntensity);
-      this.scene.fog.far = lerp(440, 250, this.rainIntensity);
+      // Дальность обзора больше: город читается, а не «молоко» с 200 м.
+      this.scene.fog.near = lerp(220, 110, this.rainIntensity);
+      this.scene.fog.far = lerp(780, 380, this.rainIntensity);
     }
 
     // 5. Мокрая дорога: уменьшение roughness при дожде (блеск асфальта)

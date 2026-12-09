@@ -103,21 +103,23 @@ function parseJson<T>(bytes: Uint8Array): T {
 
 /** Максимальное притяжение точки пути к осевой дороги, м (защита от битых данных). */
 const PATH_MAX_SNAP_M = 20;
+/** Запас от точки пути до кромки асфальта, м. */
+const PATH_EDGE_MARGIN_M = 0.75;
 
 interface VehiclePathBlocks {
   readonly blocks?: number[][][];
 }
 
 /**
- * Притягивает ось vehicle_paths к центру road_corridors (визуальное полотно).
+ * Притягивает к полотну дороги только те точки vehicle_paths, что оказались
+ * вне асфальта (запас PATH_EDGE_MARGIN_M до кромки).
  *
- * В данных маршрут спроектирован по оси ВЫДЕЛЕННОЙ полосы (+3.5 м от центра
- * дороги), а тайлы (полотно), спавн (snapToRoad) и остановки идут по центру
- * коридора — провода висели вбок от автобуса, штанги не находили контакт.
- * Точки пути жёстко проецируются на ближайший сегмент коридора СВОЕГО
- * маршрута (обе стороны direction по префиксу), дальше PATH_MAX_SNAP_M —
- * не двигаем. После этого ось пути, провода (buildWireGraphFromCore) и
- * полотно совпадают.
+ * Маршрут спроектирован по оси ВЫДЕЛЕННОЙ полосы (+3.5 м от центра дороги):
+ * там же идут contact_polylines (провода) и остановки у бордюра. Смещать всю
+ * ось на центр дороги нельзя — автобус уезжает из-под проводов, и штанги
+ * висят над соседней полосой (сходы на остановках). Поэтому точка пути
+ * остаётся на своей полосе, пока она на асфальте; в травь/за кромкой —
+ * проектируется на ближайший сегмент коридора своего маршрута.
  */
 function snapVehiclePathsToRoads(data: CoreMapData): void {
   const corridors = data.road_corridors ?? [];
@@ -143,6 +145,7 @@ function snapVehiclePathsToRoads(data: CoreMapData): void {
         let bestD2 = Infinity;
         let bx = x;
         let bz = z;
+        let bestHalfW = 0;
         for (const c of segs) {
           const dx = c.x2 - c.x1;
           const dz = c.z2 - c.z1;
@@ -159,8 +162,11 @@ function snapVehiclePathsToRoads(data: CoreMapData): void {
             bestD2 = d2;
             bx = cx;
             bz = cz;
+            bestHalfW = corridorHalfWidthM(c);
           }
         }
+        // Точка на своей полосе и в пределах полотна — не трогаем.
+        if (Math.sqrt(bestD2) <= bestHalfW - PATH_EDGE_MARGIN_M) continue;
         if (bestD2 <= PATH_MAX_SNAP_M * PATH_MAX_SNAP_M) {
           p[0] = Math.round(bx * 100) / 100;
           p[1] = Math.round(bz * 100) / 100;
@@ -168,6 +174,16 @@ function snapVehiclePathsToRoads(data: CoreMapData): void {
       }
     }
   }
+}
+
+/** Полширины полотна коридора, м (rendered_lanes × lane_width_m / 2). */
+function corridorHalfWidthM(c: CoreRoadCorridor): number {
+  const lanes = Number(c.rendered_lanes);
+  const laneW = Number(c.lane_width_m);
+  if (Number.isFinite(lanes) && lanes > 0 && Number.isFinite(laneW) && laneW > 0) {
+    return (lanes * laneW) / 2;
+  }
+  return 7;
 }
 
 /** Читает core.json.gz (binary) → типизированные данные. */

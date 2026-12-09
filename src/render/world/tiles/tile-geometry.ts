@@ -105,11 +105,14 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
         // Цвет запечён в текстуре; без неё — прежний серый.
         color: asphalt ? 0xffffff : 0x59626f,
         map: asphalt,
-        roughnessMap: asphalt,
+        // Без roughnessMap: карта яркости делала тёмные участки асфальта
+        // зеркальными — солнце давало выбитые белые пятна. Шероховатость
+        // ровная, блики мягкие (см. normalMap для фактуры).
         normalMap: asphaltN,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: asphalt ? 1.0 : 0.9,
-        metalness: 0.04
+        roughness: 0.93,
+        metalness: 0.02,
+        envMapIntensity: 0.55
         // Без polygonOffset: при малых углах chase-камеры сдвиг по наклону depth
         // (factor -1) продавливал дорогу (+0.015) под плоскость земли (0.0) —
         // асфальт «исчезал» из-под колёс. Высоты +0.015/+0.025 достаточно.

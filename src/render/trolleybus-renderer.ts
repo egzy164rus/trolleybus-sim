@@ -134,7 +134,7 @@ export class TrolleybusRenderer {
     customModelUrlOverride?: string
   ) {
     this.scene.background = new THREE.Color(0xc5dcf0);
-    this.scene.fog = new THREE.Fog(0xd8e6f2, 130, 440);
+    this.scene.fog = new THREE.Fog(0xd8e6f2, 220, 780);
 
     const width = canvas ? Math.max(1, canvas.clientWidth) : 1280;
     const height = canvas ? Math.max(1, canvas.clientHeight) : 720;

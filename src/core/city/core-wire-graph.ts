@@ -207,6 +207,7 @@ function snapToRoad(
   let best = Infinity;
   let bx = x;
   let bz = z;
+  let halfW = 0;
   for (const c of pool) {
     const dx = c.x2 - c.x1;
     const dz = c.z2 - c.z1;
@@ -219,9 +220,17 @@ function snapToRoad(
       best = d;
       bx = px;
       bz = pz;
+      const lanes = Number(c.rendered_lanes);
+      const laneW = Number(c.lane_width_m);
+      halfW =
+        Number.isFinite(lanes) && lanes > 0 && Number.isFinite(laneW) && laneW > 0
+          ? (lanes * laneW) / 2
+          : 7;
     }
   }
-  if (best > 50) return { x, z, dist: best };
+  // Точка на своей полосе (в пределах полотна) — не трогаем: спавн должен
+  // стоять под проводами, а не на оси дороги.
+  if (best > 50 || best <= halfW - 0.75) return { x, z, dist: best };
   return { x: bx, z: bz, dist: best };
 }
 
