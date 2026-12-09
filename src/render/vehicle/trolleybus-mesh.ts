@@ -635,7 +635,12 @@ export class TrolleybusVisual {
    * поворот — от restDir (покой) к текущему направлению base→shoe.
    * Кадр: локальный кадр шасси (mount — потомок model.group).
    */
-  private applyModelPoleMount(index: number, baseWorld: THREE.Vector3, dirWorld: THREE.Vector3): void {
+  private applyModelPoleMount(
+    index: number,
+    baseWorld: THREE.Vector3,
+    dirWorld: THREE.Vector3,
+    lengthM: number
+  ): void {
     const m = this.modelPoleMounts[index];
     if (!m) return;
     this.chassisInvQuat.copy(this.chassisGroup.quaternion).invert();
@@ -646,6 +651,9 @@ export class TrolleybusVisual {
     this.poleDirLocal.copy(dirWorld).applyQuaternion(this.chassisInvQuat);
     m.mount.position.copy(this.poleBaseLocal);
     m.mount.quaternion.setFromUnitVectors(m.restDir, this.poleDirLocal);
+    // Модели с extras.role: геометрия штанги единичная вдоль restDir —
+    // растягиваем до фактического расстояния base→shoe (наконечник на проводе).
+    if (m.stretch) m.stretch.scale.y = Math.max(0.1, lengthM);
   }
 
   private activateModel(model: LoadedVehicleModel | null, type: VehicleModelType): void {
@@ -1129,7 +1137,7 @@ export class TrolleybusVisual {
         pVis.group.quaternion.setFromUnitVectors(this.upAxis, this.poleDir);
         pVis.rodMesh.scale.y = this.poleLengthM;
         pVis.shoeMesh.position.set(0, this.poleLengthM, 0);
-        this.applyModelPoleMount(i, this.poleBase, this.poleDir);
+        this.applyModelPoleMount(i, this.poleBase, this.poleDir, this.poleLengthM);
         continue;
       }
 
@@ -1148,7 +1156,7 @@ export class TrolleybusVisual {
         pVis.group.quaternion.setFromUnitVectors(this.upAxis, this.poleDir);
         pVis.rodMesh.scale.y = len;
         pVis.shoeMesh.position.set(0, len, 0);
-        this.applyModelPoleMount(i, this.poleBase, this.poleDir);
+        this.applyModelPoleMount(i, this.poleBase, this.poleDir, len);
       } else {
         const localBase = i === 0 ? this.leftBaseLocal : this.rightBaseLocal;
         pVis.group.position.copy(localBase).applyQuaternion(this.interpQuat).add(this.interpPos);
@@ -1163,7 +1171,7 @@ export class TrolleybusVisual {
           .copy(this.upAxis)
           .applyQuaternion(this.stowedFallbackQuat)
           .applyQuaternion(this.interpQuat);
-        this.applyModelPoleMount(i, this.poleBase, this.poleDir);
+        this.applyModelPoleMount(i, this.poleBase, this.poleDir, this.poleLengthM);
       }
     }
 

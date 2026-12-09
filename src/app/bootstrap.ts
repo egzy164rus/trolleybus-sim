@@ -533,10 +533,15 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   const collectTileWalkways = (tile: ReturnType<typeof parseTile>): void => {
     const roads = tile.layers['roads'];
     if (!Array.isArray(roads) || roads.length === 0) return;
-    const entries: SidewalkPathInput[] = [];
+    // Все отрезки полотна тайла — чтобы пешеходы не выходили на чужой асфальт
+    // (путь вдоль footway, смещённый на 2,5 м, ложился на главную проезжую часть).
+    const segs: Array<{ x1: number; z1: number; x2: number; z2: number; halfW: number; id: string }> = [];
+    const roadList: Array<{ id: string; pts: Array<[number, number]>; widthM: number; walkway: boolean }> = [];
     for (const raw of roads) {
       const g = (raw as { geometry?: { type?: string; coordinates?: unknown } }).geometry;
       if (!g || g.type !== 'LineString' || !Array.isArray(g.coordinates)) continue;
+      const tags = (raw as { tags?: { highway?: unknown } }).tags;
+      const highway = typeof tags?.highway === 'string' ? tags.highway : '';
       const style = (raw as { style?: { width_m?: unknown } }).style;
       const styleW = style?.width_m;
       const widthM = typeof styleW === 'number' && styleW > 2 ? styleW : 7;
@@ -551,12 +556,57 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         }
       }
       if (pts.length < 2) continue;
-      const centerOffset = (raw as { centerline_offset_m?: unknown }).centerline_offset_m;
-      const sides =
-        typeof centerOffset === 'number' && centerOffset !== 0 ? [centerOffset > 0 ? 1 : -1] : [1, -1];
       const id = String((raw as { id?: unknown }).id ?? `${pts[0]![0]},${pts[0]![1]}`);
-      for (const side of sides) {
-        entries.push({ id: `${id}:${side > 0 ? 'R' : 'L'}`, points: offsetPolyline(pts, (widthM / 2 + 1.2) * side) });
+      // Пешеходные линии (footway/path/steps) — сами маршруты: идём по ним без
+      // смещения. Прочие дороги — обочина: ширина/2 + 1,2 м с каждой стороны.
+      const walkway = highway === 'footway' || highway === 'path' || highway === 'pedestrian' || highway === 'steps';
+      roadList.push({ id, pts, widthM, walkway });
+      for (let i = 1; i < pts.length; i++) {
+        segs.push({ x1: pts[i - 1]![0], z1: pts[i - 1]![1], x2: pts[i]![0], z2: pts[i]![1], halfW: widthM / 2, id });
+      }
+    }
+    const onAsphalt = (x: number, z: number, ownId: string): boolean => {
+      for (const sgm of segs) {
+        if (sgm.id === ownId) continue;
+        const dx = sgm.x2 - sgm.x1;
+        const dz = sgm.z2 - sgm.z1;
+        const l2 = dx * dx + dz * dz;
+        let t = l2 > 0 ? ((x - sgm.x1) * dx + (z - sgm.z1) * dz) / l2 : 0;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        if (Math.hypot(x - (sgm.x1 + dx * t), z - (sgm.z1 + dz * t)) < sgm.halfW + 0.3) return true;
+      }
+      return false;
+    };
+    const entries: SidewalkPathInput[] = [];
+    for (const r of roadList) {
+      const offsets = r.walkway ? [0] : [r.widthM / 2 + 1.2, -(r.widthM / 2 + 1.2)];
+      for (const off of offsets) {
+        const line = off === 0 ? r.pts : offsetPolyline(r.pts, off);
+        // Режем на участки, лежащие вне чужого асфальта (перекрёстки, соседние
+        // проезжие части); короткие огрызки (< 6 м) отбрасываем.
+        let run: Array<[number, number]> = [];
+        let runLen = 0;
+        let runIdx = 0;
+        const flush = (): void => {
+          if (run.length >= 2 && runLen >= 6) {
+            const tag = off > 0 ? 'R' : off < 0 ? 'L' : 'C';
+            entries.push({ id: `${r.id}:${tag}:${runIdx}`, points: run });
+            runIdx++;
+          }
+          run = [];
+          runLen = 0;
+        };
+        for (const p of line) {
+          if (onAsphalt(p[0], p[1], r.id)) {
+            flush();
+            continue;
+          }
+          const last = run[run.length - 1];
+          if (last) runLen += Math.hypot(last[0] - p[0], last[1] - p[1]);
+          run.push(p);
+        }
+        flush();
       }
     }
     if (entries.length > 0) renderer.setTileSidewalkPaths(entries);

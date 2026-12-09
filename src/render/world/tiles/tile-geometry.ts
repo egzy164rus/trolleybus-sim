@@ -56,6 +56,8 @@ export interface TileMaterials {
   readonly road: THREE.MeshStandardMaterial;
   readonly marking: THREE.MeshBasicMaterial;
   readonly sidewalk: THREE.MeshStandardMaterial;
+  /** Бордюрный камень вдоль краёв полотна (светлый бетон, без текстуры). */
+  readonly curb: THREE.MeshStandardMaterial;
   readonly grass: THREE.MeshStandardMaterial;
   readonly fence: THREE.MeshStandardMaterial;
   readonly wall: THREE.MeshStandardMaterial;
@@ -131,6 +133,17 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
         normalScale: new THREE.Vector2(0.45, 0.45),
         roughness: paving ? 1.0 : 0.94,
         metalness: 0.02
+      })
+    ),
+    curb: disposer.track(
+      new THREE.MeshStandardMaterial({
+        // Темнее тротуарной плитки и светлее асфальта: бордюр читается
+        // отдельной линией вдоль полотна (плюс тень от вертикальной грани).
+        color: 0x8e8a80,
+        roughness: 0.94,
+        metalness: 0.0,
+        // Вертикальные грани бордюра ориентированы произвольно — рисуем обе стороны.
+        side: THREE.DoubleSide
       })
     ),
     grass: disposer.track(
@@ -487,6 +500,7 @@ export function buildTileGroup(
   const roadGeos: THREE.BufferGeometry[] = [];
   const markingGeos: THREE.BufferGeometry[] = [];
   const sidewalkGeos: THREE.BufferGeometry[] = [];
+  const curbGeos: THREE.BufferGeometry[] = [];
   const pathGeos: THREE.BufferGeometry[] = [];
   const grassGeos: THREE.BufferGeometry[] = [];
   const fenceGeos: THREE.BufferGeometry[] = [];
@@ -507,6 +521,9 @@ export function buildTileGroup(
 
   // Высоты относительно земли — ступенчато, чтобы не зебрить (z-fighting).
   const Y_GRASS = groundY + 0.006;
+  // Бордюр: верх на 12 см над полотном, камень 25 см шириной у края асфальта.
+  const Y_CURB_TOP = groundY + 0.15;
+  const CURB_W = 0.3;
   const Y_WALK = groundY + 0.012;
   const Y_PATH = groundY + 0.014;
   const Y_ROAD = groundY + 0.015;
@@ -517,13 +534,109 @@ export function buildTileGroup(
   // --- Дороги, тротуары, пути, разметка, зебры ---
   // Локальные ломаные дорог по id — для ориентации павильонов/знаков к проезжей.
   const roadPaths = new Map<string, number[][]>();
+  // Отрезки полотна тайла (локальные координаты) — для бордюров: куски бордюра
+  // не кладём там, где в полотно входит другая дорога/въезд (перекрёстки).
+  const roadSegs: Array<{
+    x1: number; z1: number; x2: number; z2: number; halfW: number; id: string; paved: boolean;
+  }> = [];
+  const curbRoads: Array<{ id: string; local: number[][]; halfW: number }> = [];
   for (const f of layer(tile, 'roads')) {
     const c = lineCoords(f);
     if (c) {
       const local = c.map((p) => [lx(p[0]!), lz(p[1]!)]);
-      emitPolyline(roadGeos, local, stripWidth(f, 7), Y_ROAD, cx, cz);
+      const widthM = stripWidth(f, 7);
+      emitPolyline(roadGeos, local, widthM, Y_ROAD, cx, cz);
       const rid = f['id'];
+      const id = typeof rid === 'string' ? rid : '';
       if (typeof rid === 'string') roadPaths.set(rid, local);
+      const highway = (f['tags'] as { highway?: unknown } | undefined)?.highway;
+      const walkway =
+        highway === 'footway' || highway === 'path' || highway === 'pedestrian' || highway === 'steps';
+      for (let i = 1; i < local.length; i++) {
+        roadSegs.push({
+          x1: local[i - 1]![0]!, z1: local[i - 1]![1]!, x2: local[i]![0]!, z2: local[i]![1]!,
+          halfW: widthM / 2, id, paved: !walkway && widthM >= 4
+        });
+      }
+      if (!walkway && widthM >= 4) curbRoads.push({ id, local, halfW: widthM / 2 });
+    }
+  }
+  // Бордюры вдоль обеих сторон полотна. Кусок ~6 м проверяется на въезд чужого
+  // полотна (перекрёсток, примыкание) — там разрыв; соседние свободные куски
+  // склеиваются в один прогон, поэтому длинная прямая улица стоит 12 треугольников
+  // на сторону, а не сотни. Прогон рисует тот тайл, внутри bbox которого лежит его
+  // середина: одна дорога входит сразу в несколько тайлов, иначе был бы дубль.
+  const tileLx0 = bx0 - cx;
+  const tileLz0 = bz0 - cz;
+  const tileLx1 = bx1 - cx;
+  const tileLz1 = bz1 - cz;
+  for (const r of curbRoads) {
+    for (let i = 1; i < r.local.length; i++) {
+      const ax = r.local[i - 1]![0]!;
+      const az = r.local[i - 1]![1]!;
+      const bx = r.local[i]![0]!;
+      const bz = r.local[i]![1]!;
+      const segLen = Math.hypot(bx - ax, bz - az);
+      if (segLen < 0.3) continue;
+      const pieces = Math.max(1, Math.ceil(segLen / 6));
+      const ux = (bx - ax) / segLen;
+      const uz = (bz - az) / segLen;
+      // Свободен ли кусок: середина не на полотне другой дороги. Прямое
+      // продолжение той же оси (|cos| > 0.9) бордюру не мешает.
+      const free: boolean[] = new Array<boolean>(pieces).fill(false);
+      for (let pc = 0; pc < pieces; pc++) {
+        const mx = ax + (bx - ax) * ((pc + 0.5) / pieces);
+        const mz = az + (bz - az) * ((pc + 0.5) / pieces);
+        let blocked = false;
+        for (const sg of roadSegs) {
+          if (!sg.paved || sg.id === r.id) continue;
+          const dx = sg.x2 - sg.x1;
+          const dz = sg.z2 - sg.z1;
+          const l2 = dx * dx + dz * dz;
+          if (l2 > 0 && Math.abs((dx * ux + dz * uz) / Math.sqrt(l2)) > 0.9) continue;
+          let t = l2 > 0 ? ((mx - sg.x1) * dx + (mz - sg.z1) * dz) / l2 : 0;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          if (Math.hypot(mx - (sg.x1 + dx * t), mz - (sg.z1 + dz * t)) < sg.halfW + 0.2) {
+            blocked = true;
+            break;
+          }
+        }
+        free[pc] = !blocked;
+      }
+      // Склейка соседних свободных кусков в прогон.
+      let pc = 0;
+      while (pc < pieces) {
+        if (!free[pc]) {
+          pc++;
+          continue;
+        }
+        let end = pc;
+        while (end + 1 < pieces && free[end + 1]!) end++;
+        const t0 = pc / pieces;
+        const t1 = (end + 1) / pieces;
+        pc = end + 1;
+        const mx = ax + (bx - ax) * (t0 + t1) * 0.5;
+        const mz = az + (bz - az) * (t0 + t1) * 0.5;
+        if (mx < tileLx0 || mx >= tileLx1 || mz < tileLz0 || mz >= tileLz1) continue;
+        for (const side of [1, -1]) {
+          // Латераль как в offsetPolyline: (−dz, dx)·side.
+          const shift = (off: number, t: number): [number, number] => [
+            ax + (bx - ax) * t - uz * off * side,
+            az + (bz - az) * t + ux * off * side
+          ];
+          const topOff = r.halfW + CURB_W * 0.5;
+          const [tx1, tz1] = shift(topOff, t0);
+          const [tx2, tz2] = shift(topOff, t1);
+          appendQuadStrip(curbGeos, tx1, tz1, tx2, tz2, CURB_W, Y_CURB_TOP);
+          const [ix1, iz1] = shift(r.halfW, t0);
+          const [ix2, iz2] = shift(r.halfW, t1);
+          appendWallStrip(curbGeos, ix1, iz1, ix2, iz2, Y_CURB_TOP - groundY, groundY);
+          const [ox1, oz1] = shift(r.halfW + CURB_W, t0);
+          const [ox2, oz2] = shift(r.halfW + CURB_W, t1);
+          appendWallStrip(curbGeos, ox1, oz1, ox2, oz2, Y_CURB_TOP - groundY, groundY);
+        }
+      }
     }
   }
   for (const f of layer(tile, 'road_polylines')) {
@@ -732,6 +845,7 @@ export function buildTileGroup(
     receive: true
   });
   addMergedMesh(group, disposer, pathGeos, materials.sidewalk, 'tile-paths', { receive: true });
+  addMergedMesh(group, disposer, curbGeos, materials.curb, 'tile-curbs', { cast: true, receive: true });
   addMergedMesh(group, disposer, markingGeos, materials.marking, 'tile-markings');
   addMergedMesh(group, disposer, grassGeos, materials.grass, 'tile-grass', { receive: true });
   addMergedMesh(group, disposer, fenceGeos, materials.fence, 'tile-fences', {

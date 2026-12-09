@@ -40,6 +40,13 @@ export interface ModelPoleMount {
   readonly mount: THREE.Group;
   /** Направление «основание → наконечник» штанги в покое (кадр шасси). */
   readonly restDir: THREE.Vector3;
+  /**
+   * Для моделей с extras.role: группа-«растяжка» вдоль restDir. Геометрия
+   * штанги приведена к единичной длине вдоль restDir; рендер задаёт
+   * scale.y = фактическое расстояние base→shoe, так что наконечник всегда
+   * лежит на проводе независимо от длины штанги в модели.
+   */
+  readonly stretch: THREE.Group | null;
 }
 
 export interface LoadedVehicleModel {
@@ -244,6 +251,84 @@ function normalizeModelGeometry(root: THREE.Object3D): boolean {
 }
 
 /**
+ * Штанга модели с extras.role=trolley_pole: нода-пивот (например Pole_L_Pivot
+ * на корме крыши, с наклоном «поднята» в самой ноде) и дочерние меши штанги
+ * вдоль локальной оси. Геометрия пересчитывается в кадр пивота, ось штанги
+ * выпрямляется вдоль +Y, основание ставится в 0, длина нормируется до 1 —
+ * получаем mount на базе физики (leftBase/rightBase) с единичной штангой,
+ * которую рендер растягивает до точки контакта (см. ModelPoleMount.stretch).
+ */
+function bindAlignedPoleMount(
+  node: THREE.Object3D,
+  rootGroup: THREE.Group,
+  rootInv: THREE.Matrix4,
+  base: THREE.Vector3,
+  side: 'left' | 'right',
+  disposer: RenderDisposer
+): ModelPoleMount | null {
+  const pivotLocal = rootInv.clone().multiply(node.matrixWorld);
+  const pivotInv = pivotLocal.clone().invert();
+  const parts: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[] }> = [];
+  const box = new THREE.Box3();
+  for (const ch of collectMeshesUnder(node)) {
+    const rel = pivotInv.clone().multiply(rootInv).multiply(ch.matrixWorld);
+    const geo = ch.geometry.clone();
+    geo.applyMatrix4(rel);
+    geo.computeBoundingBox();
+    if (geo.boundingBox) box.union(geo.boundingBox);
+    disposer.track(geo);
+    parts.push({ geo, mat: ch.material });
+  }
+  if (parts.length === 0 || box.isEmpty()) return null;
+
+  // Ось штанги — наибольшая сторона плотного габарита в кадре пивота
+  // (геометрия штанги у таких моделей идёт вдоль локальной оси, наклон
+  // «поднята» задан поворотом самого пивота).
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  let axis: THREE.Vector3;
+  if (size.z >= size.x && size.z >= size.y) axis = new THREE.Vector3(0, 0, 1);
+  else if (size.y >= size.x) axis = new THREE.Vector3(0, 1, 0);
+  else axis = new THREE.Vector3(1, 0, 0);
+  // Наконечник — дальний от начала координат конец вдоль оси.
+  const alongMax = box.max.dot(axis);
+  const alongMin = box.min.dot(axis);
+  if (Math.abs(alongMax) < Math.abs(alongMin)) axis.negate();
+  const q = new THREE.Quaternion().setFromUnitVectors(axis, new THREE.Vector3(0, 1, 0));
+  const rot = new THREE.Matrix4().makeRotationFromQuaternion(q);
+  for (const part of parts) {
+    part.geo.applyMatrix4(rot);
+    part.geo.computeBoundingBox();
+  }
+  // Теперь штанга идёт вдоль +Y: основание — конец, ближайший к 0.
+  const rotated = new THREE.Box3();
+  for (const part of parts) if (part.geo.boundingBox) rotated.union(part.geo.boundingBox);
+  const yBase = Math.abs(rotated.min.y) < Math.abs(rotated.max.y) ? rotated.min.y : rotated.max.y;
+  const lengthM = rotated.max.y - rotated.min.y;
+  if (lengthM < 0.5) return null;
+  const norm = new THREE.Matrix4()
+    .makeScale(1, 1 / lengthM, 1)
+    .multiply(new THREE.Matrix4().makeTranslation(0, -yBase, 0));
+
+  const mount = new THREE.Group();
+  mount.name = `model-pole-${side}`;
+  mount.position.copy(base);
+  const stretch = new THREE.Group();
+  stretch.name = `model-pole-stretch-${side}`;
+  mount.add(stretch);
+  for (const part of parts) {
+    part.geo.applyMatrix4(norm);
+    const m = new THREE.Mesh(part.geo, part.mat);
+    m.name = `model-pole-rod-${side}`;
+    m.castShadow = true;
+    stretch.add(m);
+  }
+  rootGroup.add(mount);
+  node.removeFromParent();
+  return { mount, restDir: new THREE.Vector3(0, 1, 0), stretch };
+}
+
+/**
  * Привязка нод-штанг из GLB к физике: каждая штанга получает mount-группу
  * у основания (leftBase/rightBase кадра шасси) и направление restDir
  * «основание → наконечник» в покое. Дальше рендер вращает mount от base к shoe.
@@ -252,7 +337,8 @@ function normalizeModelGeometry(root: THREE.Object3D): boolean {
 function bindModelPoles(
   rootGroup: THREE.Group,
   poleNodes: readonly THREE.Object3D[],
-  vehicleCfg: TrolleybusConfig
+  vehicleCfg: TrolleybusConfig,
+  disposer: RenderDisposer
 ): [ModelPoleMount | null, ModelPoleMount | null] {
   if (poleNodes.length !== 2) return [null, null];
   rootGroup.updateMatrixWorld(true);
@@ -296,6 +382,13 @@ function bindModelPoles(
     const side: Side = idx === 0 ? 'left' : 'right';
     const base = bases[side];
 
+    // Модели с extras.role: штанга — пивот на своей базе (корма/центр крыши)
+    // с наклоном в ноде; выпрямляем и нормируем (см. bindAlignedPoleMount).
+    if (nodeRole(node) === 'trolley_pole') {
+      result[idx] = bindAlignedPoleMount(node, rootGroup, rootInv, base, side, disposer);
+      continue;
+    }
+
     // Мировая матрица ноды → локальная в кадре rootGroup.
     const world = node.matrixWorld.clone();
     const local = rootInv.clone().multiply(world);
@@ -333,7 +426,7 @@ function bindModelPoles(
     }
     if (tip.lengthSq() < 1e-6) return [null, null];
     const restDir = tip.clone().normalize();
-    result[idx] = { mount, restDir };
+    result[idx] = { mount, restDir, stretch: null };
   }
   return result;
 }
@@ -1995,7 +2088,7 @@ export function prepareLoadedVehicleScene(
   const lights =
     bindModelLightsByRoles(orientGroup, disposer) ??
     bindModelLights(orientGroup, orientedCenter.x, disposer);
-  const poleMounts = bindModelPoles(rootGroup, poleCandidates, vehicleCfg);
+  const poleMounts = bindModelPoles(rootGroup, poleCandidates, vehicleCfg, disposer);
 
   // Поиск 3D-мешей зеркал (например Serkalo_Sad01_steklo_0 / Serkalo_Sad12_steklo_0 в ЗиУ-682Г)
   const mirrorCandidates: Array<{ mesh: THREE.Mesh; centerX: number }> = [];
