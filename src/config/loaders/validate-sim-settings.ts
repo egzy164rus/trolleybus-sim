@@ -268,13 +268,23 @@ export function validateSimSettingsConfig(raw: unknown): SimSettingsConfig {
     if (!isRecord(vehicleRaw)) {
       issues.push('vehicle должен быть объектом');
     } else {
-      if (
-        vehicleRaw['model'] !== 'ziu9' &&
-        vehicleRaw['model'] !== 'ziu682_blue' &&
-        vehicleRaw['model'] !== 'btz5276' &&
-        vehicleRaw['model'] !== 'sinara'
-      ) {
-        issues.push("vehicle.model должен быть 'ziu9', 'ziu682_blue', 'btz5276' или 'sinara'");
+      const modelOk = [
+        'ziu9',
+        'ziu682_blue',
+        'btz5276',
+        'ziu682',
+        'trolza5265',
+        'trollino12',
+        'sinara_v2',
+        'cityliner',
+        'ikarus260t',
+        'ikarus280t',
+        'sinara'
+      ].includes(vehicleRaw['model'] as string);
+      if (!modelOk) {
+        issues.push(
+          "vehicle.model должен быть 'ziu9', 'ziu682_blue', 'btz5276', 'ziu682', 'trolza5265', 'trollino12', 'sinara_v2', 'cityliner', 'ikarus260t', 'ikarus280t' или 'sinara'"
+        );
       }
       if (
         vehicleRaw['livery'] !== undefined &&

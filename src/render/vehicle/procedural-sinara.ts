@@ -498,6 +498,7 @@ export function buildProceduralSinaraModel(
     turnLeftMeshes,
     turnRightMeshes,
     brakeLightMeshes,
+    tailLightMeshes: [],
     mirrorMeshes: {
       left: sinaraMirrorLeft,
       right: sinaraMirrorRight

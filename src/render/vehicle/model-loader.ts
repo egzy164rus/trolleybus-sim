@@ -54,6 +54,8 @@ export interface LoadedVehicleModel {
   readonly turnLeftMeshes: readonly THREE.Mesh[];
   readonly turnRightMeshes: readonly THREE.Mesh[];
   readonly brakeLightMeshes: readonly THREE.Mesh[];
+  /** Габаритные огни (role=tail): горят вместе с фарами, красным. */
+  readonly tailLightMeshes: readonly THREE.Mesh[];
   readonly mirrorMeshes?: {
     readonly left: THREE.Mesh | null;
     readonly right: THREE.Mesh | null;
@@ -153,6 +155,10 @@ const POLE_NODE_NAME_RE =
   /(shtanga|штанг|trolley_pole|pantograph|пантograph|багор|pole[_-]?(left|right|l|r)?|left[_-]?pole|right[_-]?pole)/i;
 
 function findPoleNodes(root: THREE.Object3D): THREE.Object3D[] {
+  // Модели с extras.role (trolleybus_all_models): ровно две ноды trolley_pole;
+  // контейнер «Poles» в regex-поиске ниже давал бы 3 совпадения.
+  const roleNodes = collectRoleNodes(root, 'trolley_pole');
+  if (roleNodes.length > 0) return roleNodes.length === 2 ? roleNodes : [];
   const found: THREE.Object3D[] = [];
   root.traverse((obj) => {
     if (obj === root) return;
@@ -160,6 +166,61 @@ function findPoleNodes(root: THREE.Object3D): THREE.Object3D[] {
   });
   // Ровно две штанги (левая/правая); больше — не интерпретируем.
   return found.length === 2 ? found : [];
+}
+
+/** Роль ноды из glTF extras (userData после GLTFLoader): 'headlight', 'door_pivot', … */
+function nodeRole(obj: THREE.Object3D): string | undefined {
+  const role = (obj.userData as { role?: unknown } | undefined)?.role;
+  return typeof role === 'string' ? role : undefined;
+}
+
+function nodeSide(obj: THREE.Object3D): 'left' | 'right' {
+  const side = (obj.userData as { side?: unknown } | undefined)?.side;
+  if (side === 'r' || side === 'right') return 'right';
+  return 'left';
+}
+
+function collectRoleNodes(root: THREE.Object3D, role: string): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj !== root && nodeRole(obj) === role) out.push(obj);
+  });
+  return out;
+}
+
+function collectMeshesUnder(obj: THREE.Object3D): THREE.Mesh[] {
+  const out: THREE.Mesh[] = [];
+  obj.traverse((ch) => {
+    if (ch instanceof THREE.Mesh && ch.geometry) out.push(ch);
+  });
+  return out;
+}
+
+/**
+ * Убирает из загруженной сцены то, что ведёт симулятор сам: встроенные
+ * KHR_lights_punctual (SpotLight/PointLight модели — иначе все шейдеры сцены
+ * пересобираются под точечные источники), видимые конусы фар (role
+ * headlight_beam) и дворники модели (анимируются процедурные).
+ */
+function stripEmbeddedSceneExtras(root: THREE.Object3D): void {
+  const toRemove: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Light) {
+      toRemove.push(obj);
+      return;
+    }
+    const role = nodeRole(obj);
+    if (role === 'headlight_beam' || role === 'wiper' || role === 'punctual_light') {
+      toRemove.push(obj);
+    }
+  });
+  for (const obj of toRemove) obj.parent?.remove(obj);
+}
+
+/** Материал-«линза» (светится): не корпус фары и не кузовной металл. */
+function isLightLensMaterial(mat: THREE.Material | undefined): boolean {
+  const lower = (mat?.name ?? '').toLowerCase();
+  return /lens|headlight|drl|indicator|brake|tail|glow|marker|revers/.test(lower);
 }
 
 /**
@@ -306,16 +367,40 @@ function classifyWheelByNameOrPos(
   let side: Side = localPosInChassis.x < 0 ? 'left' : 'right';
   let axle: AxleType = localPosInChassis.z < 0 ? 'front' : 'rear';
 
-  if (lower.includes('fl') || lower.includes('front_left') || lower.includes('wheel_1')) {
-    side = 'left';
-    axle = 'front';
-  } else if (lower.includes('fr') || lower.includes('front_right') || lower.includes('wheel_2')) {
-    side = 'right';
-    axle = 'front';
-  } else if (lower.includes('rl') || lower.includes('rear_left') || lower.includes('wheel_3')) {
+  // Средняя (ведущая) ось сочленённых моделей (Wheel_Spin_ML/MR) не рулит —
+  // относим к задней оси, даже если она стоит чуть впереди центра.
+  if (lower.includes('_ml') || lower.includes('middle_left')) {
     side = 'left';
     axle = 'rear';
-  } else if (lower.includes('rr') || lower.includes('rear_right') || lower.includes('wheel_4')) {
+  } else if (lower.includes('_mr') || lower.includes('middle_right')) {
+    side = 'right';
+    axle = 'rear';
+  } else if (
+    lower.includes('fl') ||
+    lower.includes('front_left') ||
+    lower.includes('wheel_1')
+  ) {
+    side = 'left';
+    axle = 'front';
+  } else if (
+    lower.includes('fr') ||
+    lower.includes('front_right') ||
+    lower.includes('wheel_2')
+  ) {
+    side = 'right';
+    axle = 'front';
+  } else if (
+    lower.includes('rl') ||
+    lower.includes('rear_left') ||
+    lower.includes('wheel_3')
+  ) {
+    side = 'left';
+    axle = 'rear';
+  } else if (
+    lower.includes('rr') ||
+    lower.includes('rear_right') ||
+    lower.includes('wheel_4')
+  ) {
     side = 'right';
     axle = 'rear';
   }
@@ -527,6 +612,79 @@ function splitAndBindWheelMeshesInOrient(
   return result.length > 0 ? result : null;
 }
 
+/**
+ * Колёса моделей с extras.role: нода wheel_steer_pivot (поворотная цапфа,
+ * напр. Wheel_Steer_FL) → steerGroup ровно в её позиции; дочерняя wheel_spin
+ * (Wheel_Spin_FL) → spinGroup в её позиции (у сочленённого 280T средняя ось
+ * ML/MR — wheel_spin без цапфы, тогда steer = spin). Меши колеса переносятся
+ * в кадр orientGroup и сдвигаются на −spinPos. Возвращает null, если ролей нет
+ * (тогда работает общий путь по именам).
+ */
+function bindModelWheelsByRoles(
+  orientGroup: THREE.Group,
+  disposer: RenderDisposer
+): { wheels: ModelWheelNode[]; spinAxis: 'x'; spinSign: -1 } | null {
+  const spinNodes = collectRoleNodes(orientGroup, 'wheel_spin');
+  if (spinNodes.length === 0) return null;
+  orientGroup.updateMatrixWorld(true);
+  const invOrient = orientGroup.matrixWorld.clone().invert();
+
+  // Каждая нода wheel_spin — своё колесо. Цапфа (wheel_steer_pivot) задаёт
+  // точку поворота; у задних колёс моделей без задней управляемой оси цапфы
+  // нет (Wheel_Spin_RL/RR лежат прямо под «Wheels») — тогда steer = spin.
+  // Одну цапфу убираем из иерархии один раз, после всех её колёс.
+  const removedSteers = new Set<THREE.Object3D>();
+  const wheels: ModelWheelNode[] = [];
+  for (const spinNode of spinNodes) {
+    let steerNode: THREE.Object3D | null = null;
+    let p: THREE.Object3D | null = spinNode.parent;
+    while (p && p !== orientGroup) {
+      if (nodeRole(p) === 'wheel_steer_pivot') {
+        steerNode = p;
+        break;
+      }
+      p = p.parent;
+    }
+    const refNode = steerNode ?? spinNode;
+    const steerPos = new THREE.Vector3()
+      .setFromMatrixPosition(refNode.matrixWorld)
+      .applyMatrix4(invOrient);
+    const spinPos = new THREE.Vector3()
+      .setFromMatrixPosition(spinNode.matrixWorld)
+      .applyMatrix4(invOrient);
+
+    const steerGroup = new THREE.Group();
+    steerGroup.name = `wheel_steer_${refNode.name}`;
+    steerGroup.position.copy(steerPos);
+    const spinGroup = new THREE.Group();
+    spinGroup.name = `wheel_spin_${spinNode.name}`;
+    spinGroup.position.copy(spinPos.clone().sub(steerPos));
+    steerGroup.add(spinGroup);
+
+    for (const ch of collectMeshesUnder(spinNode)) {
+      const rel = invOrient.clone().multiply(ch.matrixWorld);
+      const geo = ch.geometry.clone();
+      geo.applyMatrix4(rel);
+      geo.translate(-spinPos.x, -spinPos.y, -spinPos.z);
+      disposer.track(geo);
+      const moved = new THREE.Mesh(geo, ch.material);
+      moved.name = ch.name;
+      spinGroup.add(moved);
+    }
+    if (spinGroup.children.length === 0) continue;
+    orientGroup.add(steerGroup);
+    const { side, axle } = classifyWheelByNameOrPos(spinNode.name, steerPos);
+    wheels.push({ side, axle, steerGroup, spinGroup });
+    if (steerNode && !removedSteers.has(steerNode)) {
+      removedSteers.add(steerNode);
+    }
+  }
+  // Исходные ноды колёс больше не нужны (меши скопированы в spinGroup).
+  for (const steerNode of removedSteers) steerNode.parent?.remove(steerNode);
+  for (const spinNode of spinNodes) spinNode.parent?.remove(spinNode);
+  return wheels.length > 0 ? { wheels, spinAxis: 'x', spinSign: -1 } : null;
+}
+
 function bindModelWheels(
   orientGroup: THREE.Group,
   modelRotatedPlus90: boolean,
@@ -702,15 +860,22 @@ function bindModelDoors(
   orientGroup.updateMatrixWorld(true);
   const invOrientWorld = orientGroup.matrixWorld.clone().invert();
 
-  // 1. Проверяем явные именованные узлы дверей (door / dver / entry, исключая dver_cabin)
-  const namedDoors: THREE.Object3D[] = [];
+  // 1. Проверяем явные именованные узлы дверей (door / dver / entry, исключая dver_cabin).
+  //    В моделях с extras.role створки помечены role=door_pivot (Door1_FrontLeaf_Pivot…):
+  //    берём их напрямую — эвристика по именам ниже на такой иерархии (контейнер
+  //    Doors → pivot-группа → дочерние меши с тем же именем) находила бы меши
+  //    внутри створок вместо самих створок.
+  const roleLeaves = collectRoleNodes(orientGroup, 'door_pivot');
+  const namedDoors: THREE.Object3D[] = [...roleLeaves];
   const hasDescendantDoor = (node: THREE.Object3D): boolean => {
     for (const ch of node.children) {
       if (isNamedDoorWithMat(ch) || hasDescendantDoor(ch)) return true;
     }
     return false;
   };
-  orientGroup.traverse((obj) => {
+  if (roleLeaves.length > 0) {
+    // skip name heuristics
+  } else orientGroup.traverse((obj) => {
     if (obj === orientGroup || !isNamedDoorWithMat(obj)) return;
     // Если внутри группы двери есть вложенные створки (например Dver_03 -> dvery08, dvery09),
     // берём сами створки, а не общий контейнер проёма
@@ -1151,6 +1316,132 @@ function splitMeshBySideX(
   return { leftMesh, rightMesh };
 }
 
+/**
+ * Свет моделей с extras.role: headlight/drl → фары, indicator (side l/r) →
+ * поворотники, brake → стопы, tail → габариты, glow-* → светящиеся квады
+ * соответствующих ламп. Берём только меши с материалом-«линзой»: корпус фары
+ * может использовать общий кузовной металл (MAT_DarkMetal), и его emissive
+ * нельзя трогать. Материалы клонируются на группу (левые/правые поворотники
+ * делят один MAT_IndicatorAmber — без клона мигали бы оба борта).
+ * Возвращает null, если ролей нет — работает прежний разбор по именам.
+ */
+function bindModelLightsByRoles(
+  orientGroup: THREE.Group,
+  disposer: RenderDisposer
+): {
+  headlightMeshes: THREE.Mesh[];
+  headlightPositions: { left: THREE.Vector3; right: THREE.Vector3 } | null;
+  turnLeftMeshes: THREE.Mesh[];
+  turnRightMeshes: THREE.Mesh[];
+  brakeLightMeshes: THREE.Mesh[];
+  tailLightMeshes: THREE.Mesh[];
+  hasBtzUpperBrakeOnly: boolean;
+} | null {
+  const roleNodes = [
+    'headlight',
+    'drl',
+    'indicator',
+    'brake',
+    'tail',
+    'glow'
+  ].flatMap((r) => collectRoleNodes(orientGroup, r));
+  if (roleNodes.length === 0) return null;
+  orientGroup.updateMatrixWorld(true);
+  const invOrientWorld = orientGroup.matrixWorld.clone().invert();
+
+  type Kind = 'headlight' | 'tail' | 'brake' | 'turnLeft' | 'turnRight';
+  const buckets: Record<Kind, THREE.Mesh[]> = {
+    headlight: [],
+    tail: [],
+    brake: [],
+    turnLeft: [],
+    turnRight: []
+  };
+  // Линзы фар (role=headlight): их габарит задаёт позицию SpotLight'ов.
+  // Нода фары может не иметь translation — геометрия запечена в мировых координатах.
+  const headlightLensMeshes: THREE.Mesh[] = [];
+  const hasBtzUpperBrakeOnly = false;
+
+  for (const node of roleNodes) {
+    const role = nodeRole(node);
+    let kind: Kind | null = null;
+    if (role === 'headlight' || role === 'drl') {
+      kind = 'headlight';
+    } else if (role === 'tail') {
+      kind = 'tail';
+    } else if (role === 'brake') {
+      kind = 'brake';
+    } else if (role === 'indicator') {
+      kind = nodeSide(node) === 'right' ? 'turnRight' : 'turnLeft';
+    } else if (role === 'glow') {
+      const low = node.name.toLowerCase();
+      if (low.includes('indicator')) kind = low.endsWith('_r') ? 'turnRight' : 'turnLeft';
+      else if (low.includes('brake')) kind = 'brake';
+      else if (low.includes('tail')) kind = 'tail';
+      else kind = 'headlight'; // Glow_Headlight_*, Glow_Fog_*
+    }
+    if (!kind) continue;
+    for (const mesh of collectMeshesUnder(node)) {
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mat || !isLightLensMaterial(mat)) continue;
+      buckets[kind].push(mesh);
+      if (role === 'headlight') headlightLensMeshes.push(mesh);
+    }
+  }
+  if (roleNodes.every((n) => nodeRole(n) === 'glow')) {
+    // Только квады без линз — ничего не ведём (не должно случаться).
+    return null;
+  }
+
+  // Клонирование материалов: один клон на (группу, исходный материал).
+  const cloneFor = (kind: Kind, meshes: THREE.Mesh[]): void => {
+    const clones = new Map<THREE.Material, THREE.Material>();
+    for (const mesh of meshes) {
+      const src = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.Material;
+      let mat = clones.get(src);
+      if (!mat) {
+        mat = disposer.track(src.clone());
+        mat.name = `${src.name || 'lens'}_${kind}`;
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.emissive) {
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0;
+        }
+        clones.set(src, mat);
+      }
+      mesh.material = mat;
+    }
+  };
+  for (const kind of Object.keys(buckets) as Kind[]) cloneFor(kind, buckets[kind]);
+
+  let leftHeadlightPos: THREE.Vector3 | null = null;
+  let rightHeadlightPos: THREE.Vector3 | null = null;
+  for (const mesh of headlightLensMeshes) {
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (box.isEmpty()) continue;
+    const c = new THREE.Vector3();
+    box.getCenter(c);
+    // Габарит в мире → кадр orientGroup → кадр шасси (как в bindModelLights).
+    const chassis = c.applyMatrix4(invOrientWorld).multiply(orientGroup.scale).add(orientGroup.position);
+    if (chassis.x < 0) {
+      if (!leftHeadlightPos) leftHeadlightPos = chassis;
+    } else if (!rightHeadlightPos) rightHeadlightPos = chassis;
+  }
+
+  return {
+    headlightMeshes: buckets.headlight,
+    headlightPositions:
+      leftHeadlightPos && rightHeadlightPos
+        ? { left: leftHeadlightPos, right: rightHeadlightPos }
+        : null,
+    turnLeftMeshes: buckets.turnLeft,
+    turnRightMeshes: buckets.turnRight,
+    brakeLightMeshes: buckets.brake,
+    tailLightMeshes: buckets.tail,
+    hasBtzUpperBrakeOnly
+  };
+}
+
 function bindModelLights(
   orientGroup: THREE.Group,
   chassisCenterX: number,
@@ -1161,6 +1452,7 @@ function bindModelLights(
   turnLeftMeshes: THREE.Mesh[];
   turnRightMeshes: THREE.Mesh[];
   brakeLightMeshes: THREE.Mesh[];
+  tailLightMeshes: THREE.Mesh[];
   hasBtzUpperBrakeOnly: boolean;
 } {
   orientGroup.updateMatrixWorld(true);
@@ -1291,6 +1583,7 @@ function bindModelLights(
     turnLeftMeshes,
     turnRightMeshes,
     brakeLightMeshes,
+    tailLightMeshes: [],
     hasBtzUpperBrakeOnly
   };
 }
@@ -1489,16 +1782,23 @@ function mergeStaticBodyMeshes(
     // Оставляем материалы кузова с ливреей (.007, .009, .011 и цвета #36796f / #a8091e)
     // незапечёнными, чтобы динамически менять скин (classic / modern / eco).
     const hex = mat.color?.getHex?.() ?? 0;
+    // Ливрея: MAT_Paint* (кроме белых/кремовых) остаётся материалом — скин
+    // перекрашивает его в рантайме.
+    const isLiveryPaint = /^mat_paint(?!white|cream)/.test(matLower);
     if (
       matLower === '.007' ||
       matLower === '.009' ||
       matLower === '.011' ||
       hex === 0xa8091e ||
       hex === 0x36796f ||
-      hex === 0x007c5b
+      hex === 0x007c5b ||
+      isLiveryPaint
     ) {
       continue;
     }
+    // Отражающие PBR-материалы (хром, металл, глянец) не запекаем в vertex
+    // colors: запекание огрубляет их до roughness 0.55 / metalness 0.
+    if (mat.metalness >= 0.4 || mat.roughness <= 0.2) continue;
     solidPlainMeshes.push(m);
   }
 
@@ -1574,7 +1874,10 @@ function collectLiveryMaterials(
       lower === '.007' ||
       lower === '.011' ||
       isColorCloseHex(mat.color, 0x36796f) ||
-      isColorCloseHex(mat.color, 0x007c5b)
+      isColorCloseHex(mat.color, 0x007c5b) ||
+      // Модели с MAT_Paint*: ливрея перекрашивает цветной металл, белые/кремовые
+      // части (MAT_PaintWhite/Cream) не трогаем.
+      /^mat_paint(?!white|cream)/.test(lower)
     ) {
       const cloned = disposer.track(mat.clone());
       cloned.name = mat.name;
@@ -1613,6 +1916,9 @@ export function prepareLoadedVehicleScene(
   disposer: RenderDisposer
 ): LoadedVehicleModel {
   trackSceneResources(rawScene, disposer);
+  // Встроенные светильники/лучи/дворники модели — до измерения габаритов
+  // (конус луча вытянул бы Box3 вперёд на ~4 м и исказил масштаб).
+  stripEmbeddedSceneExtras(rawScene);
   // Нормали + антизеркальность до любых измерений/поворотов.
   normalizeModelGeometry(rawScene);
   // Ноды штанг ищем ДО чистки артефактов и защищаем от удаления —
@@ -1681,10 +1987,14 @@ export function prepareLoadedVehicleScene(
   );
   rootGroup.add(orientGroup);
 
-  const bound = bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
+  const bound =
+    bindModelWheelsByRoles(orientGroup, disposer) ??
+    bindModelWheels(orientGroup, rotatedPlus90, orientedCenter, disposer);
   const boundDoors = bindModelDoors(orientGroup, vehicleCfg, disposer);
   const steeringWheel = bindModelSteeringWheel(orientGroup, disposer);
-  const lights = bindModelLights(orientGroup, orientedCenter.x, disposer);
+  const lights =
+    bindModelLightsByRoles(orientGroup, disposer) ??
+    bindModelLights(orientGroup, orientedCenter.x, disposer);
   const poleMounts = bindModelPoles(rootGroup, poleCandidates, vehicleCfg);
 
   // Поиск 3D-мешей зеркал (например Serkalo_Sad01_steklo_0 / Serkalo_Sad12_steklo_0 в ЗиУ-682Г)
@@ -1699,10 +2009,24 @@ export function prepareLoadedVehicleScene(
     b.getCenter(c);
     mirrorCandidates.push({ mesh: obj, centerX: c.x });
   });
-  const mirrorLeft: THREE.Mesh | null =
+  let mirrorLeft: THREE.Mesh | null =
     mirrorCandidates.find((m) => m.centerX < 0)?.mesh ?? null;
-  const mirrorRight: THREE.Mesh | null =
+  let mirrorRight: THREE.Mesh | null =
     mirrorCandidates.find((m) => m.centerX >= 0)?.mesh ?? null;
+  // role=mirror: нода зеркала (корпус + стекло) — берём меш со стеклом
+  // (материал *MirrorGlass*), иначе крайний меш ноды.
+  for (const mNode of collectRoleNodes(rootGroup, 'mirror')) {
+    let glass: THREE.Mesh | null = null;
+    let fallback: THREE.Mesh | null = null;
+    for (const ch of collectMeshesUnder(mNode)) {
+      if (!fallback) fallback = ch;
+      if (getMaterialNames(ch).some((m) => m.includes('mirror'))) glass = ch;
+    }
+    const pick = glass ?? fallback;
+    if (!pick) continue;
+    if (nodeSide(mNode) === 'right') mirrorRight = pick;
+    else mirrorLeft = pick;
+  }
 
   for (const mMesh of [mirrorLeft, mirrorRight]) {
     if (!mMesh || !mMesh.geometry) continue;
@@ -1736,6 +2060,7 @@ export function prepareLoadedVehicleScene(
   for (const tl of lights.turnLeftMeshes) dynamicRoots.add(tl);
   for (const tr of lights.turnRightMeshes) dynamicRoots.add(tr);
   for (const bl of lights.brakeLightMeshes) dynamicRoots.add(bl);
+  for (const tl of lights.tailLightMeshes) dynamicRoots.add(tl);
 
   mergeStaticBodyMeshes(orientGroup, dynamicRoots, disposer);
 
@@ -1795,6 +2120,7 @@ export function prepareLoadedVehicleScene(
     turnLeftMeshes: lights.turnLeftMeshes,
     turnRightMeshes: lights.turnRightMeshes,
     brakeLightMeshes: lights.brakeLightMeshes,
+    tailLightMeshes: lights.tailLightMeshes,
     mirrorMeshes: {
       left: mirrorLeft,
       right: mirrorRight

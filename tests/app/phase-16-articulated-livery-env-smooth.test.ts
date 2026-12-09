@@ -275,12 +275,19 @@ describe('Phase 16 / 16.1: ЗиУ-682 default, customModelUrl GLB, Slow Env & We
     }
   });
 
-  it('cycles park models ziu9 -> ziu682_blue -> btz5276, cycles liveries, and runs slow day-night + rare weather', () => {
+  it('cycles park models ziu9 -> ziu682_blue -> btz5276 -> …(10 моделей)… -> ziu9, cycles liveries, and runs slow day-night + rare weather', () => {
     const renderer = new TrolleybusRenderer(null, ziu9, simSettings);
     try {
       expect(renderer.getVehicleModelType()).toBe('ziu9');
       expect(renderer.toggleVehicleModel()).toBe('ziu682_blue');
       expect(renderer.toggleVehicleModel()).toBe('btz5276');
+      expect(renderer.toggleVehicleModel()).toBe('ziu682');
+      expect(renderer.toggleVehicleModel()).toBe('trolza5265');
+      expect(renderer.toggleVehicleModel()).toBe('trollino12');
+      expect(renderer.toggleVehicleModel()).toBe('sinara_v2');
+      expect(renderer.toggleVehicleModel()).toBe('cityliner');
+      expect(renderer.toggleVehicleModel()).toBe('ikarus260t');
+      expect(renderer.toggleVehicleModel()).toBe('ikarus280t');
       expect(renderer.toggleVehicleModel()).toBe('ziu9');
       expect(renderer.getVehicleLivery()).toBe('classic');
       expect(renderer.cycleVehicleLivery()).toBe('modern');

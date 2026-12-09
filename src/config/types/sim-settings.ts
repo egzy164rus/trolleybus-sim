@@ -68,7 +68,18 @@ export interface SoundConfig {
   readonly enabled: boolean;
 }
 
-export type VehicleModelSetting = 'ziu9' | 'ziu682_blue' | 'btz5276' | 'sinara';
+export type VehicleModelSetting =
+  | 'ziu9'
+  | 'ziu682_blue'
+  | 'btz5276'
+  | 'ziu682'
+  | 'trolza5265'
+  | 'trollino12'
+  | 'sinara_v2'
+  | 'cityliner'
+  | 'ikarus260t'
+  | 'ikarus280t'
+  | 'sinara';
 export type VehicleLiverySetting = 'classic' | 'modern' | 'eco';
 
 export interface VehicleVisualSettingsConfig {

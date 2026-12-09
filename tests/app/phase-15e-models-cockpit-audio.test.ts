@@ -232,6 +232,9 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
       expect(renderer.getVehicleModelType()).toBe('ziu682_blue');
       expect(renderer.toggleVehicleModel()).toBe('btz5276');
       expect(renderer.getVehicleModelType()).toBe('btz5276');
+      // Далее — модели из trolleybus_all_models; полный круг из 10 возвращается к ziu9.
+      expect(renderer.toggleVehicleModel()).toBe('ziu682');
+      expect(renderer.setVehicleModel('ikarus280t')).toBe('ikarus280t');
       expect(renderer.toggleVehicleModel()).toBe('ziu9');
       expect(renderer.setVehicleModel('sinara')).toBe('sinara');
       expect(renderer.getVehicleModelType()).toBe('sinara');

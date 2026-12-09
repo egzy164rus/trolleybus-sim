@@ -14,27 +14,65 @@ import {
 import { buildProceduralSinaraModel } from './procedural-sinara';
 
 export type TurnSignalState = 'off' | 'left' | 'right' | 'hazard';
-export type VehicleModelType = 'ziu9' | 'ziu682_blue' | 'btz5276' | 'sinara';
+/** GLB-модели из public/models (без процедурной «Синары»). */
+export type GlbVehicleModelType =
+  | 'ziu9'
+  | 'ziu682_blue'
+  | 'btz5276'
+  | 'ziu682'
+  | 'trolza5265'
+  | 'trollino12'
+  | 'sinara_v2'
+  | 'cityliner'
+  | 'ikarus260t'
+  | 'ikarus280t';
+export type VehicleModelType = GlbVehicleModelType | 'sinara';
 export type VehicleLiveryType = 'classic' | 'modern' | 'eco';
 
 export const PARK_MODEL_META: Record<
-  'ziu9' | 'ziu682_blue' | 'btz5276',
+  GlbVehicleModelType,
   { readonly url: string; readonly label: string }
 > = {
   ziu9: { url: './models/ziu9.glb', label: 'ЗиУ-682' },
   ziu682_blue: { url: './models/ziu682-blue.glb', label: 'ЗиУ-682Г' },
-  btz5276: { url: './models/btz.glb', label: 'БТЗ-5276' }
+  btz5276: { url: './models/btz.glb', label: 'БТЗ-5276' },
+  // Модели из архива trolleybus_all_models (extras.role, текстуры вшиты, 0,8–1,1 МБ).
+  ziu682: { url: './models/ziu-682.glb', label: 'ЗиУ-682 (классик)' },
+  trolza5265: { url: './models/trolza-5265.glb', label: 'ТролЗа 5265' },
+  trollino12: { url: './models/trollino-12.glb', label: 'Solaris Trollino 12' },
+  sinara_v2: { url: './models/sinara-v2.glb', label: 'Синара v2' },
+  cityliner: { url: './models/cityliner-electric.glb', label: 'Cityliner Electric' },
+  ikarus260t: { url: './models/ikarus-260t.glb', label: 'Ikarus 260T' },
+  ikarus280t: { url: './models/ikarus-280t.glb', label: 'Ikarus 280T' }
 };
 
 /** Резервные URL, если основной файл ещё не загружен в public/models/. */
-const MODEL_URL_FALLBACKS: Record<
-  'ziu9' | 'ziu682_blue' | 'btz5276',
-  readonly string[]
-> = {
+const MODEL_URL_FALLBACKS: Record<GlbVehicleModelType, readonly string[]> = {
   ziu9: ['./models/trolleybus.glb'],
   ziu682_blue: [],
-  btz5276: ['./models/btz-5276-04.glb']
+  btz5276: ['./models/btz-5276-04.glb'],
+  ziu682: [],
+  trolza5265: [],
+  trollino12: [],
+  sinara_v2: [],
+  cityliner: [],
+  ikarus260t: [],
+  ikarus280t: []
 };
+
+/** Порядок перебора кнопкой «Сменить троллейбус». */
+const MODEL_CYCLE_ORDER: readonly VehicleModelType[] = [
+  'ziu9',
+  'ziu682_blue',
+  'btz5276',
+  'ziu682',
+  'trolza5265',
+  'trollino12',
+  'sinara_v2',
+  'cityliner',
+  'ikarus260t',
+  'ikarus280t'
+];
 
 export const LIVERY_PALETTE: Record<
   VehicleLiveryType,
@@ -716,9 +754,8 @@ export class TrolleybusVisual {
   }
 
   public cycleVehicleModel(): VehicleModelType {
-    const order: readonly VehicleModelType[] = ['ziu9', 'ziu682_blue', 'btz5276'];
-    const idx = order.indexOf(this.requestedModelType);
-    const next = order[(idx + 1) % order.length] ?? 'ziu9';
+    const idx = MODEL_CYCLE_ORDER.indexOf(this.requestedModelType);
+    const next = MODEL_CYCLE_ORDER[(idx + 1) % MODEL_CYCLE_ORDER.length] ?? 'ziu9';
     return this.setVehicleModel(next);
   }
 
@@ -787,6 +824,14 @@ export class TrolleybusVisual {
         if (mat && 'emissive' in mat && mat.emissive) {
           mat.emissive.setHex(enabled ? 0xfff7d6 : 0x000000);
           mat.emissiveIntensity = enabled ? 2.4 : 0;
+        }
+      }
+      // Габаритные огни (role=tail в новых моделях) — красные, вместе с фарами.
+      for (let i = 0; i < m.tailLightMeshes.length; i++) {
+        const mat = m.tailLightMeshes[i]!.material as THREE.MeshStandardMaterial;
+        if (mat && 'emissive' in mat && mat.emissive) {
+          mat.emissive.setHex(enabled ? 0xff2a1a : 0x000000);
+          mat.emissiveIntensity = enabled ? 1.6 : 0;
         }
       }
     }

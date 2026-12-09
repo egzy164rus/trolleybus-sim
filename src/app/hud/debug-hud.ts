@@ -684,7 +684,7 @@ export class DebugHud {
     this.modelBtn = this.makeIconButton(
       ICON_BUS,
       'ЗиУ-682',
-      'Сменить троллейбус (ЗиУ-682 / ЗиУ-682Г / БТЗ-5276)',
+      'Сменить троллейбус (10 моделей)',
       () => {
         const next = callbacks.onToggleModel?.();
         if (next) {
