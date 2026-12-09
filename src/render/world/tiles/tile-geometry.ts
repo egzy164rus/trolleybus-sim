@@ -461,6 +461,29 @@ function addMergedMesh(
  * Планарный мировой UV (XZ → uv) для горизонтальных полигонов (газон, крыша):
  * текстура непрерывна через границы тайлов, масштаб — tileM метров на тайл.
  */
+/** Детерминированный PRNG (mulberry32) — стабильная посадка деревьев по tile_id. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return (): number => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Лимит уличных деревьев на тайл (бюджет полигонов для iPhone). */
+const STREET_TREE_MAX = 180;
+
 function setPlanarWorldUv(geo: THREE.BufferGeometry, originX: number, originZ: number, tileM: number): void {
   const pos = geo.getAttribute('position');
   const uvArr = new Float32Array(pos.count * 2);
@@ -725,13 +748,9 @@ export function buildTileGroup(
   }
 
   // --- Деревья: ствол + крона ---
-  for (const f of layer(tile, 'trees')) {
-    const p = pointCoord(f);
-    if (!p) continue;
-    const r = num(f.crown_r_m, 3);
-    const trunkH = 1.7;
+  const appendTree = (wx: number, wz: number, r: number, trunkH = 1.7): void => {
     const trunk = new THREE.CylinderGeometry(0.09, 0.13, trunkH, 5);
-    trunk.translate(lx(p[0]!), groundY + trunkH * 0.5, lz(p[1]!));
+    trunk.translate(lx(wx), groundY + trunkH * 0.5, lz(wz));
     const nt = trunk.index ? trunk.toNonIndexed() : trunk;
     if (nt !== trunk) trunk.dispose();
     // UV цилиндра сохраняются и масштабируются — кора тайлится, а не тянется.
@@ -745,10 +764,10 @@ export function buildTileGroup(
     const bh = r * 1.7;
     const cy = groundY + trunkH + r * 0.85;
     const bp1 = new THREE.PlaneGeometry(bw, bh);
-    bp1.translate(lx(p[0]!), cy, lz(p[1]!));
+    bp1.translate(lx(wx), cy, lz(wz));
     const bp2 = new THREE.PlaneGeometry(bw, bh);
     bp2.rotateY(Math.PI / 2);
-    bp2.translate(lx(p[0]!), cy, lz(p[1]!));
+    bp2.translate(lx(wx), cy, lz(wz));
     const nb = mergeGeometries([bp1, bp2], false);
     bp1.dispose();
     bp2.dispose();
@@ -757,6 +776,101 @@ export function buildTileGroup(
       const nc = nb.index ? nb.toNonIndexed() : nb;
       if (nc !== nb) nb.dispose();
       crownGeos.push(nc);
+    }
+  };
+
+  for (const f of layer(tile, 'trees')) {
+    const p = pointCoord(f);
+    if (!p) continue;
+    appendTree(p[0]!, p[1]!, num(f.crown_r_m, 3));
+  }
+
+  // --- Уличные деревья вдоль дорог ---
+  // Слой sidewalks в данных повторяет оси проездов, поэтому сажаем по бровке
+  // полотна: отступ от кромки асфальта, шаг 24–38 м, детерминированно (seed =
+  // tile_id). Пропускаем перекрёстки/примыкания, здания и слишком близкие
+  // деревья. Бюджет STREET_TREE_MAX на тайл — merged-геометрия, без аллокаций
+  // в кадре (iPhone).
+  const streetTreeRng = mulberry32(hashString(tile.tile_id));
+  const placedTrees: Array<[number, number]> = [];
+  const buildingRings: number[][][] = [];
+  for (const f of layer(tile, 'buildings')) {
+    const rings = polygonRings(f);
+    if (rings && rings[0] && rings[0]!.length >= 3) buildingRings.push(rings[0]!);
+  }
+  const insideBuilding = (wx: number, wz: number): boolean => {
+    for (const ring of buildingRings) {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        // Контуры зданий — в мировых координатах, приводим к локальным тайла.
+        const xi = ring[i]![0]! - cx;
+        const zi = ring[i]![1]! - cz;
+        const xj = ring[j]![0]! - cx;
+        const zj = ring[j]![1]! - cz;
+        if (zi > wz !== zj > wz && wx < ((xj - xi) * (wz - zi)) / (zj - zi) + xi) {
+          inside = !inside;
+        }
+      }
+      if (inside) return true;
+    }
+    return false;
+  };
+  for (const r of curbRoads) {
+    if (r.halfW < 3.5) continue; // узкие проезды без посадки
+    for (let i = 1; i < r.local.length && placedTrees.length < STREET_TREE_MAX; i++) {
+      const ax = r.local[i - 1]![0]!;
+      const az = r.local[i - 1]![1]!;
+      const bx = r.local[i]![0]!;
+      const bz = r.local[i]![1]!;
+      const segLen = Math.hypot(bx - ax, bz - az);
+      if (segLen < 6) continue;
+      const ux = (bx - ax) / segLen;
+      const uz = (bz - az) / segLen;
+      let s = 8 + streetTreeRng() * 10;
+      while (s < segLen - 5 && placedTrees.length < STREET_TREE_MAX) {
+        const t = s / segLen;
+        s += 24 + streetTreeRng() * 14;
+        for (const side of [1, -1]) {
+          if (placedTrees.length >= STREET_TREE_MAX) break;
+          const off = r.halfW + 2.6;
+          const wx = ax + (bx - ax) * t - uz * off * side;
+          const wz = az + (bz - az) * t + ux * off * side;
+          // Дорога входит в несколько тайлов целиком: сажаем только свою часть.
+          if (wx < tileLx0 || wx >= tileLx1 || wz < tileLz0 || wz >= tileLz1) continue;
+          // Перекрёсток/примыкание: рядом чужое полотно — не сажаем.
+          let blocked = false;
+          for (const sg of roadSegs) {
+            if (!sg.paved) continue;
+            const dx = sg.x2 - sg.x1;
+            const dz = sg.z2 - sg.z1;
+            const l2 = dx * dx + dz * dz;
+            if (l2 > 0 && Math.abs((dx * ux + dz * uz) / Math.sqrt(l2)) > 0.85) continue;
+            let tt = l2 > 0 ? ((wx - sg.x1) * dx + (wz - sg.z1) * dz) / l2 : 0;
+            if (tt < 0) tt = 0;
+            else if (tt > 1) tt = 1;
+            // Блокирует только чужое полотно (дерево не стоит на проезжей части
+            // пересекающей дороги), а не вся зона перекрёстка.
+            if (Math.hypot(wx - (sg.x1 + dx * tt), wz - (sg.z1 + dz * tt)) < sg.halfW + 0.8) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) continue;
+          if (insideBuilding(wx, wz)) continue;
+          let tooClose = false;
+          for (let k = 0; k < placedTrees.length; k++) {
+            const q = placedTrees[k]!;
+            if (Math.hypot(q[0] - wx, q[1] - wz) < 4.5) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) continue;
+          placedTrees.push([wx, wz]);
+          // appendTree принимает мировые координаты (внутри — lx/lz).
+          appendTree(wx + cx, wz + cz, 2.1 + streetTreeRng() * 0.9, 2.6 + streetTreeRng() * 1.1);
+        }
+      }
     }
   }
 

@@ -185,10 +185,13 @@ export class TrolleybusRenderer {
     if (skyUniforms['mieCoefficient']) skyUniforms['mieCoefficient'].value = 0.004;
     if (skyUniforms['mieDirectionalG']) skyUniforms['mieDirectionalG'].value = 0.8;
     if (skyUniforms['cloudCoverage']) {
-      skyUniforms['cloudCoverage'].value = this.shadowProfile.isMobileCoarse ? 0 : 0.22;
+      // Облака: на десктопе плотные, на мобильном тире — редкие (шидер неба
+      // считается по пикселям, полный fbm на iPhone не по бюджету).
+      skyUniforms['cloudCoverage'].value = this.shadowProfile.isMobileCoarse ? 0.16 : 0.52;
     }
-    if (skyUniforms['cloudDensity']) skyUniforms['cloudDensity'].value = 0.35;
-    if (skyUniforms['cloudElevation']) skyUniforms['cloudElevation'].value = 0.45;
+    if (skyUniforms['cloudDensity']) skyUniforms['cloudDensity'].value = 0.55;
+    if (skyUniforms['cloudElevation']) skyUniforms['cloudElevation'].value = 0.55;
+    if (skyUniforms['cloudSpeed']) skyUniforms['cloudSpeed'].value = 0.00004;
     if (skyUniforms['showSunDisc']) skyUniforms['showSunDisc'].value = 1;
     if (skyUniforms['sunPosition']) {
       (skyUniforms['sunPosition'].value as THREE.Vector3)
