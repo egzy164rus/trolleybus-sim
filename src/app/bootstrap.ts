@@ -182,6 +182,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         ? simSettingsDebugRoadsideRaw
         : simSettingsRaw
   );
+  let soundPreferenceEnabled = simSettings.sound?.enabled ?? true;
   const useLegacyCity = searchParams?.get('legacyCity') === '1' || useDebugCity;
   // ?map=new — новая карта (core.json.gz + lod_manifest + стриминг тайлов):
   // имеет приоритет над статичной картой и демо-городом.
@@ -355,9 +356,13 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       freeRoamMode = isInspectMode;
       newMapSignalSystem = NewMapSignalSystem.build(coreMap, nextChoice.routeId);
       renderer.getTrafficLightRenderer().initPosts(newMapSignalSystem.getPosts());
-      motorSound.setMuted(isInspectMode);
-      crowdAudio.setMuted(isInspectMode);
-      derailSound.setEnabled(!isInspectMode);
+      const soundActive = !isInspectMode && soundPreferenceEnabled;
+      motorSound.setMuted(!soundActive);
+      crowdAudio.setMuted(!soundActive);
+      derailSound.setEnabled(soundActive);
+      announcerSound.setEnabled(soundActive);
+      wearAudio.setEnabled(soundActive);
+      hud?.setSoundState(soundActive);
       input.setHandbrake(!isInspectMode);
       resetVehicle();
       // Сброс состояния рейса под новый маршрут: объявления уже звучали,
@@ -606,21 +611,16 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   }
   const poleSound = new PoleSoundPlayer();
   const motorSound = new TractionMotorSound();
-  const wearAudio = new WearAudioPlayer({
-    enabled: !isInspectMode && (simSettings.sound?.enabled ?? true)
-  });
+  const soundActive = !isInspectMode && soundPreferenceEnabled;
+  const wearAudio = new WearAudioPlayer({ enabled: soundActive });
   const crowdAudio = new CrowdAudioPlayer();
   const derailSound = new DerailSoundPlayer(
     simSettings.sound ? { sound: simSettings.sound } : undefined
   );
-  const announcerSound = new RouteAnnouncerSound({
-    enabled: !isInspectMode && (simSettings.sound?.enabled ?? true)
-  });
-  if (isInspectMode) {
-    motorSound.setMuted(true);
-    crowdAudio.setMuted(true);
-    derailSound.setEnabled(false);
-  }
+  const announcerSound = new RouteAnnouncerSound({ enabled: soundActive });
+  motorSound.setMuted(!soundActive);
+  crowdAudio.setMuted(!soundActive);
+  derailSound.setEnabled(soundActive);
   const shiftEconomy = new ShiftEconomySystem(0);
   const trafficLights =
     !isInspectMode && isCityMode && cityMapCfg.roads.length > 0
@@ -925,14 +925,16 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         hud?.setShadowsState(next);
       },
       onToggleSound: () => {
-        const next = derailSound.setEnabled(!derailSound.isEnabled());
+        soundPreferenceEnabled = !soundPreferenceEnabled;
+        const next = !isInspectMode && soundPreferenceEnabled;
+        derailSound.setEnabled(next);
         announcerSound.setEnabled(next);
         motorSound.setMuted(!next);
         wearAudio.setEnabled(next);
         crowdAudio.setMuted(!next);
         if (next) {
-          poleSound.unlock();
           motorSound.unlock();
+          motorSound.playActivationTone();
           wearAudio.unlock();
           crowdAudio.unlock();
           derailSound.unlock();

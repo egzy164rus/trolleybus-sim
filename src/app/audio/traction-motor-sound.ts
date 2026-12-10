@@ -8,9 +8,27 @@
  * подмешаны к шумовым (розовый шум качения, воздух), поэтому звук читается
  * как механизм, а не как зуммер.
  */
+export type CreateTractionAudioContext = () => AudioContext | null;
+
 export class TractionMotorSound {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private readonly createAudioContext: CreateTractionAudioContext;
+
+  public constructor(createAudioContext?: CreateTractionAudioContext) {
+    this.createAudioContext = createAudioContext ?? (() => {
+      if (typeof window === 'undefined') return null;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      try {
+        return new AudioCtx();
+      } catch {
+        return null;
+      }
+    });
+  }
 
   // Гул двигателя/редуктора (низкочастотная пила через мягкий фильтр)
   private motorOsc: OscillatorNode | null = null;
@@ -40,18 +58,9 @@ export class TractionMotorSound {
   private initialized = false;
 
   public unlock(): void {
-    if (typeof window === 'undefined') return;
-
     if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      try {
-        this.ctx = new AudioCtx();
-      } catch {
-        return;
-      }
+      this.ctx = this.createAudioContext();
+      if (!this.ctx) return;
     }
 
     if (this.ctx.state === 'suspended') {
@@ -217,6 +226,28 @@ export class TractionMotorSound {
     return this.muted;
   }
 
+  /** Короткий контрольный тон по нажатию «Включить звук» — через тот же контекст. */
+  public playActivationTone(): void {
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(740, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.12);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } catch {
+      // При запрещённом/закрытом контексте звук не должен ломать управление.
+    }
+  }
+
   /**
    * Обновляет синтез каждый кадр по скорости (м/с), тяговому моменту (Н*м),
    * рекуперации (Н*м) и наличию напряжения 600 В.
@@ -262,10 +293,10 @@ export class TractionMotorSound {
     // без питания и без движения — тишина. Это также слышно на динамике телефона.
     const idlePowered = hasPower && speedAbs < 0.35 && loadNorm < 0.08;
     const targetVolume = idlePowered
-      ? 0.052
+      ? 0.078
       : speedAbs < 0.15 && loadNorm < 0.05
         ? 0
-        : Math.min(0.14, 0.028 + speedNorm * 0.05 + loadNorm * 0.055);
+        : Math.min(0.24, 0.055 + speedNorm * 0.105 + loadNorm * 0.075);
 
     // Частоты: двигатель 42→112 Гц, редуктор/зубчатая передача 240→880 Гц,
     // инвертор 2,8→4,2 кГц (чем ниже нагрузка, тем тише свист).

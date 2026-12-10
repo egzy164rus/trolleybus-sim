@@ -13,19 +13,29 @@ export class CrowdAudioPlayer {
   private muted = false;
 
   public unlock(): void {
-    if (typeof window === 'undefined' || this.initialized) return;
+    if (typeof window === 'undefined') return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
-    try {
-      this.ctx = new AudioCtx();
-      this.initialized = true;
+    if (!this.ctx) {
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return;
+      }
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    if (this.initialized) return;
 
+    try {
+      const ctx = this.ctx;
       // Розовый шум для мягкого гула толпы на остановке/в салоне
-      const bufferSize = this.ctx.sampleRate * 2;
-      const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const bufferSize = Math.floor(ctx.sampleRate * 2);
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
       let b0 = 0;
       let b1 = 0;
@@ -38,33 +48,40 @@ export class CrowdAudioPlayer {
         data[i] = (b0 + b1 + b2 + white * 0.18) * 0.16;
       }
 
-      const noiseSrc = this.ctx.createBufferSource();
+      const noiseSrc = ctx.createBufferSource();
       noiseSrc.buffer = noiseBuffer;
       noiseSrc.loop = true;
 
-      this.crowdFilter = this.ctx.createBiquadFilter();
+      this.crowdFilter = ctx.createBiquadFilter();
       this.crowdFilter.type = 'bandpass';
       this.crowdFilter.frequency.value = 520;
       this.crowdFilter.Q.value = 1.4;
 
-      this.lfoOsc = this.ctx.createOscillator();
+      this.lfoOsc = ctx.createOscillator();
       this.lfoOsc.frequency.value = 0.35;
-      const lfoGain = this.ctx.createGain();
+      const lfoGain = ctx.createGain();
       lfoGain.gain.value = 160;
       this.lfoOsc.connect(lfoGain);
       lfoGain.connect(this.crowdFilter.frequency);
 
-      this.crowdGain = this.ctx.createGain();
+      this.crowdGain = ctx.createGain();
       this.crowdGain.gain.value = 0;
 
       noiseSrc.connect(this.crowdFilter);
       this.crowdFilter.connect(this.crowdGain);
-      this.crowdGain.connect(this.ctx.destination);
+      this.crowdGain.connect(ctx.destination);
 
       noiseSrc.start();
       this.lfoOsc.start();
+      this.initialized = true;
     } catch {
+      const failedCtx = this.ctx;
       this.ctx = null;
+      this.crowdGain = null;
+      this.crowdFilter = null;
+      this.lfoOsc = null;
+      this.initialized = false;
+      if (failedCtx && failedCtx.state !== 'closed') void failedCtx.close().catch(() => {});
     }
   }
 

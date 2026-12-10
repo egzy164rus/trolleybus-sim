@@ -9,6 +9,7 @@ import {
   type SpeechSynthesisUtteranceLike
 } from '../../src/app/audio/route-announcer-sound';
 import { DebugHud, isDebugHudQueryEnabled } from '../../src/app/hud/debug-hud';
+import { TractionMotorSound } from '../../src/app/audio/traction-motor-sound';
 import { validateSimSettingsConfig, validateTrolleybusConfig } from '../../src/config';
 import { type SimControlCommand, SimulationCore } from '../../src/core';
 import {
@@ -357,6 +358,91 @@ describe('Phase 15.E: ЗиУ-9 GLB split, procedural Синара, model switch,
     } finally {
       hud.dispose();
       dom.restore();
+    }
+  });
+
+  it('sound enable schedules an audible confirmation and raises the moving motor mix', () => {
+    type MockParam = {
+      value: number;
+      setValueAtTime: ReturnType<typeof vi.fn>;
+      setTargetAtTime: ReturnType<typeof vi.fn>;
+      linearRampToValueAtTime: ReturnType<typeof vi.fn>;
+      exponentialRampToValueAtTime: ReturnType<typeof vi.fn>;
+    };
+    type MockNode = {
+      gain: MockParam;
+      frequency: MockParam;
+      detune: MockParam;
+      Q: MockParam;
+      type: string;
+      loop: boolean;
+      buffer: AudioBuffer | null;
+      connect: ReturnType<typeof vi.fn>;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    };
+    const makeParam = (): MockParam => ({
+      value: 0,
+      setValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn()
+    });
+    const makeNode = (): MockNode => ({
+      gain: makeParam(),
+      frequency: makeParam(),
+      detune: makeParam(),
+      Q: makeParam(),
+      type: '',
+      loop: false,
+      buffer: null,
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn()
+    });
+    const oscillators: MockNode[] = [];
+    const gains: MockNode[] = [];
+    const context = {
+      state: 'running',
+      sampleRate: 8000,
+      currentTime: 0,
+      destination: {},
+      resume: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      createGain: vi.fn(() => {
+        const node = makeNode();
+        gains.push(node);
+        return node;
+      }),
+      createOscillator: vi.fn(() => {
+        const node = makeNode();
+        oscillators.push(node);
+        return node;
+      }),
+      createBiquadFilter: vi.fn(() => makeNode()),
+      createBufferSource: vi.fn(() => makeNode()),
+      createBuffer: vi.fn((_channels: number, length: number) => ({
+        getChannelData: () => new Float32Array(length)
+      }))
+    } as unknown as AudioContext;
+    const motorSound = new TractionMotorSound(() => context);
+
+    try {
+      motorSound.unlock();
+      motorSound.update(10, 900, 0, true);
+      const masterTargets = gains[0]!.gain.setTargetAtTime.mock.calls.map((call) => call[0] as number);
+      expect(Math.max(...masterTargets)).toBeGreaterThan(0.1);
+
+      motorSound.playActivationTone();
+      const tone = oscillators[oscillators.length - 1]!;
+      expect(tone.frequency.setValueAtTime).toHaveBeenCalledWith(740, 0);
+      expect(tone.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(980, 0.12);
+      expect(tone.start).toHaveBeenCalledWith(0);
+      expect(tone.stop).toHaveBeenCalledWith(0.25);
+      expect(tone.connect).toHaveBeenCalledWith(gains[gains.length - 1]);
+      expect(gains[gains.length - 1]!.connect).toHaveBeenCalledWith(context.destination);
+    } finally {
+      motorSound.dispose();
     }
   });
 });

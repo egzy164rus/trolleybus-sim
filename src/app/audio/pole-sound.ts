@@ -18,7 +18,7 @@ export class PoleSoundPlayer {
       this.noiseBuffer = this.createSparkBuffer(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
   }
 

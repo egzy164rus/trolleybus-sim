@@ -69,7 +69,7 @@ export class DerailSoundPlayer {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
   }
 
