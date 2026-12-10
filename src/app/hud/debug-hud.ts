@@ -13,6 +13,8 @@ export interface DebugHudCallbacks {
   readonly onCycleCamera: () => void;
   readonly onTopDownCamera?: () => void;
   readonly onToggleDoors: () => void;
+  readonly onToggleHandbrake?: () => void;
+  readonly onToggleReverse?: () => void;
   readonly onToggleFullscreen?: () => void;
   readonly onToggleTouchControls?: () => void;
   readonly onToggleShadows?: () => void;
@@ -274,6 +276,12 @@ const ICON_DOORS =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
 const ICON_POLES =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+const ICON_HANDBRAKE =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 17V7h3a3 3 0 0 1 0 6h-3"/></svg>';
+const ICON_GEAR_FORWARD =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4"/><path d="m5 11 7-7 7 7"/></svg>';
+const ICON_GEAR_REVERSE =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16"/><path d="m19 13-7 7-7-7"/></svg>';
 const ICON_CAMERA =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
 const ICON_SOUND =
@@ -365,29 +373,46 @@ function ensureHudStyles(): void {
         font-size: 12px;
       }
       .hud-icon-btn svg { width: 18px; height: 18px; }
-      .hud-touch-toolbar {
+      .hud-top-row-touch {
         width: 100%;
-        align-items: stretch !important;
-      }
-      .hud-touch-controls {
-        width: 100%;
-        max-width: 100%;
         box-sizing: border-box;
         flex-wrap: nowrap !important;
-        justify-content: flex-start !important;
+        justify-content: space-between !important;
+        align-items: flex-start !important;
         gap: 6px !important;
-        overflow-x: auto;
-        overflow-y: hidden;
-        touch-action: pan-x !important;
-        padding: 2px 1px 5px;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-        overscroll-behavior-x: contain;
+        pointer-events: none;
       }
-      .hud-touch-controls::-webkit-scrollbar { display: none; }
+      .hud-touch-toolbar {
+        width: auto;
+        flex: 0 1 auto;
+        align-items: flex-end !important;
+      }
+      .hud-touch-controls {
+        width: auto;
+        max-width: 48vw;
+        box-sizing: border-box;
+        flex-wrap: wrap !important;
+        justify-content: flex-end !important;
+        align-content: flex-start;
+        gap: 5px !important;
+        overflow: visible;
+        touch-action: none !important;
+        padding: 0;
+      }
+      .hud-touch-corner-left {
+        flex: 0 1 auto;
+        max-width: 48vw;
+        justify-content: flex-start !important;
+        pointer-events: auto;
+      }
+      .hud-touch-toolbar,
+      .hud-touch-toolbar > .hud-touch-controls,
+      .hud-touch-more-menu {
+        pointer-events: auto;
+      }
       .hud-touch-controls > .hud-icon-btn {
         flex: 0 0 auto;
-        touch-action: pan-x !important;
+        touch-action: none !important;
         min-width: 48px;
         min-height: 48px;
         height: 48px;
@@ -475,6 +500,8 @@ export class DebugHud {
   private readonly wipersBtn: HTMLButtonElement;
   private readonly doorsBtn: HTMLButtonElement;
   private readonly polesBtn: HTMLButtonElement;
+  private readonly handbrakeBtn: HTMLButtonElement;
+  private readonly reverseBtn: HTMLButtonElement;
   private readonly modelBtn: HTMLButtonElement;
   private readonly cameraBtn: HTMLButtonElement;
   private readonly moreBtn: HTMLButtonElement;
@@ -535,6 +562,10 @@ export class DebugHud {
     ensureHudStyles();
     this.debugHudEnabled = options?.debugHudEnabled === true;
     this.inspectMode = options?.inspectMode === true;
+    const hasCoarsePointer =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
 
     this.root = document.createElement('div');
     this.root.dataset.uiControl = 'true';
@@ -552,6 +583,8 @@ export class DebugHud {
 
     const topRow = document.createElement('div');
     topRow.dataset.hudTopRow = 'true';
+    topRow.dataset.hudLayout = hasCoarsePointer ? 'corners' : 'toolbar';
+    if (hasCoarsePointer) topRow.classList.add('hud-top-row-touch');
     topRow.style.display = this.inspectMode ? 'none' : 'flex';
     topRow.style.justifyContent = 'space-between';
     topRow.style.alignItems = 'center';
@@ -705,6 +738,17 @@ export class DebugHud {
     );
     topRow.appendChild(this.telemetryBar);
 
+    // На coarse-pointer навигационные кнопки будут в левом верхнем углу,
+    // действия движения — в правом. На desktop сохраняется единая панель.
+    const leftCorner = document.createElement('div');
+    leftCorner.dataset.uiControl = 'true';
+    leftCorner.dataset.hudCorner = 'left';
+    leftCorner.classList.add('hud-touch-controls', 'hud-touch-corner-left');
+    leftCorner.style.display = hasCoarsePointer ? 'flex' : 'none';
+    leftCorner.style.pointerEvents = 'auto';
+    leftCorner.style.alignItems = 'flex-start';
+    leftCorner.style.gap = '6px';
+
     // 2. Правая стеклянная панель: основные кнопки + сворачиваемое меню «Ещё»
     const controlsAnchor = document.createElement('div');
     controlsAnchor.dataset.uiControl = 'true';
@@ -718,6 +762,7 @@ export class DebugHud {
 
     const controlsWrap = document.createElement('div');
     controlsWrap.dataset.uiControl = 'true';
+    controlsWrap.dataset.hudCorner = 'right';
     controlsWrap.classList.add('hud-touch-controls');
     controlsWrap.style.display = 'flex';
     controlsWrap.style.flexWrap = 'wrap';
@@ -744,6 +789,22 @@ export class DebugHud {
       callbacks.onReattachPoles
     );
     this.polesBtn.dataset.hudControl = 'poles';
+
+    this.handbrakeBtn = this.makeIconButton(
+      ICON_HANDBRAKE,
+      '',
+      'Ручной тормоз (Space)',
+      () => callbacks.onToggleHandbrake?.()
+    );
+    this.handbrakeBtn.dataset.hudControl = 'handbrake';
+
+    this.reverseBtn = this.makeIconButton(
+      ICON_GEAR_FORWARD,
+      '',
+      'Передний ход (D) / задний ход (R)',
+      () => callbacks.onToggleReverse?.()
+    );
+    this.reverseBtn.dataset.hudControl = 'reverse';
 
     this.cameraBtn = this.makeIconButton(
       ICON_CAMERA,
@@ -880,44 +941,58 @@ export class DebugHud {
     );
     this.freeRoamBtn.dataset.hudControl = 'free-roam';
 
-    controlsWrap.append(
-      this.turnLeftBtn,
-      this.turnRightBtn,
-      this.doorsBtn,
-      this.polesBtn,
-      this.cameraBtn,
-      this.modelBtn,
-      this.minimapBtn,
-      this.tutorialBtn,
-      this.garageBtn,
-      this.menuBtn,
-      this.finishShiftBtn,
-      this.moreBtn
-    );
-    this.moreMenuEl.append(
-      this.freeRoamBtn,
-      this.headlightsBtn,
-      this.interiorLightBtn,
-      this.wipersBtn,
-      this.mirrorsBtn,
-      this.soundBtn,
-      this.fullscreenBtn,
-      this.resetBtn
-    );
-    const hasCoarsePointer =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(pointer: coarse)').matches;
     if (hasCoarsePointer) {
-      // На телефоне первыми остаются действия для езды; второстепенные режимы
-      // и завершение смены доступны в крупном меню «Ещё».
-      this.moreMenuEl.append(this.tutorialBtn, this.garageBtn, this.menuBtn, this.finishShiftBtn);
-      controlsWrap.insertBefore(this.soundBtn, this.moreBtn);
-      if (window.matchMedia('(max-width: 600px)').matches) {
-        // В портретной ориентации кнопка «Ещё» остаётся сразу видимой,
-        // остальные режимы не вытесняют её за край экрана.
-        this.moreMenuEl.append(this.turnLeftBtn, this.turnRightBtn, this.cameraBtn, this.modelBtn);
-      }
+      // Сигналы поворота переехали к педалям. На верхних углах остаются
+      // только уникальные действия: навигация слева, управление справа.
+      leftCorner.append(this.cameraBtn, this.modelBtn, this.minimapBtn, this.soundBtn);
+      controlsWrap.append(
+        this.doorsBtn,
+        this.polesBtn,
+        this.handbrakeBtn,
+        this.reverseBtn,
+        this.moreBtn
+      );
+      this.moreMenuEl.append(
+        this.freeRoamBtn,
+        this.headlightsBtn,
+        this.interiorLightBtn,
+        this.wipersBtn,
+        this.mirrorsBtn,
+        this.fullscreenBtn,
+        this.resetBtn,
+        this.tutorialBtn,
+        this.garageBtn,
+        this.menuBtn,
+        this.finishShiftBtn
+      );
+      controlsAnchor.style.width = 'auto';
+      controlsAnchor.style.flex = '0 1 auto';
+      topRow.appendChild(leftCorner);
+    } else {
+      controlsWrap.append(
+        this.turnLeftBtn,
+        this.turnRightBtn,
+        this.doorsBtn,
+        this.polesBtn,
+        this.cameraBtn,
+        this.modelBtn,
+        this.minimapBtn,
+        this.tutorialBtn,
+        this.garageBtn,
+        this.menuBtn,
+        this.finishShiftBtn,
+        this.moreBtn
+      );
+      this.moreMenuEl.append(
+        this.freeRoamBtn,
+        this.headlightsBtn,
+        this.interiorLightBtn,
+        this.wipersBtn,
+        this.mirrorsBtn,
+        this.soundBtn,
+        this.fullscreenBtn,
+        this.resetBtn
+      );
     }
     controlsAnchor.append(controlsWrap, this.moreMenuEl);
     topRow.appendChild(controlsAnchor);
@@ -1154,6 +1229,30 @@ export class DebugHud {
   public setTurnSignalState(state: TurnSignalState): void {
     this.turnLeftBtn.classList.toggle('active-amber', state === 'left' || state === 'hazard');
     this.turnRightBtn.classList.toggle('active-amber', state === 'right' || state === 'hazard');
+  }
+
+  public setDrivingState(handbrakeActive: boolean, reverseGear: boolean): void {
+    const handbrakeState = handbrakeActive ? 'true' : 'false';
+    if (this.handbrakeBtn.dataset.active !== handbrakeState) {
+      this.handbrakeBtn.dataset.active = handbrakeState;
+      this.handbrakeBtn.style.background = handbrakeActive
+        ? 'rgba(185, 28, 28, 0.58)'
+        : 'rgba(15, 23, 42, 0.76)';
+      this.handbrakeBtn.classList.toggle('active', handbrakeActive);
+      this.handbrakeBtn.setAttribute('aria-pressed', handbrakeState);
+    }
+    const gear = reverseGear ? 'R' : 'D';
+    if (this.reverseBtn.dataset.gear !== gear) {
+      this.reverseBtn.dataset.gear = gear;
+      this.reverseBtn.innerHTML = reverseGear ? ICON_GEAR_REVERSE : ICON_GEAR_FORWARD;
+      this.reverseBtn.title = reverseGear ? 'Задний ход (R)' : 'Передний ход (D)';
+      this.reverseBtn.setAttribute('aria-label', this.reverseBtn.title);
+      this.reverseBtn.style.background = reverseGear
+        ? 'rgba(217, 119, 6, 0.56)'
+        : 'rgba(15, 23, 42, 0.76)';
+      this.reverseBtn.classList.toggle('active', reverseGear);
+      this.reverseBtn.setAttribute('aria-pressed', String(reverseGear));
+    }
   }
 
   public setTouchControlsState(visible: boolean): void {

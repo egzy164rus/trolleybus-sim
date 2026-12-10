@@ -815,29 +815,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   };
 
   touchControls = new TouchControls({
-    onToggleDoors: () => {
-      poleSound.unlock();
-      input.onKeyDown('KeyE', false);
-      input.onKeyUp('KeyE');
-    },
-    onToggleHandbrake: () => {
-      poleSound.unlock();
-      input.onKeyDown('Space', false);
-      input.onKeyUp('Space');
-    },
-    onToggleReverse: () => {
-      poleSound.unlock();
-      input.onKeyDown('KeyR', false);
-      input.onKeyUp('KeyR');
-    },
-    onReattachPoles: () => {
-      poleSound.unlock();
-      input.onKeyDown('KeyP', false);
-      input.onKeyUp('KeyP');
-    },
-    onHorn: () => {
-      poleSound.playHorn();
-    },
+    onToggleTurnSignalLeft: () => toggleTurnSignal('left'),
+    onToggleTurnSignalRight: () => toggleTurnSignal('right'),
+    onHorn: () => poleSound.playHorn(),
     onAudioUnlock: unlockAudioFromUserGesture
   });
 
@@ -846,6 +826,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     const next = curr === side ? 'off' : side;
     renderer.setTurnSignalState(next);
     hud?.setTurnSignalState(next);
+    touchControls?.setTurnSignalState(next);
   };
 
   const toggleHeadlights = (): void => {
@@ -909,6 +890,14 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
         poleSound.playDoorPneumatic();
         input.onKeyDown('KeyE', false);
         input.onKeyUp('KeyE');
+      },
+      onToggleHandbrake: () => {
+        input.onKeyDown('Space', false);
+        input.onKeyUp('Space');
+      },
+      onToggleReverse: () => {
+        input.onKeyDown('KeyR', false);
+        input.onKeyUp('KeyR');
       },
       onToggleFullscreen: () => {
         poleSound.unlock();
@@ -1075,10 +1064,13 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   hud.setTutorialActive(false);
   hud.setTouchControlsState(touchControls.isVisible());
   hud.setShadowsState(renderer.isShadowsEnabled());
-  hud.setSoundState(derailSound.isEnabled());
+  hud.setSoundState(!isInspectMode && soundPreferenceEnabled);
+  const initialDriveState = core.getSnapshots().curr.vehicle;
+  hud.setDrivingState(initialDriveState.handbrakeActive, initialDriveState.reverseGear);
   hud.setHeadlightsState(renderer.isHeadlightsEnabled());
   hud.setWipersState(renderer.isWipersEnabled());
   hud.setTurnSignalState(renderer.getTurnSignalState());
+  touchControls.setTurnSignalState(renderer.getTurnSignalState());
   hud.setVehicleModelState(renderer.getVehicleModelType());
   hud.setVehicleLiveryState(renderer.getVehicleLivery());
   hud.setDayNightState(renderer.getEnvironmentSystem().getDayNightMode());
@@ -1314,7 +1306,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       hud?.setWeatherState(renderer.getEnvironmentSystem().getWeatherMode());
       hud?.setInteriorLightState(renderer.isInteriorLightEnabled());
       hud?.update(curr, renderer.getCameraMode(), renderStats);
-      touchControls?.syncStates(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
+      touchControls?.syncStates();
+      hud?.setDrivingState(curr.vehicle.handbrakeActive, curr.vehicle.reverseGear);
       const anyDoorOpen = curr.doors.some((d) => d.openRatio > 0.2);
       mirrorsOverlay.setDoorsOpenIndicator(anyDoorOpen);
       if (!isInspectMode) {

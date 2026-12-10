@@ -197,10 +197,8 @@ describe('Phase 16.3: radical HUD & touch-controls minimization', () => {
       { debugHudEnabled: false }
     );
     const touch = new TouchControls({
-      onToggleDoors: () => {},
-      onToggleHandbrake: () => {},
-      onToggleReverse: () => {},
-      onReattachPoles: () => {},
+      onToggleTurnSignalLeft: () => {},
+      onToggleTurnSignalRight: () => {},
       onHorn: () => {}
     });
 
@@ -221,10 +219,14 @@ describe('Phase 16.3: radical HUD & touch-controls minimization', () => {
       expect(allText).not.toContain('Calls:');
       expect(allText).not.toContain('pos:');
 
-      // Основные педали остаются компактными; вспомогательные кнопки — не меньше 46px для тапа.
+      // Поворотники перешли к педалям; нижних копий дверей, ручника,
+      // реверса и штанг больше нет. Все кнопки сигналов имеют удобную зону тапа.
       const wheelEl = dom.created.find((e) => e.dataset.touchControl === 'wheel');
       const brakeEl = dom.created.find((e) => e.dataset.touchControl === 'brake');
       const throttleEl = dom.created.find((e) => e.dataset.touchControl === 'throttle');
+      const turnSignalBtns = dom.created.filter(
+        (e) => e.dataset.touchControl === 'turn-left' || e.dataset.touchControl === 'turn-right'
+      );
       const auxBtns = dom.created.filter((e) => e.dataset.touchAux === 'true');
 
       expect(wheelEl?.style.cssText).toContain('width: 104px');
@@ -232,15 +234,16 @@ describe('Phase 16.3: radical HUD & touch-controls minimization', () => {
       expect(brakeEl?.style.cssText).toContain('height: 54px');
       expect(throttleEl?.style.cssText).toContain('width: 44px');
       expect(throttleEl?.style.cssText).toContain('height: 66px');
-      expect(auxBtns).toHaveLength(4);
-      for (const b of auxBtns) {
-        expect(b.style.cssText).toContain('width: 46px');
-        expect(b.style.cssText).toContain('height: 46px');
-        expect(b.textContent).toBe('');
+      expect(turnSignalBtns).toHaveLength(2);
+      for (const button of turnSignalBtns) {
+        expect(button.style.cssText).toContain('width: 48px');
+        expect(button.style.cssText).toContain('height: 48px');
+        expect(button.textContent).toBe('');
       }
+      expect(auxBtns).toHaveLength(0);
       expect(styleEl?.textContent).toContain('min-height: 48px');
       expect(styleEl?.textContent).toContain('@media (pointer: coarse)');
-      expect(styleEl?.textContent).toContain('touch-action: pan-x');
+      expect(styleEl?.textContent).toContain('touch-action: none');
       expect(styleEl?.textContent).toContain('touch-action: pan-y');
     } finally {
       touch.dispose();

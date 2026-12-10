@@ -343,10 +343,8 @@ describe('Phase 18: Career, WearSystem, Acoustic Diagnostics, Economy & Garage',
     wear.setWearLevels({ bearings: 50, brakePads: 60, poleInserts: 70 });
 
     const touch = new TouchControls({
-      onToggleDoors: () => {},
-      onToggleHandbrake: () => {},
-      onToggleReverse: () => {},
-      onReattachPoles: () => {},
+      onToggleTurnSignalLeft: () => {},
+      onToggleTurnSignalRight: () => {},
       onHorn: () => {}
     });
 

@@ -304,6 +304,59 @@ describe('Phase 16.2: brighter headlights, night streetlights, brake lights, com
     }
   });
 
+  it('places mobile controls in upper corners and turn signals beside the pedals without duplicates', () => {
+    const dom = makeMinimalDom();
+    const globalWindow = globalThis as unknown as { window?: unknown };
+    const previousWindow = globalWindow.window;
+    globalWindow.window = {
+      matchMedia: (query: string) => ({ matches: query === '(pointer: coarse)' })
+    };
+    const hud = new DebugHud(
+      {
+        onCycleCamera: () => {},
+        onToggleDoors: () => {},
+        onToggleHandbrake: () => {},
+        onToggleReverse: () => {},
+        onReattachPoles: () => {},
+        onResetVehicle: () => {}
+      },
+      { debugHudEnabled: false }
+    );
+    const touch = new TouchControls({
+      onToggleTurnSignalLeft: () => {},
+      onToggleTurnSignalRight: () => {},
+      onHorn: () => {}
+    });
+
+    try {
+      const topRow = dom.created.find((el) => el.dataset.hudTopRow === 'true');
+      const leftCorner = dom.created.find((el) => el.dataset.hudCorner === 'left');
+      const rightCorner = dom.created.find((el) => el.dataset.hudCorner === 'right');
+      expect(topRow?.dataset.hudLayout).toBe('corners');
+      expect(topRow?.children).toContain(leftCorner);
+      expect(leftCorner?.children.some((el) => el.dataset.hudControl === 'sound')).toBe(true);
+      expect(leftCorner?.children.some((el) => el.dataset.hudControl === 'minimap')).toBe(true);
+      expect(rightCorner?.children.some((el) => el.dataset.hudControl === 'handbrake')).toBe(true);
+      expect(rightCorner?.children.some((el) => el.dataset.hudControl === 'reverse')).toBe(true);
+      expect(rightCorner?.children.some((el) => el.dataset.hudControl === 'doors')).toBe(true);
+      expect(rightCorner?.children.some((el) => el.dataset.hudControl === 'poles')).toBe(true);
+
+      const hudTurnButtons = dom.created.filter(
+        (el) => el.dataset.hudControl === 'turn-left' || el.dataset.hudControl === 'turn-right'
+      );
+      expect(hudTurnButtons.every((el) => el.parentElement === null)).toBe(true);
+      const drivingDock = dom.created.find((el) => el.dataset.touchControl === 'driving-dock');
+      expect(drivingDock?.children[0]?.dataset.touchControl).toBe('turn-left');
+      expect(drivingDock?.children[1]?.dataset.touchControl).toBe('turn-right');
+      expect(drivingDock?.children.some((el) => el.dataset.touchAux === 'true')).toBe(false);
+    } finally {
+      touch.dispose();
+      hud.dispose();
+      dom.restore();
+      globalWindow.window = previousWindow;
+    }
+  });
+
   it('collapses secondary buttons under "Ещё", gates debug buttons to ?debug=1, and removes text labels from touch pedals/wheel', () => {
     const dom = makeMinimalDom();
     const hud = new DebugHud(
@@ -317,10 +370,8 @@ describe('Phase 16.2: brighter headlights, night streetlights, brake lights, com
     );
 
     const touch = new TouchControls({
-      onToggleDoors: () => {},
-      onToggleHandbrake: () => {},
-      onToggleReverse: () => {},
-      onReattachPoles: () => {},
+      onToggleTurnSignalLeft: () => {},
+      onToggleTurnSignalRight: () => {},
       onHorn: () => {}
     });
 
@@ -357,7 +408,12 @@ describe('Phase 16.2: brighter headlights, night streetlights, brake lights, com
       expect(allTouchText).not.toContain('ТОРМОЗ');
       expect(allTouchText).not.toContain('ГАЗ');
       expect(allTouchText).not.toContain('СИНАРА');
-      touch.syncStates(true, true);
+      touch.syncStates();
+      touch.setTurnSignalState('left');
+      expect(dom.created.find((e) => e.dataset.touchControl === 'turn-left')).toBeDefined();
+      expect(dom.created.find((e) => e.dataset.touchControl === 'turn-right')).toBeDefined();
+      expect(dom.created.find((e) => e.dataset.touchControl === 'doors')).toBeUndefined();
+      expect(dom.created.find((e) => e.dataset.touchAux === 'true')).toBeUndefined();
     } finally {
       touch.dispose();
       hud.dispose();

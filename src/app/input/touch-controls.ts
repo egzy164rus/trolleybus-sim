@@ -1,8 +1,6 @@
 export interface TouchControlsCallbacks {
-  readonly onToggleDoors: () => void;
-  readonly onToggleHandbrake: () => void;
-  readonly onToggleReverse: () => void;
-  readonly onReattachPoles: () => void;
+  readonly onToggleTurnSignalLeft: () => void;
+  readonly onToggleTurnSignalRight: () => void;
   readonly onHorn: () => void;
   /** Повторно возобновить WebAudio из жеста пользователя (iOS suspend/resume). */
   readonly onAudioUnlock?: () => void;
@@ -85,18 +83,12 @@ const PEDAL_BASE_SHADOW =
 const PEDAL_PRESSED_SHADOW =
   '0 3px 10px rgba(2, 6, 23, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.45)';
 
-const TOUCH_ICON_DOORS =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
-const TOUCH_ICON_POLES =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
-const TOUCH_ICON_HANDBRAKE =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 15V9h2.5a2 2 0 0 1 0 4H10"/></svg>';
-const TOUCH_ICON_GEAR_D =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
-const TOUCH_ICON_GEAR_R =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
+const TOUCH_ICON_TURN_LEFT =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>';
+const TOUCH_ICON_TURN_RIGHT =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>';
 const TOUCH_ICON_HORN =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h5l9-5v14l-9-5H3z"/><path d="m8 14 2.2 5h3.1l-2.1-4.4"/><path d="M19 9.5a4 4 0 0 1 0 5"/></svg>';
 const TOUCH_ICON_GAS =
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
 const TOUCH_ICON_BRAKE =
@@ -104,8 +96,9 @@ const TOUCH_ICON_BRAKE =
 
 /**
  * Мобильное тач-управление (ШАГ 12):
- * - слева внизу: виртуальный руль троллейбуса Синара (±120°, мёртвая зона ±6°, автовозврат, сигнал)
- * - справа внизу: объёмные педали ТОРМОЗ (левее) и ГАЗ (правее) + быстрые кнопки
+ * - слева внизу: виртуальный руль троллейбуса Синара (±720°, автовозврат, клаксон)
+ * - справа внизу: сигналы поворота рядом с педалями ТОРМОЗ и ГАЗ
+ * - остальные кнопки живут в верхних углах HUD, без второй копии снизу
  * - полноценный мультитач через независимые pointerId и setPointerCapture
  * - автоматический показ на сенсорных экранах (pointer: coarse) или вручную из HUD
  */
@@ -117,8 +110,8 @@ export class TouchControls {
   private readonly throttlePedal: HTMLDivElement;
   private readonly brakeFill: HTMLDivElement;
   private readonly throttleFill: HTMLDivElement;
-  private readonly handbrakeBtn: HTMLButtonElement;
-  private readonly reverseBtn: HTMLButtonElement;
+  private readonly turnLeftBtn: HTMLButtonElement;
+  private readonly turnRightBtn: HTMLButtonElement;
 
   private visible: boolean;
   private wheelAngleDeg = 0;
@@ -243,55 +236,33 @@ export class TouchControls {
     this.wheelTouchZone.appendChild(this.wheelVisual);
     this.bindWheelEvents();
 
-    // ================= 2. ПРАВАЯ ПАНЕЛЬ: КНОПКИ 46px + ПЕДАЛИ =================
+    // ================= 2. ПОВОРОТНИКИ РЯДОМ С ПЕДАЛЯМИ (СПРАВА ВНИЗУ) =================
     const rightDock = document.createElement('div');
+    rightDock.dataset.uiControl = 'true';
+    rightDock.dataset.touchControl = 'driving-dock';
     rightDock.style.cssText = [
       'position: fixed',
       'right: max(10px, env(safe-area-inset-right))',
       'bottom: max(10px, env(safe-area-inset-bottom))',
       'display: flex',
-      'flex-direction: column',
       'align-items: flex-end',
-      'gap: 8px',
+      'gap: 6px',
       'pointer-events: none',
       'touch-action: none'
     ].join(';');
 
-    const auxRow = document.createElement('div');
-    auxRow.dataset.uiControl = 'true';
-    auxRow.style.cssText = 'display: flex; gap: 8px; pointer-events: auto;';
-
-    const doorsBtn = this.makeAuxButton('Двери', TOUCH_ICON_DOORS, 'rgba(2, 132, 199, 0.24)');
-    doorsBtn.dataset.touchControl = 'doors';
-    doorsBtn.addEventListener('pointerdown', (e) => {
+    this.turnLeftBtn = this.makeTurnSignalButton('Левый поворотник', TOUCH_ICON_TURN_LEFT, 'turn-left');
+    this.turnLeftBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      callbacks.onToggleDoors();
+      callbacks.onToggleTurnSignalLeft();
     });
-
-    this.handbrakeBtn = this.makeAuxButton('Ручник', TOUCH_ICON_HANDBRAKE, 'rgba(0, 0, 0, 0.22)');
-    this.handbrakeBtn.addEventListener('pointerdown', (e) => {
+    this.turnRightBtn = this.makeTurnSignalButton('Правый поворотник', TOUCH_ICON_TURN_RIGHT, 'turn-right');
+    this.turnRightBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      callbacks.onToggleHandbrake();
+      callbacks.onToggleTurnSignalRight();
     });
-
-    this.reverseBtn = this.makeAuxButton('Ход (D/R)', TOUCH_ICON_GEAR_D, 'rgba(0, 0, 0, 0.22)');
-    this.reverseBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      callbacks.onToggleReverse();
-    });
-
-    const polesBtn = this.makeAuxButton('Штанги', TOUCH_ICON_POLES, 'rgba(0, 0, 0, 0.22)');
-    polesBtn.dataset.touchControl = 'poles';
-    polesBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      callbacks.onReattachPoles();
-    });
-
-    auxRow.append(polesBtn, this.reverseBtn, this.handbrakeBtn, doorsBtn);
 
     const pedalsRow = document.createElement('div');
     pedalsRow.dataset.uiControl = 'true';
@@ -327,34 +298,38 @@ export class TouchControls {
 
     this.bindPedalEvents();
     pedalsRow.append(this.brakePedal, this.throttlePedal);
-    rightDock.append(auxRow, pedalsRow);
+    rightDock.append(this.turnLeftBtn, this.turnRightBtn, pedalsRow);
 
     this.root.append(this.wheelTouchZone, rightDock);
     document.body.appendChild(this.root);
   }
 
-  private makeAuxButton(label: string, iconSvg: string, bg: string): HTMLButtonElement {
+  private makeTurnSignalButton(label: string, iconSvg: string, id: string): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.uiControl = 'true';
-    btn.dataset.touchAux = 'true';
+    btn.dataset.touchControl = id;
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.innerHTML = iconSvg;
     btn.style.cssText = [
-      `background: ${bg}`,
-      'backdrop-filter: blur(6px)',
-      '-webkit-backdrop-filter: blur(6px)',
-      'color: #f8fafc',
-      'border: 1px solid rgba(255, 255, 255, 0.14)',
-      'border-radius: 11px',
-      'width: 46px',
-      'height: 46px',
+      'width: 48px',
+      'height: 48px',
+      'flex: 0 0 48px',
       'padding: 0',
       'display: inline-flex',
       'align-items: center',
       'justify-content: center',
-      'touch-action: none'
+      'pointer-events: auto',
+      'touch-action: none',
+      'color: #f8fafc',
+      'background: rgba(15, 23, 42, 0.72)',
+      'backdrop-filter: blur(6px)',
+      '-webkit-backdrop-filter: blur(6px)',
+      'border: 1px solid rgba(226, 232, 240, 0.3)',
+      'border-radius: 12px',
+      'box-shadow: 0 4px 12px rgba(2, 6, 23, 0.35)',
+      'transition: background 120ms ease, border-color 120ms ease, color 120ms ease'
     ].join(';');
     return btn;
   }
@@ -511,21 +486,28 @@ export class TouchControls {
     this.throttlePedal.addEventListener('pointercancel', releaseThrottle);
   }
 
-  public syncStates(handbrakeActive: boolean, reverseGear: boolean): void {
-    this.handbrakeBtn.style.background = handbrakeActive
-      ? 'rgba(185, 28, 28, 0.45)'
-      : 'rgba(0, 0, 0, 0.22)';
-    this.reverseBtn.style.background = reverseGear
-      ? 'rgba(217, 119, 6, 0.45)'
-      : 'rgba(0, 0, 0, 0.22)';
-    const nextGear = reverseGear ? 'R' : 'D';
-    if (this.reverseBtn.dataset.gear !== nextGear) {
-      this.reverseBtn.dataset.gear = nextGear;
-      this.reverseBtn.innerHTML = reverseGear ? TOUCH_ICON_GEAR_R : TOUCH_ICON_GEAR_D;
-      this.reverseBtn.title = reverseGear ? 'Задний ход (R)' : 'Вперёд (D)';
-    }
+  public syncStates(): void {
     this.brakeFill.style.height = `${Math.round(this.brakeValue * 100)}%`;
     this.throttleFill.style.height = `${Math.round(this.throttleValue * 100)}%`;
+  }
+
+  public setTurnSignalState(state: 'off' | 'left' | 'right' | 'hazard'): void {
+    const leftActive = state === 'left' || state === 'hazard';
+    const rightActive = state === 'right' || state === 'hazard';
+    this.turnLeftBtn.style.background = leftActive
+      ? 'rgba(245, 158, 11, 0.56)'
+      : 'rgba(15, 23, 42, 0.72)';
+    this.turnRightBtn.style.background = rightActive
+      ? 'rgba(245, 158, 11, 0.56)'
+      : 'rgba(15, 23, 42, 0.72)';
+    this.turnLeftBtn.style.borderColor = leftActive
+      ? 'rgba(253, 224, 71, 0.9)'
+      : 'rgba(226, 232, 240, 0.3)';
+    this.turnRightBtn.style.borderColor = rightActive
+      ? 'rgba(253, 224, 71, 0.9)'
+      : 'rgba(226, 232, 240, 0.3)';
+    this.turnLeftBtn.setAttribute('aria-pressed', String(leftActive));
+    this.turnRightBtn.setAttribute('aria-pressed', String(rightActive));
   }
 
   public setSteeringReturnBoost(enabled: boolean): void {
