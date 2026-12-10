@@ -205,12 +205,11 @@ export function createTileMaterials(disposer: RenderDisposer): TileMaterials {
         color: leaf ? 0xffffff : 0x4f8f45,
         map: leaf,
         bumpMap: leaf,
-        bumpScale: 0.4,
+        bumpScale: 0.12,
         roughness: 0.95,
         metalness: 0,
-        // Блок3: текстура кроны с прозрачным фоном — просветы листвы
-        // пропускают свет (и тени рисуются «дырчатым» силуэтом).
-        alphaTest: 0.45,
+        // Контур листвы остаётся мягким, а крона не превращается в набор пятен.
+        alphaTest: 0.35,
         side: THREE.DoubleSide
       })
     ),
@@ -482,7 +481,7 @@ function hashString(value: string): number {
 }
 
 /** Лимит уличных деревьев на тайл (бюджет полигонов для iPhone). */
-const STREET_TREE_MAX = 180;
+const STREET_TREE_MAX = 90;
 
 function setPlanarWorldUv(geo: THREE.BufferGeometry, originX: number, originZ: number, tileM: number): void {
   const pos = geo.getAttribute('position');
@@ -779,45 +778,82 @@ export function buildTileGroup(
     }
   };
 
+  // Минимальный зазор от кроны до края любой проезжей части (в локальных
+  // координатах тайла). Проверяем и параллельные оси: отдельные полосы/дубль
+  // дороги не должны пропускать дерево на асфальт.
+  const treeCenters: Array<[number, number, number]> = [];
+  const roadEdgeClearance = (x: number, z: number): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (const sg of roadSegs) {
+      if (!sg.paved) continue;
+      const dx = sg.x2 - sg.x1;
+      const dz = sg.z2 - sg.z1;
+      const l2 = dx * dx + dz * dz;
+      let t = l2 > 0 ? ((x - sg.x1) * dx + (z - sg.z1) * dz) / l2 : 0;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const edgeDistance = Math.hypot(x - (sg.x1 + dx * t), z - (sg.z1 + dz * t)) - sg.halfW;
+      if (edgeDistance < best) best = edgeDistance;
+    }
+    return best;
+  };
+
   for (const f of layer(tile, 'trees')) {
     const p = pointCoord(f);
     if (!p) continue;
-    appendTree(p[0]!, p[1]!, num(f.crown_r_m, 3));
+    const crownR = num(f.crown_r_m, 3);
+    const x = lx(p[0]!);
+    const z = lz(p[1]!);
+    if (roadEdgeClearance(x, z) < crownR + 0.45) continue;
+    treeCenters.push([x, z, crownR]);
+    appendTree(p[0]!, p[1]!, crownR);
   }
 
   // --- Уличные деревья вдоль дорог ---
   // Слой sidewalks в данных повторяет оси проездов, поэтому сажаем по бровке
-  // полотна: отступ от кромки асфальта, шаг 24–38 м, детерминированно (seed =
+  // полотна: отступ от кромки асфальта, шаг 36–54 м, детерминированно (seed =
   // tile_id). Пропускаем перекрёстки/примыкания, здания и слишком близкие
   // деревья. Бюджет STREET_TREE_MAX на тайл — merged-геометрия, без аллокаций
   // в кадре (iPhone).
   const streetTreeRng = mulberry32(hashString(tile.tile_id));
-  const placedTrees: Array<[number, number]> = [];
+  let streetTreeCount = 0;
   const buildingRings: number[][][] = [];
   for (const f of layer(tile, 'buildings')) {
     const rings = polygonRings(f);
     if (rings && rings[0] && rings[0]!.length >= 3) buildingRings.push(rings[0]!);
   }
-  const insideBuilding = (wx: number, wz: number): boolean => {
+  const buildingConflict = (x: number, z: number, clearance: number): boolean => {
+    const clearanceSq = clearance * clearance;
     for (const ring of buildingRings) {
       let inside = false;
+      let edgeDistanceSq = Number.POSITIVE_INFINITY;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         // Контуры зданий — в мировых координатах, приводим к локальным тайла.
         const xi = ring[i]![0]! - cx;
         const zi = ring[i]![1]! - cz;
         const xj = ring[j]![0]! - cx;
         const zj = ring[j]![1]! - cz;
-        if (zi > wz !== zj > wz && wx < ((xj - xi) * (wz - zi)) / (zj - zi) + xi) {
+        if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
           inside = !inside;
         }
+        const dx = xj - xi;
+        const dz = zj - zi;
+        const l2 = dx * dx + dz * dz;
+        let t = l2 > 0 ? ((x - xi) * dx + (z - zi) * dz) / l2 : 0;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const qx = xi + dx * t;
+        const qz = zi + dz * t;
+        const d2 = (x - qx) * (x - qx) + (z - qz) * (z - qz);
+        if (d2 < edgeDistanceSq) edgeDistanceSq = d2;
       }
-      if (inside) return true;
+      if (inside || edgeDistanceSq < clearanceSq) return true;
     }
     return false;
   };
   for (const r of curbRoads) {
     if (r.halfW < 3.5) continue; // узкие проезды без посадки
-    for (let i = 1; i < r.local.length && placedTrees.length < STREET_TREE_MAX; i++) {
+    for (let i = 1; i < r.local.length && streetTreeCount < STREET_TREE_MAX; i++) {
       const ax = r.local[i - 1]![0]!;
       const az = r.local[i - 1]![1]!;
       const bx = r.local[i]![0]!;
@@ -826,49 +862,35 @@ export function buildTileGroup(
       if (segLen < 6) continue;
       const ux = (bx - ax) / segLen;
       const uz = (bz - az) / segLen;
-      let s = 8 + streetTreeRng() * 10;
-      while (s < segLen - 5 && placedTrees.length < STREET_TREE_MAX) {
+      let s = 10 + streetTreeRng() * 10;
+      while (s < segLen - 5 && streetTreeCount < STREET_TREE_MAX) {
         const t = s / segLen;
-        s += 24 + streetTreeRng() * 14;
+        s += 36 + streetTreeRng() * 18;
         for (const side of [1, -1]) {
-          if (placedTrees.length >= STREET_TREE_MAX) break;
-          const off = r.halfW + 2.6;
+          if (streetTreeCount >= STREET_TREE_MAX) break;
+          const crownR = 1.3 + streetTreeRng() * 0.5;
+          const trunkH = 3.2 + streetTreeRng() * 0.8;
+          const off = r.halfW + 4.2;
           const wx = ax + (bx - ax) * t - uz * off * side;
           const wz = az + (bz - az) * t + ux * off * side;
           // Дорога входит в несколько тайлов целиком: сажаем только свою часть.
           if (wx < tileLx0 || wx >= tileLx1 || wz < tileLz0 || wz >= tileLz1) continue;
-          // Перекрёсток/примыкание: рядом чужое полотно — не сажаем.
-          let blocked = false;
-          for (const sg of roadSegs) {
-            if (!sg.paved) continue;
-            const dx = sg.x2 - sg.x1;
-            const dz = sg.z2 - sg.z1;
-            const l2 = dx * dx + dz * dz;
-            if (l2 > 0 && Math.abs((dx * ux + dz * uz) / Math.sqrt(l2)) > 0.85) continue;
-            let tt = l2 > 0 ? ((wx - sg.x1) * dx + (wz - sg.z1) * dz) / l2 : 0;
-            if (tt < 0) tt = 0;
-            else if (tt > 1) tt = 1;
-            // Блокирует только чужое полотно (дерево не стоит на проезжей части
-            // пересекающей дороги), а не вся зона перекрёстка.
-            if (Math.hypot(wx - (sg.x1 + dx * tt), wz - (sg.z1 + dz * tt)) < sg.halfW + 0.8) {
-              blocked = true;
-              break;
-            }
-          }
-          if (blocked) continue;
-          if (insideBuilding(wx, wz)) continue;
+          // Дерево должно целиком помещаться вне покрытия: запас включает
+          // радиус кроны, бордюр и ошибку/перекрытие соседних осей.
+          if (roadEdgeClearance(wx, wz) < crownR + 0.6) continue;
+          if (buildingConflict(wx, wz, crownR + 0.8)) continue;
           let tooClose = false;
-          for (let k = 0; k < placedTrees.length; k++) {
-            const q = placedTrees[k]!;
-            if (Math.hypot(q[0] - wx, q[1] - wz) < 4.5) {
+          for (const q of treeCenters) {
+            if (Math.hypot(q[0] - wx, q[1] - wz) < q[2] + crownR + 0.9) {
               tooClose = true;
               break;
             }
           }
           if (tooClose) continue;
-          placedTrees.push([wx, wz]);
+          treeCenters.push([wx, wz, crownR]);
+          streetTreeCount++;
           // appendTree принимает мировые координаты (внутри — lx/lz).
-          appendTree(wx + cx, wz + cz, 2.1 + streetTreeRng() * 0.9, 2.6 + streetTreeRng() * 1.1);
+          appendTree(wx + cx, wz + cz, crownR, trunkH);
         }
       }
     }

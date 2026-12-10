@@ -180,7 +180,7 @@ describe('Phase 16.3: radical HUD & touch-controls minimization', () => {
     }
   });
 
-  it('keeps default HUD minimal/transparent without debug info and shrinks pedals, wheel, and aux buttons', () => {
+  it('keeps the default HUD minimal and gives mobile controls comfortable tap targets', () => {
     const core = new SimulationCore(ziu9, simSettings);
     core.step(IDLE_CMD);
     const { curr } = core.getSnapshots();
@@ -221,7 +221,7 @@ describe('Phase 16.3: radical HUD & touch-controls minimization', () => {
       expect(allText).not.toContain('Calls:');
       expect(allText).not.toContain('pos:');
 
-      // Компактные размеры тач-управления: руль 104px, педали 44px, вспомогательные 26x26px
+      // Основные педали остаются компактными; вспомогательные кнопки — не меньше 46px для тапа.
       const wheelEl = dom.created.find((e) => e.dataset.touchControl === 'wheel');
       const brakeEl = dom.created.find((e) => e.dataset.touchControl === 'brake');
       const throttleEl = dom.created.find((e) => e.dataset.touchControl === 'throttle');
@@ -234,10 +234,14 @@ describe('Phase 16.3: radical HUD & touch-controls minimization', () => {
       expect(throttleEl?.style.cssText).toContain('height: 66px');
       expect(auxBtns).toHaveLength(4);
       for (const b of auxBtns) {
-        expect(b.style.cssText).toContain('width: 26px');
-        expect(b.style.cssText).toContain('height: 26px');
+        expect(b.style.cssText).toContain('width: 46px');
+        expect(b.style.cssText).toContain('height: 46px');
         expect(b.textContent).toBe('');
       }
+      expect(styleEl?.textContent).toContain('min-height: 48px');
+      expect(styleEl?.textContent).toContain('@media (pointer: coarse)');
+      expect(styleEl?.textContent).toContain('touch-action: pan-x');
+      expect(styleEl?.textContent).toContain('touch-action: pan-y');
     } finally {
       touch.dispose();
       hud.dispose();

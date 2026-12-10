@@ -258,11 +258,14 @@ export class TractionMotorSound {
     const loadTorque = Math.abs(motorTorqueNm) + Math.abs(regenTorqueNm) * 0.7;
     const loadNorm = hasPower ? Math.min(1, loadTorque / 1400) : 0;
 
-    // На стоянке без нагрузки — тишина.
-    const targetVolume =
-      speedAbs < 0.15 && loadNorm < 0.05
+    // На стоянке остаётся тихий гул силовой установки, если КС под напряжением;
+    // без питания и без движения — тишина. Это также слышно на динамике телефона.
+    const idlePowered = hasPower && speedAbs < 0.35 && loadNorm < 0.08;
+    const targetVolume = idlePowered
+      ? 0.052
+      : speedAbs < 0.15 && loadNorm < 0.05
         ? 0
-        : Math.min(0.11, 0.022 + speedNorm * 0.042 + loadNorm * 0.046);
+        : Math.min(0.14, 0.028 + speedNorm * 0.05 + loadNorm * 0.055);
 
     // Частоты: двигатель 42→112 Гц, редуктор/зубчатая передача 240→880 Гц,
     // инвертор 2,8→4,2 кГц (чем ниже нагрузка, тем тише свист).
@@ -272,19 +275,19 @@ export class TractionMotorSound {
 
     this.motorOsc.frequency.setTargetAtTime(motorFreq, now, 0.06);
     this.motorFilter.frequency.setTargetAtTime(200 + speedNorm * 260 + loadNorm * 120, now, 0.06);
-    this.motorGain.gain.setTargetAtTime(0.34 + loadNorm * 0.4, now, 0.06);
+    this.motorGain.gain.setTargetAtTime((idlePowered ? 0.44 : 0.34) + loadNorm * 0.4, now, 0.06);
 
     this.whineOsc.frequency.setTargetAtTime(whineFreq, now, 0.07);
     this.whineOscDetuned.frequency.setTargetAtTime(whineFreq, now, 0.07);
     this.whineFilter.frequency.setTargetAtTime(whineFreq, now, 0.07);
-    this.whineGain.gain.setTargetAtTime(0.07 + speedNorm * 0.3 + loadNorm * 0.12, now, 0.07);
+    this.whineGain.gain.setTargetAtTime((idlePowered ? 0.13 : 0.07) + speedNorm * 0.3 + loadNorm * 0.12, now, 0.07);
     if (this.vibratoGain) {
       // Глубина вибрато растёт с оборотами — на скорости вой «плывёт»
       this.vibratoGain.gain.setTargetAtTime(1.6 + speedNorm * 4.2, now, 0.1);
     }
 
     this.inverterOsc.frequency.setTargetAtTime(inverterFreq, now, 0.08);
-    this.inverterGain.gain.setTargetAtTime(0.012 + loadNorm * 0.05, now, 0.08);
+    this.inverterGain.gain.setTargetAtTime((idlePowered ? 0.02 : 0.012) + loadNorm * 0.05, now, 0.08);
 
     this.rumbleFilter.frequency.setTargetAtTime(90 + speedNorm * 90, now, 0.08);
     this.rumbleGain.gain.setTargetAtTime(0.16 + speedNorm * 0.42, now, 0.08);

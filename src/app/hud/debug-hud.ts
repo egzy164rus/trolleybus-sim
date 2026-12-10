@@ -355,6 +355,76 @@ function ensureHudStyles(): void {
       border-color: rgba(250, 204, 21, 0.78);
       color: #fef9c3;
     }
+    @media (pointer: coarse) {
+      .hud-icon-btn {
+        min-width: 48px;
+        min-height: 48px;
+        height: 48px;
+        padding: 0 10px;
+        border-radius: 10px;
+        font-size: 12px;
+      }
+      .hud-icon-btn svg { width: 18px; height: 18px; }
+      .hud-touch-toolbar {
+        width: 100%;
+        align-items: stretch !important;
+      }
+      .hud-touch-controls {
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
+        flex-wrap: nowrap !important;
+        justify-content: flex-start !important;
+        gap: 6px !important;
+        overflow-x: auto;
+        overflow-y: hidden;
+        touch-action: pan-x !important;
+        padding: 2px 1px 5px;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        overscroll-behavior-x: contain;
+      }
+      .hud-touch-controls::-webkit-scrollbar { display: none; }
+      .hud-touch-controls > .hud-icon-btn {
+        flex: 0 0 auto;
+        touch-action: pan-x !important;
+        min-width: 48px;
+        min-height: 48px;
+        height: 48px;
+        padding: 0 10px;
+        border-radius: 11px;
+        font-size: 12px;
+        gap: 6px;
+        background: rgba(15, 23, 42, 0.76);
+        border-color: rgba(226, 232, 240, 0.28);
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+      }
+      .hud-touch-controls > .hud-icon-btn svg,
+      .hud-touch-more-menu > .hud-icon-btn svg {
+        width: 18px;
+        height: 18px;
+        flex: 0 0 auto;
+      }
+      .hud-touch-more-menu {
+        max-width: min(94vw, 460px);
+        max-height: calc(100vh - 100px);
+        max-height: calc(100dvh - 100px);
+        overflow-y: auto;
+        touch-action: pan-y !important;
+        gap: 6px !important;
+        padding: 8px !important;
+        border-radius: 12px !important;
+        background: rgba(15, 23, 42, 0.94);
+        -webkit-overflow-scrolling: touch;
+      }
+      .hud-touch-more-menu > .hud-icon-btn {
+        touch-action: pan-y !important;
+        min-height: 48px;
+        padding: 0 12px;
+        border-radius: 10px;
+        font-size: 13px;
+      }
+    }
     @keyframes hudTurnPulse {
       0% { opacity: 1; }
       50% { opacity: 0.55; }
@@ -469,9 +539,9 @@ export class DebugHud {
     this.root = document.createElement('div');
     this.root.dataset.uiControl = 'true';
     this.root.style.position = 'fixed';
-    this.root.style.top = '4px';
-    this.root.style.left = '6px';
-    this.root.style.right = '6px';
+    this.root.style.top = 'max(6px, env(safe-area-inset-top))';
+    this.root.style.left = 'max(6px, env(safe-area-inset-left))';
+    this.root.style.right = 'max(6px, env(safe-area-inset-right))';
     this.root.style.zIndex = '1000';
     this.root.style.display = options?.visible === false ? 'none' : 'flex';
     this.root.style.flexDirection = 'column';
@@ -638,6 +708,7 @@ export class DebugHud {
     // 2. Правая стеклянная панель: основные кнопки + сворачиваемое меню «Ещё»
     const controlsAnchor = document.createElement('div');
     controlsAnchor.dataset.uiControl = 'true';
+    controlsAnchor.classList.add('hud-touch-toolbar');
     controlsAnchor.style.pointerEvents = 'auto';
     controlsAnchor.style.position = 'relative';
     controlsAnchor.style.display = 'flex';
@@ -647,6 +718,7 @@ export class DebugHud {
 
     const controlsWrap = document.createElement('div');
     controlsWrap.dataset.uiControl = 'true';
+    controlsWrap.classList.add('hud-touch-controls');
     controlsWrap.style.display = 'flex';
     controlsWrap.style.flexWrap = 'wrap';
     controlsWrap.style.justifyContent = 'flex-end';
@@ -710,7 +782,7 @@ export class DebugHud {
     this.moreBtn.dataset.hudControl = 'more';
 
     this.moreMenuEl = document.createElement('div');
-    this.moreMenuEl.className = 'hud-glass-panel';
+    this.moreMenuEl.className = 'hud-glass-panel hud-touch-more-menu';
     this.moreMenuEl.dataset.uiControl = 'true';
     this.moreMenuEl.dataset.hudMenu = 'more';
     this.moreMenuEl.style.display = 'none';
@@ -832,6 +904,21 @@ export class DebugHud {
       this.fullscreenBtn,
       this.resetBtn
     );
+    const hasCoarsePointer =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    if (hasCoarsePointer) {
+      // На телефоне первыми остаются действия для езды; второстепенные режимы
+      // и завершение смены доступны в крупном меню «Ещё».
+      this.moreMenuEl.append(this.tutorialBtn, this.garageBtn, this.menuBtn, this.finishShiftBtn);
+      controlsWrap.insertBefore(this.soundBtn, this.moreBtn);
+      if (window.matchMedia('(max-width: 600px)').matches) {
+        // В портретной ориентации кнопка «Ещё» остаётся сразу видимой,
+        // остальные режимы не вытесняют её за край экрана.
+        this.moreMenuEl.append(this.turnLeftBtn, this.turnRightBtn, this.cameraBtn, this.modelBtn);
+      }
+    }
     controlsAnchor.append(controlsWrap, this.moreMenuEl);
     topRow.appendChild(controlsAnchor);
 
@@ -1086,7 +1173,11 @@ export class DebugHud {
   }
 
   public setSoundState(enabled: boolean): void {
-    this.soundBtn.style.opacity = enabled ? '1' : '0.45';
+    this.soundBtn.style.opacity = enabled ? '1' : '0.62';
+    this.soundBtn.classList.toggle('active', enabled);
+    this.soundBtn.setAttribute('aria-pressed', String(enabled));
+    this.soundBtn.title = enabled ? 'Отключить звук' : 'Включить звук';
+    this.soundBtn.setAttribute('aria-label', this.soundBtn.title);
   }
 
   public setTutorialActive(active: boolean): void {

@@ -673,43 +673,74 @@ export function createLeafTexture(disposer: RenderDisposer): THREE.CanvasTexture
   if (!c) return null;
   const { ctx } = c;
   const rnd = mulberry32(0x1eaf011);
+  const greens = ['#4c873b', '#5b9847', '#6aa653', '#3d7135', '#77ae5b'];
 
-  const greens = ['#4f9a3f', '#356b2c', '#56a847', '#468a3a', '#2f5f28', '#63b350'];
-  const blob = (x: number, y: number, r: number, col: string): void => {
-    ctx.fillStyle = col;
+  // Один цельный, слегка неровный силуэт вместо множества крупных «горошин».
+  const phase = rnd() * Math.PI * 2;
+  ctx.beginPath();
+  for (let i = 0; i < 64; i++) {
+    const angle = (i / 64) * Math.PI * 2;
+    const radius = 108 + Math.sin(angle * 5 + phase) * 7 + Math.sin(angle * 9 - phase) * 3;
+    const x = 128 + Math.cos(angle) * radius;
+    const y = 128 + Math.sin(angle) * radius * 0.94;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.save();
+  ctx.clip();
+
+  const base = ctx.createRadialGradient(92, 70, 8, 132, 132, 150);
+  base.addColorStop(0, '#78b45b');
+  base.addColorStop(0.48, '#568e43');
+  base.addColorStop(1, '#315e30');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Мягкие перекрывающиеся группы листвы добавляют объём без резких пятен.
+  for (let i = 0; i < 34; i++) {
+    const angle = rnd() * Math.PI * 2;
+    const distance = Math.sqrt(rnd()) * 80;
+    const x = 128 + Math.cos(angle) * distance;
+    const y = 128 + Math.sin(angle) * distance * 0.88;
+    const rx = 18 + rnd() * 20;
+    const ry = rx * (0.55 + rnd() * 0.4);
+    ctx.globalAlpha = 0.14 + rnd() * 0.12;
+    ctx.fillStyle = greens[Math.floor(rnd() * greens.length)]!;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, angle * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Мелкие вытянутые листочки — неброская фактура, не чёрные круглые отверстия.
+  for (let i = 0; i < 190; i++) {
+    const angle = rnd() * Math.PI * 2;
+    const distance = Math.sqrt(rnd()) * 99;
+    const x = 128 + Math.cos(angle) * distance;
+    const y = 128 + Math.sin(angle) * distance;
+    const rx = 2 + rnd() * 3.2;
+    ctx.globalAlpha = 0.22 + rnd() * 0.22;
+    ctx.fillStyle = greens[Math.floor(rnd() * greens.length)]!;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, rx * (0.42 + rnd() * 0.2), rnd() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Несколько маленьких просветов, чтобы листва не выглядела пластиковой.
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.globalAlpha = 0.78;
+  for (let i = 0; i < 18; i++) {
+    const angle = rnd() * Math.PI * 2;
+    const distance = Math.sqrt(rnd()) * 88;
+    const x = 128 + Math.cos(angle) * distance;
+    const y = 128 + Math.sin(angle) * distance;
+    const r = 1.5 + rnd() * 1.8;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
-  };
-
-  // Силуэт: крупные перекрывающиеся кластеры, плотнее к центру —
-  // рваные края чисто отсечёт alphaTest (0.45).
-  for (let i = 0; i < 140; i++) {
-    const ang = rnd() * Math.PI * 2;
-    const rad = Math.sqrt(rnd()) * 94;
-    const x = 128 + Math.cos(ang) * rad;
-    const y = 128 + Math.sin(ang) * rad * 0.94;
-    blob(x, y, 15 + rnd() * 30, greens[Math.floor(rnd() * greens.length)]!);
   }
-  // Мелкие листья-крапины: фактура внутри силуэта.
-  for (let i = 0; i < 240; i++) {
-    const ang = rnd() * Math.PI * 2;
-    const rad = Math.sqrt(rnd()) * 112;
-    const x = 128 + Math.cos(ang) * rad;
-    const y = 128 + Math.sin(ang) * rad;
-    blob(x, y, 3 + rnd() * 7, rnd() > 0.5 ? '#2c5a26' : '#6cc25a');
-  }
-  // Тени-просветы и солнечные блики.
-  for (let i = 0; i < 130; i++) {
-    const ang = rnd() * Math.PI * 2;
-    const rad = Math.sqrt(rnd()) * 104;
-    blob(
-      128 + Math.cos(ang) * rad,
-      128 + Math.sin(ang) * rad,
-      4 + rnd() * 9,
-      rnd() > 0.45 ? 'rgba(24,46,22,0.85)' : 'rgba(150,204,110,0.9)'
-    );
-  }
-
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
   return finishTexture(disposer, c.canvas);
 }

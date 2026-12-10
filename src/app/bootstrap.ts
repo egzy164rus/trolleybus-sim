@@ -736,7 +736,7 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
   let touchControls: TouchControls | null = null;
   let tutorial: TutorialManager | null = null;
 
-  const unlockAudioOnFirstGesture = (): void => {
+  const unlockAudioFromUserGesture = (): void => {
     poleSound.unlock();
     motorSound.unlock();
     wearAudio.unlock();
@@ -744,17 +744,17 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     derailSound.unlock();
     announcerSound.unlock();
   };
-  document.addEventListener('pointerdown', unlockAudioOnFirstGesture, {
+  document.addEventListener('pointerdown', unlockAudioFromUserGesture, {
     once: true,
     passive: true,
     capture: true
   });
-  document.addEventListener('touchstart', unlockAudioOnFirstGesture, {
+  document.addEventListener('touchstart', unlockAudioFromUserGesture, {
     once: true,
     passive: true,
     capture: true
   });
-  document.addEventListener('click', unlockAudioOnFirstGesture, {
+  document.addEventListener('click', unlockAudioFromUserGesture, {
     once: true,
     passive: true,
     capture: true
@@ -900,7 +900,8 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     },
     onHorn: () => {
       poleSound.playHorn();
-    }
+    },
+    onAudioUnlock: unlockAudioFromUserGesture
   });
 
   const toggleTurnSignal = (side: 'left' | 'right'): void => {
@@ -1574,9 +1575,9 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     document.removeEventListener('fullscreenchange', onFullscreenChange);
     document.removeEventListener('contextmenu', onContextMenu);
     document.removeEventListener('selectstart', onSelectStart);
-    document.body?.removeEventListener('pointerdown', unlockAudioOnFirstGesture);
-    document.body?.removeEventListener('touchstart', unlockAudioOnFirstGesture);
-    document.body?.removeEventListener('click', unlockAudioOnFirstGesture);
+    document.removeEventListener('pointerdown', unlockAudioFromUserGesture);
+    document.removeEventListener('touchstart', unlockAudioFromUserGesture);
+    document.removeEventListener('click', unlockAudioFromUserGesture);
     rotateDismissBtn?.removeEventListener('click', onRotateDismiss);
     touchControls?.dispose();
     tutorial?.dispose();

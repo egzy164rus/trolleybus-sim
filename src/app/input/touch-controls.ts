@@ -4,6 +4,8 @@ export interface TouchControlsCallbacks {
   readonly onToggleReverse: () => void;
   readonly onReattachPoles: () => void;
   readonly onHorn: () => void;
+  /** Повторно возобновить WebAudio из жеста пользователя (iOS suspend/resume). */
+  readonly onAudioUnlock?: () => void;
 }
 
 export interface TouchAxesSample {
@@ -84,17 +86,17 @@ const PEDAL_PRESSED_SHADOW =
   '0 3px 10px rgba(2, 6, 23, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.45)';
 
 const TOUCH_ICON_DOORS =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>';
 const TOUCH_ICON_POLES =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
 const TOUCH_ICON_HANDBRAKE =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 15V9h2.5a2 2 0 0 1 0 4H10"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 15V9h2.5a2 2 0 0 1 0 4H10"/></svg>';
 const TOUCH_ICON_GEAR_D =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
 const TOUCH_ICON_GEAR_R =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
 const TOUCH_ICON_HORN =
-  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
 const TOUCH_ICON_GAS =
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>';
 const TOUCH_ICON_BRAKE =
@@ -140,6 +142,8 @@ export class TouchControls {
 
     this.root = document.createElement('div');
     this.root.dataset.uiControl = 'true';
+    this.root.addEventListener('pointerdown', () => callbacks.onAudioUnlock?.(), true);
+
     this.root.style.cssText = [
       'position: fixed',
       'inset: 0',
@@ -239,7 +243,7 @@ export class TouchControls {
     this.wheelTouchZone.appendChild(this.wheelVisual);
     this.bindWheelEvents();
 
-    // ================= 2. ПРАВАЯ ПАНЕЛЬ: КОМПАКТНЫЕ КНОПКИ + МАЛЕНЬКИЕ ПЕДАЛИ =================
+    // ================= 2. ПРАВАЯ ПАНЕЛЬ: КНОПКИ 46px + ПЕДАЛИ =================
     const rightDock = document.createElement('div');
     rightDock.style.cssText = [
       'position: fixed',
@@ -248,14 +252,14 @@ export class TouchControls {
       'display: flex',
       'flex-direction: column',
       'align-items: flex-end',
-      'gap: 6px',
+      'gap: 8px',
       'pointer-events: none',
       'touch-action: none'
     ].join(';');
 
     const auxRow = document.createElement('div');
     auxRow.dataset.uiControl = 'true';
-    auxRow.style.cssText = 'display: flex; gap: 4px; pointer-events: auto;';
+    auxRow.style.cssText = 'display: flex; gap: 8px; pointer-events: auto;';
 
     const doorsBtn = this.makeAuxButton('Двери', TOUCH_ICON_DOORS, 'rgba(2, 132, 199, 0.24)');
     doorsBtn.dataset.touchControl = 'doors';
@@ -343,9 +347,9 @@ export class TouchControls {
       '-webkit-backdrop-filter: blur(6px)',
       'color: #f8fafc',
       'border: 1px solid rgba(255, 255, 255, 0.14)',
-      'border-radius: 5px',
-      'width: 26px',
-      'height: 26px',
+      'border-radius: 11px',
+      'width: 46px',
+      'height: 46px',
       'padding: 0',
       'display: inline-flex',
       'align-items: center',

@@ -83,7 +83,9 @@ function fakeTileGzip(tileId: string): Uint8Array {
         }
       ],
       trees: [
-        { id: 't', geometry: { type: 'Point', coordinates: [x0 + 200, z0 + 200] }, crown_r_m: 3 }
+        { id: 't', geometry: { type: 'Point', coordinates: [x0 + 200, z0 + 200] }, crown_r_m: 3 },
+        // Намеренно некорректная точка на асфальте: генератор обязан её отсечь.
+        { id: 'road-tree', geometry: { type: 'Point', coordinates: [x0 + 300, z0 + 250] }, crown_r_m: 3 }
       ],
       road_markings: [
         {
@@ -220,6 +222,19 @@ describe('геометрия тайла', () => {
     });
     expect(tris).toBeGreaterThan(0);
     expect(allFinite).toBe(true);
+
+    // Ни существующие, ни новые кроны не пересекают полосу асфальта.
+    const crowns = built.group.getObjectByName('tile-crowns');
+    expect(crowns).toBeInstanceOf(THREE.Mesh);
+    const crownPos = (crowns as THREE.Mesh).geometry.getAttribute('position');
+    let minRoadClearance = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < crownPos.count; i++) {
+      const x = crownPos.getX(i);
+      const z = crownPos.getZ(i);
+      const closestX = Math.max(-240, Math.min(240, x));
+      minRoadClearance = Math.min(minRoadClearance, Math.hypot(x - closestX, z) - 4);
+    }
+    expect(minRoadClearance).toBeGreaterThan(0.4);
 
     built.disposer.disposeAll();
     expect(built.disposer.getCount()).toBe(0);
