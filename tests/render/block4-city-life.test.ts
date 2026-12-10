@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { NewMapTrafficSystem } from '../../src/render/world/newmap-traffic';
 import { PedestrianSystem } from '../../src/render/world/pedestrian-system';
+import { buildSafeSidewalkPaths } from '../../src/render/world/sidewalk-path-collector';
 import { RenderDisposer } from '../../src/render/memory/disposer';
 
 /** Прямая улица из двух отрезков по оси X (односторонняя, 3 полосы). */
@@ -17,6 +18,50 @@ const straightOneWay = [
 /** Расстояние от точки до горизонтальной улицы (по Z). */
 function lateral(x: number, z: number): number {
   return Math.abs(z);
+}
+
+/** Проверка пересечения видимых кузовов (модель легковушки 4.3 × 1.82 м). */
+function carBodiesOverlap(
+  a: { x: number; z: number; yawRad: number },
+  b: { x: number; z: number; yawRad: number }
+): boolean {
+  const aFx = Math.sin(a.yawRad);
+  const aFz = Math.cos(a.yawRad);
+  const aRx = Math.cos(a.yawRad);
+  const aRz = -Math.sin(a.yawRad);
+  const bFx = Math.sin(b.yawRad);
+  const bFz = Math.cos(b.yawRad);
+  const bRx = Math.cos(b.yawRad);
+  const bRz = -Math.sin(b.yawRad);
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  let distance = Math.abs(dx * aFx + dz * aFz);
+  let radiusA = 2.15 + 0.91 * Math.abs(aRx * aFx + aRz * aFz);
+  let radiusB =
+    2.15 * Math.abs(bFx * aFx + bFz * aFz) +
+    0.91 * Math.abs(bRx * aFx + bRz * aFz);
+  if (distance >= radiusA + radiusB) return false;
+
+  distance = Math.abs(dx * aRx + dz * aRz);
+  radiusA = 0.91;
+  radiusB =
+    2.15 * Math.abs(bFx * aRx + bFz * aRz) +
+    0.91 * Math.abs(bRx * aRx + bRz * aRz);
+  if (distance >= radiusA + radiusB) return false;
+
+  distance = Math.abs(dx * bFx + dz * bFz);
+  radiusA =
+    2.15 * Math.abs(aFx * bFx + aFz * bFz) +
+    0.91 * Math.abs(aRx * bFx + aRz * bFz);
+  radiusB = 2.15;
+  if (distance >= radiusA + radiusB) return false;
+
+  distance = Math.abs(dx * bRx + dz * bRz);
+  radiusA =
+    2.15 * Math.abs(aFx * bRx + aFz * bRz) +
+    0.91 * Math.abs(aRx * bRx + aRz * bRz);
+  radiusB = 0.91;
+  return distance < radiusA + radiusB;
 }
 
 describe('Блок4: NewMapTrafficSystem', () => {
@@ -69,6 +114,29 @@ describe('Блок4: NewMapTrafficSystem', () => {
     expect(t.update(0.016, 0, 0).length).toBe(0);
   });
 
+  it('машины не накладываются на перекрёстках и при слиянии полос', () => {
+    const t = new NewMapTrafficSystem();
+    t.setCorridors([
+      { x1: -200, z1: 0, x2: 0, z2: 0, laneWidthM: 3.5, twoWay: true },
+      { x1: 0, z1: 0, x2: 200, z2: 0, laneWidthM: 3.5, twoWay: true },
+      { x1: 0, z1: -200, x2: 0, z2: 0, laneWidthM: 3.5, twoWay: true },
+      { x1: 0, z1: 0, x2: 0, z2: 200, laneWidthM: 3.5, twoWay: true }
+    ]);
+    let populatedFrames = 0;
+    for (let frame = 0; frame < 3000; frame++) {
+      const views = t.update(0.05, 0, 0);
+      if (views.length > 0) populatedFrames++;
+      for (let i = 0; i < views.length; i++) {
+        for (let j = i + 1; j < views.length; j++) {
+          if (carBodiesOverlap(views[i]!, views[j]!)) {
+            throw new Error(`Наложение машин на шаге ${frame}: ${i} и ${j}`);
+          }
+        }
+      }
+    }
+    expect(populatedFrames).toBeGreaterThan(1000);
+  });
+
   it('машины держат дистанцию в одной полосе', () => {
     const t = new NewMapTrafficSystem();
     // Один длинный коридор — все машины в двух полосах, проверяем зазоры.
@@ -87,6 +155,43 @@ describe('Блок4: NewMapTrafficSystem', () => {
       for (let i = 1; i < xs.length; i++) {
         // Одинаковый порядок машин в полосе сохраняется: зазор ≥ 3 м.
         expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+});
+
+describe('Блок4: SidewalkPathCollector', () => {
+  it('пешеходы остаются на тротуаре и не пересекают проезжую часть', () => {
+    const roads = [
+      { id: 'main', highway: 'residential', widthM: 8, points: [[-40, 0], [40, 0]] as const },
+      { id: 'cross', highway: 'residential', widthM: 8, points: [[0, -40], [0, 40]] as const },
+      { id: 'foot-crossing', highway: 'footway', widthM: 2, points: [[-30, -20], [-30, 20]] as const }
+    ];
+    const paths = buildSafeSidewalkPaths(roads, [-50, -50, 50, 50]);
+    const crossingFragments = paths.filter((path) => path.id.startsWith('foot-crossing:'));
+    expect(crossingFragments.length).toBeGreaterThanOrEqual(2);
+
+    const driveable = roads.filter((road) => road.highway !== 'footway');
+    for (const path of paths) {
+      for (let i = 1; i < path.points.length; i++) {
+        const a = path.points[i - 1]!;
+        const b = path.points[i]!;
+        const distance = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const samples = Math.max(1, Math.ceil(distance * 2));
+        for (let sample = 0; sample <= samples; sample++) {
+          const t = sample / samples;
+          const x = a[0] + (b[0] - a[0]) * t;
+          const z = a[1] + (b[1] - a[1]) * t;
+          for (const road of driveable) {
+            const [[x1, z1], [x2, z2]] = road.points;
+            const dx = x2 - x1;
+            const dz = z2 - z1;
+            const lengthSquared = dx * dx + dz * dz;
+            const projection = Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / lengthSquared));
+            const roadDistance = Math.hypot(x - (x1 + dx * projection), z - (z1 + dz * projection));
+            expect(roadDistance).toBeGreaterThanOrEqual(road.widthM / 2 + 0.75 - 1e-6);
+          }
+        }
       }
     }
   });

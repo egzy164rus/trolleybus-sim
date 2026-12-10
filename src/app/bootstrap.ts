@@ -41,7 +41,8 @@ import {
   createTileSource,
   TrolleybusRenderer,
   type TrafficCorridorInput,
-  type SidewalkPathInput,
+  type SidewalkRoadFeatureInput,
+  buildSafeSidewalkPaths,
   WearAudioPlayer,
   YandexDiskTileSource,
   yandexResourceUrl,
@@ -49,21 +50,6 @@ import {
   fetchWithTimeout
 } from '@render/index';
 
-/** Сдвиг полилинии вбок (off > 0 — вправо по ходу), углы сглажены усреднением. */
-function offsetPolyline(pts: readonly (readonly [number, number])[], off: number): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[Math.max(0, i - 1)]!;
-    const b = pts[Math.min(pts.length - 1, i + 1)]!;
-    let dx = b[0] - a[0];
-    let dz = b[1] - a[1];
-    const len = Math.hypot(dx, dz) || 1;
-    dx /= len;
-    dz /= len;
-    out.push([pts[i]![0] - dz * off, pts[i]![1] + dx * off]);
-  }
-  return out;
-}
 import catenaryRaw from '../../configs/catenary/test-wire.json';
 import cityMapRaw from '../../configs/city-map.json';
 import roadsideRaw from '../../configs/roadside.json';
@@ -525,18 +511,12 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
     }
     renderer.setTileStreetLamps(tileLampEntries);
   };
-  // Блок4: маршруты пешеходов — обочины дорог тайла. Слой sidewalks почти
-  // целиком состоит из «sidewalk_buffer» (подложка под асфальтом, линии лежат
-  // на осях дорог), поэтому пешеходы ходят вдоль дорог на расстоянии
-  // ширина/2 + 1.2 м (по покрытию/бордюру). Для выделенной проезжей части
-  // (centerline_offset_m ≠ 0) берём только внешнюю сторону.
+  // Блок4: безопасные тротуарные линии из road-слоя. Все пешие пути
+  // режутся по асфальту с шагом 1 м, в том числе на перекрёстках и границах тайла.
   const collectTileWalkways = (tile: ReturnType<typeof parseTile>): void => {
     const roads = tile.layers['roads'];
     if (!Array.isArray(roads) || roads.length === 0) return;
-    // Все отрезки полотна тайла — чтобы пешеходы не выходили на чужой асфальт
-    // (путь вдоль footway, смещённый на 2,5 м, ложился на главную проезжую часть).
-    const segs: Array<{ x1: number; z1: number; x2: number; z2: number; halfW: number; id: string }> = [];
-    const roadList: Array<{ id: string; pts: Array<[number, number]>; widthM: number; walkway: boolean }> = [];
+    const features: SidewalkRoadFeatureInput[] = [];
     for (const raw of roads) {
       const g = (raw as { geometry?: { type?: string; coordinates?: unknown } }).geometry;
       if (!g || g.type !== 'LineString' || !Array.isArray(g.coordinates)) continue;
@@ -545,71 +525,28 @@ export async function startApplication(canvas: HTMLCanvasElement): Promise<() =>
       const style = (raw as { style?: { width_m?: unknown } }).style;
       const styleW = style?.width_m;
       const widthM = typeof styleW === 'number' && styleW > 2 ? styleW : 7;
-      const pts: Array<[number, number]> = [];
+      const points: Array<[number, number]> = [];
       for (const c of g.coordinates as number[][]) {
         const x = c[0];
         const z = c[1];
-        if (x !== undefined && z !== undefined && Number.isFinite(x) && Number.isFinite(z)) {
-          const last = pts[pts.length - 1];
-          if (last && Math.hypot(last[0] - x, last[1] - z) < 1) continue;
-          pts.push([x, z]);
+        if (x === undefined || z === undefined || !Number.isFinite(x) || !Number.isFinite(z)) {
+          continue;
         }
+        const last = points[points.length - 1];
+        if (last && Math.hypot(last[0] - x, last[1] - z) < 1) continue;
+        points.push([x, z]);
       }
-      if (pts.length < 2) continue;
-      const id = String((raw as { id?: unknown }).id ?? `${pts[0]![0]},${pts[0]![1]}`);
-      // Пешеходные линии (footway/path/steps) — сами маршруты: идём по ним без
-      // смещения. Прочие дороги — обочина: ширина/2 + 1,2 м с каждой стороны.
-      const walkway = highway === 'footway' || highway === 'path' || highway === 'pedestrian' || highway === 'steps';
-      roadList.push({ id, pts, widthM, walkway });
-      for (let i = 1; i < pts.length; i++) {
-        segs.push({ x1: pts[i - 1]![0], z1: pts[i - 1]![1], x2: pts[i]![0], z2: pts[i]![1], halfW: widthM / 2, id });
-      }
+      if (points.length < 2) continue;
+      const sourceId = String((raw as { id?: unknown }).id ?? `${points[0]![0]},${points[0]![1]}`);
+      features.push({
+        id: `${tile.tile_id}:${sourceId}`,
+        highway,
+        widthM,
+        points
+      });
     }
-    const onAsphalt = (x: number, z: number, ownId: string): boolean => {
-      for (const sgm of segs) {
-        if (sgm.id === ownId) continue;
-        const dx = sgm.x2 - sgm.x1;
-        const dz = sgm.z2 - sgm.z1;
-        const l2 = dx * dx + dz * dz;
-        let t = l2 > 0 ? ((x - sgm.x1) * dx + (z - sgm.z1) * dz) / l2 : 0;
-        if (t < 0) t = 0;
-        else if (t > 1) t = 1;
-        if (Math.hypot(x - (sgm.x1 + dx * t), z - (sgm.z1 + dz * t)) < sgm.halfW + 0.3) return true;
-      }
-      return false;
-    };
-    const entries: SidewalkPathInput[] = [];
-    for (const r of roadList) {
-      const offsets = r.walkway ? [0] : [r.widthM / 2 + 1.2, -(r.widthM / 2 + 1.2)];
-      for (const off of offsets) {
-        const line = off === 0 ? r.pts : offsetPolyline(r.pts, off);
-        // Режем на участки, лежащие вне чужого асфальта (перекрёстки, соседние
-        // проезжие части); короткие огрызки (< 6 м) отбрасываем.
-        let run: Array<[number, number]> = [];
-        let runLen = 0;
-        let runIdx = 0;
-        const flush = (): void => {
-          if (run.length >= 2 && runLen >= 6) {
-            const tag = off > 0 ? 'R' : off < 0 ? 'L' : 'C';
-            entries.push({ id: `${r.id}:${tag}:${runIdx}`, points: run });
-            runIdx++;
-          }
-          run = [];
-          runLen = 0;
-        };
-        for (const p of line) {
-          if (onAsphalt(p[0], p[1], r.id)) {
-            flush();
-            continue;
-          }
-          const last = run[run.length - 1];
-          if (last) runLen += Math.hypot(last[0] - p[0], last[1] - p[1]);
-          run.push(p);
-        }
-        flush();
-      }
-    }
-    if (entries.length > 0) renderer.setTileSidewalkPaths(entries);
+    const safePaths = buildSafeSidewalkPaths(features, tile.bbox_m);
+    if (safePaths.length > 0) renderer.setTileSidewalkPaths(safePaths);
   };
 
   if (newMapManifest) {

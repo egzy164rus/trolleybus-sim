@@ -3,17 +3,14 @@ import type { TrafficVehicleView } from '@shared/index';
 /**
  * Оживление города (Блок4): автомобильный трафик новой карты.
  *
- * Источник движения — road_corridors из core.json (отрезки осей дорог с
- * шириной полосы и признаком одностороннего). Машин «нет» в данных — их
- * ведёт эта система: правостороннее движение, полосы общего пользования
- * (крайняя правая полоса на односторонних дорогах — транзитная, её занимает
- * троллейбус: замер по vehicle_paths даёт боковое смещение +3.5 м от оси),
- * выбор следующего коридора на перекрёстках с предпочтением прямого
- * направления, дистанция до впереди идущей машины, респавн вокруг игрока.
+ * Источник движения — road_corridors из core.json. Переходы между сегментами
+ * собираются заранее, на перекрёстке машины получают общий резервируемый
+ * конфликтный участок, а при спавне/движении проверяется пересечение кузовов.
+ * Поэтому очередь не «схлопывается» в одной точке при слиянии полос и на
+ * пересечении улиц. Симуляция остаётся детерминированной и без аллокаций в кадре.
  *
  * Рендер — общий TrafficVehicleRenderer (InstancedMesh, 2 draw calls).
- * Симуляция детерминирована (mulberry32), координаты — мировые; origin-shift
- * делает группа рендера.
+ * Координаты мировые; origin-shift делает группа рендера.
  */
 export interface TrafficCorridorInput {
   readonly x1: number;
@@ -43,8 +40,20 @@ interface Lane {
   readonly ez: number;
   /** Длина, м. */
   readonly length: number;
-  /** Обратная полоса того же коридора (для разворота в тупике), −1 если нет. */
+  /** Yaw для модели, вычислен один раз при построении полос. */
+  readonly yawRad: number;
+  /** Узлы центра оси, общие для входящих и исходящих сегментов. */
+  startNode: number;
+  endNode: number;
+  /** По одному лучшему продолжению на направление/сегмент улицы. */
+  readonly nextLanes: number[];
+  /** Обратная полоса того же коридора (для тупика), −1 если нет. */
   reverseLane: number;
+}
+
+interface JunctionNode {
+  readonly x: number;
+  readonly z: number;
 }
 
 /** Изменяемый снимок (TrafficVehicleView — readonly-поля, структура та же). */
@@ -74,7 +83,15 @@ const CAR_ACCEL = 3.5;
 const CAR_BRAKE = 7;
 const GAP_MIN_M = 4.5;
 const GAP_FREE_M = 14;
+const CAR_HALF_WIDTH_M = 0.91;
 const GRID_CELL_M = 6;
+/** Ближе этого расстояния машина уже занимает перекрёсток. */
+const JUNCTION_EXIT_CLEAR_M = 12;
+/** Запас на остановку у перекрёстка до зоны конфликтов. */
+const JUNCTION_APPROACH_M = 24;
+/** Запас перед обычным слиянием сегментов. */
+const LANE_ENTRY_LOOKAHEAD_M = 16;
+const NODE_SNAP_M = 7;
 
 /** Детерминированный ГПСЧ — трафик одинаков при каждом запуске. */
 function mulberry32(seed: number): () => number {
@@ -88,15 +105,69 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** OBB-проверка прямоугольных кузовов по четырём осям, без временных массивов. */
+function carBoxesOverlap(
+  ax: number,
+  az: number,
+  aFx: number,
+  aFz: number,
+  alength: number,
+  bx: number,
+  bz: number,
+  bFx: number,
+  bFz: number,
+  blength: number
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const aRx = aFz;
+  const aRz = -aFx;
+  const bRx = bFz;
+  const bRz = -bFx;
+  const aHalfLength = Math.max(4.3, alength) * 0.5;
+  const bHalfLength = Math.max(4.3, blength) * 0.5;
+
+  let distance = Math.abs(dx * aFx + dz * aFz);
+  let radius =
+    aHalfLength +
+    bHalfLength * Math.abs(aFx * bFx + aFz * bFz) +
+    CAR_HALF_WIDTH_M * Math.abs(aFx * bRx + aFz * bRz);
+  if (distance >= radius) return false;
+
+  distance = Math.abs(dx * aRx + dz * aRz);
+  radius =
+    CAR_HALF_WIDTH_M +
+    bHalfLength * Math.abs(aRx * bFx + aRz * bFz) +
+    CAR_HALF_WIDTH_M * Math.abs(aRx * bRx + aRz * bRz);
+  if (distance >= radius) return false;
+
+  distance = Math.abs(dx * bFx + dz * bFz);
+  radius =
+    bHalfLength +
+    aHalfLength * Math.abs(aFx * bFx + aFz * bFz) +
+    CAR_HALF_WIDTH_M * Math.abs(aRx * bFx + aRz * bFz);
+  if (distance >= radius) return false;
+
+  distance = Math.abs(dx * bRx + dz * bRz);
+  radius =
+    CAR_HALF_WIDTH_M +
+    aHalfLength * Math.abs(aFx * bRx + aFz * bRz) +
+    CAR_HALF_WIDTH_M * Math.abs(aRx * bRx + aRz * bRz);
+  return distance < radius;
+}
+
 export class NewMapTrafficSystem {
   private readonly lanes: Lane[] = [];
   private readonly cars: Car[] = [];
-  /** Пул объектов снимка (фиксированная длина) и выдача первых count. */
   private readonly pool: MutableTrafficView[] = [];
   private readonly out: TrafficVehicleView[] = [];
+  private readonly junctions: JunctionNode[] = [];
+  private readonly junctionGrid = new Map<string, number[]>();
+  private junctionFlags = new Uint8Array(0);
+  private junctionOwners = new Int32Array(0);
+  private junctionOwnerKinds = new Uint8Array(0);
+  private junctionOwnerDistances = new Float32Array(0);
   private readonly rnd = mulberry32(0x7eaff1c);
-  /** Сетка стартовых точек полос (ячейка 6 м) — продолжение на перекрёстке. */
-  private readonly startGrid = new Map<string, number[]>();
   private active = false;
   private corridorCount = 0;
 
@@ -129,8 +200,10 @@ export class NewMapTrafficSystem {
 
   public setCorridors(corridors: readonly TrafficCorridorInput[]): void {
     this.lanes.length = 0;
-    this.startGrid.clear();
+    this.junctions.length = 0;
+    this.junctionGrid.clear();
     this.corridorCount = corridors.length;
+
     for (let ci = 0; ci < corridors.length; ci++) {
       const c = corridors[ci]!;
       const len = Math.hypot(c.x2 - c.x1, c.z2 - c.z1);
@@ -159,6 +232,10 @@ export class NewMapTrafficSystem {
             ex: dir === 1 ? c.x2 : c.x1,
             ez: dir === 1 ? c.z2 : c.z1,
             length: len,
+            yawRad: Math.atan2(dx, dz),
+            startNode: -1,
+            endNode: -1,
+            nextLanes: [],
             reverseLane: -1
           });
         }
@@ -171,66 +248,170 @@ export class NewMapTrafficSystem {
         }
       }
     }
-    for (let i = 0; i < this.lanes.length; i++) {
-      const l = this.lanes[i]!;
-      const key = this.gridKey(l.sx, l.sz);
-      const arr = this.startGrid.get(key);
-      if (arr) arr.push(i);
-      else this.startGrid.set(key, [i]);
+
+    // Кластеризуем совпадающие концы осей и один раз строим связи между
+    // сегментами. В update больше нет поиска по Map, filter или массивов-кандидатов.
+    for (const lane of this.lanes) {
+      lane.startNode = this.getOrCreateNode(lane.sx, lane.sz);
+      lane.endNode = this.getOrCreateNode(lane.ex, lane.ez);
     }
+
+    const lanesByStartNode: number[][] = [];
+    for (let i = 0; i < this.junctions.length; i++) lanesByStartNode.push([]);
+    for (let i = 0; i < this.lanes.length; i++) {
+      lanesByStartNode[this.lanes[i]!.startNode]!.push(i);
+    }
+
+    for (let i = 0; i < this.lanes.length; i++) {
+      const lane = this.lanes[i]!;
+      const outgoing = lanesByStartNode[lane.endNode]!;
+      for (const li of outgoing) {
+        if (li === i) continue;
+        const next = this.lanes[li]!;
+        if (next.corridor === lane.corridor && next.dir !== lane.dir) continue;
+        const directionDot = lane.dx * next.dx + lane.dz * next.dz;
+        if (directionDot < -0.35) continue;
+
+        // У каждого исходящего коридора выбираем наиболее непрерывную полосу:
+        // иначе две входящие полосы случайно сходились бы в одну и ту же линию.
+        let existing = -1;
+        for (let j = 0; j < lane.nextLanes.length; j++) {
+          const prev = this.lanes[lane.nextLanes[j]!]!;
+          if (prev.corridor === next.corridor && prev.dir === next.dir) {
+            existing = j;
+            break;
+          }
+        }
+        if (existing < 0) {
+          lane.nextLanes.push(li);
+          continue;
+        }
+        const prev = this.lanes[lane.nextLanes[existing]!]!;
+        const prevDx = prev.sx - prev.dz * prev.offset - (lane.ex - lane.dz * lane.offset);
+        const prevDz = prev.sz + prev.dx * prev.offset - (lane.ez + lane.dx * lane.offset);
+        const nextDx = next.sx - next.dz * next.offset - (lane.ex - lane.dz * lane.offset);
+        const nextDz = next.sz + next.dx * next.offset - (lane.ez + lane.dx * lane.offset);
+        if (nextDx * nextDx + nextDz * nextDz < prevDx * prevDx + prevDz * prevDz) {
+          lane.nextLanes[existing] = li;
+        }
+      }
+    }
+
+    this.junctionFlags = new Uint8Array(this.junctions.length);
+    for (const lane of this.lanes) {
+      if (lane.nextLanes.length > 1) this.junctionFlags[lane.endNode] = 1;
+    }
+    this.junctionOwners = new Int32Array(this.junctions.length);
+    this.junctionOwnerKinds = new Uint8Array(this.junctions.length);
+    this.junctionOwnerDistances = new Float32Array(this.junctions.length);
     this.active = this.lanes.length > 0;
     for (const car of this.cars) car.needsSpawn = true;
   }
 
   private gridKey(x: number, z: number): string {
-    return `${Math.round(x / GRID_CELL_M)},${Math.round(z / GRID_CELL_M)}`;
+    return `${Math.floor(x / GRID_CELL_M)},${Math.floor(z / GRID_CELL_M)}`;
   }
 
-  /** Полосы, начинающиеся в радиусе ~7 м от точки. */
-  private lanesStartingNear(x: number, z: number): number[] {
-    const out: number[] = [];
-    const gx = Math.round(x / GRID_CELL_M);
-    const gz = Math.round(z / GRID_CELL_M);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        const arr = this.startGrid.get(`${gx + dx},${gz + dz}`);
-        if (!arr) continue;
-        for (const li of arr) {
-          const l = this.lanes[li]!;
-          if (Math.hypot(l.sx - x, l.sz - z) <= 7) out.push(li);
+  private getOrCreateNode(x: number, z: number): number {
+    const gx = Math.floor(x / GRID_CELL_M);
+    const gz = Math.floor(z / GRID_CELL_M);
+    let best = -1;
+    let bestD2 = NODE_SNAP_M * NODE_SNAP_M;
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        const candidates = this.junctionGrid.get(`${gx + dx},${gz + dz}`);
+        if (!candidates) continue;
+        for (const index of candidates) {
+          const node = this.junctions[index]!;
+          const ddx = node.x - x;
+          const ddz = node.z - z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 <= bestD2) {
+            best = index;
+            bestD2 = d2;
+          }
         }
       }
     }
-    return out;
+    if (best >= 0) return best;
+
+    const index = this.junctions.length;
+    this.junctions.push({ x, z });
+    const key = this.gridKey(x, z);
+    const candidates = this.junctionGrid.get(key);
+    if (candidates) candidates.push(index);
+    else this.junctionGrid.set(key, [index]);
+    return index;
   }
 
-  /** Позиция машины на полосе (вправо по ходу: n = (−dz, dx)). */
-  private static positionOf(l: Lane, s: number): { x: number; z: number } {
-    return {
-      x: l.sx + l.dx * s - l.dz * l.offset,
-      z: l.sz + l.dz * s + l.dx * l.offset
-    };
+  private positionX(lane: Lane, s: number): number {
+    return lane.sx + lane.dx * s - lane.dz * lane.offset;
   }
 
-  private trySpawn(car: Car, fx: number, fz: number): boolean {
+  private positionZ(lane: Lane, s: number): number {
+    return lane.sz + lane.dz * s + lane.dx * lane.offset;
+  }
+
+  private positionIsClear(carIndex: number, laneIndex: number, s: number): boolean {
+    const lane = this.lanes[laneIndex]!;
+    const x = this.positionX(lane, s);
+    const z = this.positionZ(lane, s);
+    const car = this.cars[carIndex]!;
+    for (let i = 0; i < this.cars.length; i++) {
+      if (i === carIndex) continue;
+      const other = this.cars[i]!;
+      if (other.needsSpawn) continue;
+      const otherLane = this.lanes[other.lane]!;
+      const ox = this.positionX(otherLane, other.s);
+      const oz = this.positionZ(otherLane, other.s);
+      if (
+        carBoxesOverlap(
+          x,
+          z,
+          lane.dx,
+          lane.dz,
+          car.length,
+          ox,
+          oz,
+          otherLane.dx,
+          otherLane.dz,
+          other.length
+        )
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private hasClearContinuation(carIndex: number, lane: Lane): boolean {
+    if (lane.nextLanes.length === 0) {
+      const fallback = lane.reverseLane >= 0 ? lane.reverseLane : this.cars[carIndex]!.lane;
+      return this.positionIsClear(carIndex, fallback, 0);
+    }
+    for (const li of lane.nextLanes) {
+      if (this.positionIsClear(carIndex, li, 0)) return true;
+    }
+    return false;
+  }
+
+  private trySpawn(car: Car, carIndex: number, fx: number, fz: number): boolean {
     if (this.lanes.length === 0) return false;
     for (let attempt = 0; attempt < 10; attempt++) {
       const li = Math.floor(this.rnd() * this.lanes.length);
-      const l = this.lanes[li]!;
-      const mid = NewMapTrafficSystem.positionOf(l, l.length * 0.5);
-      const d = Math.hypot(mid.x - fx, mid.z - fz);
-      if (d < SPAWN_MIN_M || d > SPAWN_MAX_M) continue;
-      const s = this.rnd() * Math.max(1, l.length - 10);
-      // Не ставить поверх уже едущей машины в этой полосе.
-      let blocked = false;
-      for (const other of this.cars) {
-        if (other === car || other.needsSpawn || other.lane !== li) continue;
-        if (Math.abs(other.s - s) < 18) {
-          blocked = true;
-          break;
-        }
+      const lane = this.lanes[li]!;
+      const minS = lane.startNode >= 0 && this.junctionFlags[lane.startNode] ? JUNCTION_EXIT_CLEAR_M : 0;
+      let maxS = lane.length - 10;
+      if (lane.endNode >= 0 && this.junctionFlags[lane.endNode]) {
+        maxS = Math.min(maxS, lane.length - JUNCTION_EXIT_CLEAR_M);
       }
-      if (blocked) continue;
+      if (maxS <= minS) continue;
+      const s = minS + this.rnd() * (maxS - minS);
+      const x = this.positionX(lane, s);
+      const z = this.positionZ(lane, s);
+      const d = Math.hypot(x - fx, z - fz);
+      if (d < SPAWN_MIN_M || d > SPAWN_MAX_M) continue;
+      if (!this.positionIsClear(carIndex, li, s)) continue;
       car.lane = li;
       car.s = s;
       car.speed = 6 + this.rnd() * 4;
@@ -242,9 +423,71 @@ export class NewMapTrafficSystem {
     return false;
   }
 
+  private prepareJunctionOwners(): void {
+    this.junctionOwners.fill(-1);
+    this.junctionOwnerKinds.fill(0);
+    this.junctionOwnerDistances.fill(Number.POSITIVE_INFINITY);
+
+    // Сначала отдаём право машине, уже выезжающей с перекрёстка.
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i]!;
+      if (car.needsSpawn) continue;
+      const lane = this.lanes[car.lane]!;
+      const node = lane.startNode;
+      if (
+        node >= 0 &&
+        this.junctionFlags[node] &&
+        car.s <= JUNCTION_EXIT_CLEAR_M &&
+        car.s < this.junctionOwnerDistances[node]!
+      ) {
+        this.junctionOwners[node] = i;
+        this.junctionOwnerKinds[node] = 2;
+        this.junctionOwnerDistances[node] = car.s;
+      }
+    }
+
+    // Если конфликтный участок свободен, резервирует его ближайший подъезжающий.
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i]!;
+      if (car.needsSpawn) continue;
+      const lane = this.lanes[car.lane]!;
+      const node = lane.endNode;
+      const distance = lane.length - car.s;
+      if (
+        node >= 0 &&
+        this.junctionFlags[node] &&
+        distance <= JUNCTION_APPROACH_M &&
+        this.junctionOwnerKinds[node] !== 2 &&
+        distance < this.junctionOwnerDistances[node]!
+      ) {
+        this.junctionOwners[node] = i;
+        this.junctionOwnerKinds[node] = 1;
+        this.junctionOwnerDistances[node] = distance;
+      }
+    }
+  }
+
+  private chooseNextLane(carIndex: number, lane: Lane, overshot: number): number {
+    if (lane.nextLanes.length === 0) {
+      const laneIndex = lane.reverseLane >= 0 ? lane.reverseLane : this.cars[carIndex]!.lane;
+      return this.positionIsClear(carIndex, laneIndex, 0) ? laneIndex : -1;
+    }
+
+    let totalWeight = 0;
+    let selected = -1;
+    for (const li of lane.nextLanes) {
+      const next = this.lanes[li]!;
+      if (!this.positionIsClear(carIndex, li, overshot)) continue;
+      const weight = 1 + Math.max(0, lane.dx * next.dx + lane.dz * next.dz) * 4;
+      totalWeight += weight;
+      if (this.rnd() * totalWeight < weight) selected = li;
+    }
+    return selected;
+  }
+
   /**
    * Шаг симуляции. Возвращает снимок машин для InstancedMesh-рендера
-   * (тот же массив каждый кадр — без аллокаций).
+   * (тот же массив и те же объекты — без аллокаций в кадре).
    */
   public update(dtSec: number, focusX: number, focusZ: number): readonly TrafficVehicleView[] {
     if (!this.active) {
@@ -252,86 +495,81 @@ export class NewMapTrafficSystem {
       return this.out;
     }
     const dt = Math.max(0, Math.min(0.1, dtSec));
+    this.prepareJunctionOwners();
     let count = 0;
-    for (const car of this.cars) {
-      if (car.needsSpawn && !this.trySpawn(car, focusX, focusZ)) continue;
+
+    for (let carIndex = 0; carIndex < this.cars.length; carIndex++) {
+      const car = this.cars[carIndex]!;
+      if (car.needsSpawn && !this.trySpawn(car, carIndex, focusX, focusZ)) continue;
       let lane = this.lanes[car.lane]!;
-      const p0 = NewMapTrafficSystem.positionOf(lane, car.s);
-      if (Math.hypot(p0.x - focusX, p0.z - focusZ) > DESPAWN_M) {
+      const x0 = this.positionX(lane, car.s);
+      const z0 = this.positionZ(lane, car.s);
+      if (Math.hypot(x0 - focusX, z0 - focusZ) > DESPAWN_M) {
         car.needsSpawn = true;
         continue;
       }
 
       // Дистанция до впереди идущей машины в той же полосе.
       let desired = car.targetSpeed;
-      for (const other of this.cars) {
-        if (other === car || other.needsSpawn || other.lane !== car.lane) continue;
-        const gap = other.s - car.s - car.length;
-        if (gap <= 0 || gap > GAP_FREE_M) continue;
+      for (let otherIndex = 0; otherIndex < this.cars.length; otherIndex++) {
+        if (otherIndex === carIndex) continue;
+        const other = this.cars[otherIndex]!;
+        if (other.needsSpawn || other.lane !== car.lane || other.s <= car.s) continue;
+        const gap = other.s - car.s - (other.length + car.length) * 0.5;
+        if (gap <= 0) {
+          desired = 0;
+          continue;
+        }
+        if (gap >= GAP_FREE_M) continue;
         const scaled = (other.speed * (gap - GAP_MIN_M)) / (GAP_FREE_M - GAP_MIN_M);
         desired = Math.min(desired, gap < GAP_MIN_M ? 0 : scaled);
       }
+
+      const remaining = lane.length - car.s;
+      const junction = lane.endNode >= 0 && this.junctionFlags[lane.endNode] === 1;
+      const lookahead = junction ? JUNCTION_APPROACH_M : LANE_ENTRY_LOOKAHEAD_M;
+      if (remaining <= lookahead) {
+        if (junction && this.junctionOwners[lane.endNode] !== carIndex) desired = 0;
+        if (!this.hasClearContinuation(carIndex, lane)) desired = 0;
+      }
+
       const rate = desired < car.speed ? CAR_BRAKE : CAR_ACCEL;
       if (car.speed < desired) car.speed = Math.min(desired, car.speed + rate * dt);
       else car.speed = Math.max(desired, car.speed - rate * dt);
 
-      car.s += car.speed * dt;
-      if (car.s >= lane.length) {
-        this.pickNextLane(car);
-        lane = this.lanes[car.lane]!;
+      let nextLaneIndex = car.lane;
+      let nextS = car.s + car.speed * dt;
+      if (nextS >= lane.length) {
+        const overshot = nextS - lane.length;
+        const selectedLane = this.chooseNextLane(carIndex, lane, overshot);
+        if (selectedLane < 0) {
+          // Полная полоса: не заезжаем в кузов впереди идущей машины.
+          car.speed = 0;
+          nextS = car.s;
+        } else {
+          nextLaneIndex = selectedLane;
+          lane = this.lanes[nextLaneIndex]!;
+          nextS = Math.min(Math.max(0, overshot), Math.max(0, lane.length - 0.001));
+        }
       }
-      const p = NewMapTrafficSystem.positionOf(lane, car.s);
+
+      if (!this.positionIsClear(carIndex, nextLaneIndex, nextS)) {
+        car.speed = 0;
+        nextLaneIndex = car.lane;
+        nextS = car.s;
+      }
+      car.lane = nextLaneIndex;
+      car.s = nextS;
+      lane = this.lanes[car.lane]!;
       const v = this.pool[count]!;
-      v.x = p.x;
-      v.z = p.z;
-      v.yawRad = Math.atan2(lane.dx, lane.dz);
+      v.x = this.positionX(lane, car.s);
+      v.z = this.positionZ(lane, car.s);
+      v.yawRad = lane.yawRad;
       v.colorIndex = car.colorIndex;
       this.out[count] = v;
       count++;
     }
     this.out.length = count;
     return this.out;
-  }
-
-  /** Перекрёсток: продолжение по ближайшим полосам, предпочтение прямому. */
-  private pickNextLane(car: Car): void {
-    const lane = this.lanes[car.lane]!;
-    const overshot = car.s - lane.length;
-    const near = this.lanesStartingNear(lane.ex, lane.ez);
-    const candidates = near.filter((li) => {
-      if (li === car.lane) return false;
-      const c = this.lanes[li]!;
-      // Не разворачиваться на 180°, если есть иные варианты.
-      return !(c.corridor === lane.corridor && c.dir !== lane.dir);
-    });
-    let next: number;
-    if (candidates.length === 0) {
-      // Тупик: разворот на встречную полосу (она начинается в этой же точке)
-      // либо повтор той же полосы.
-      next = lane.reverseLane >= 0 ? lane.reverseLane : car.lane;
-      car.s = 0;
-    } else {
-      let total = 0;
-      const weights: number[] = [];
-      for (const li of candidates) {
-        const c = this.lanes[li]!;
-        const dot = c.dx * lane.dx + c.dz * lane.dz;
-        const w = 1 + Math.max(0, dot) * 4;
-        weights.push(w);
-        total += w;
-      }
-      let r = this.rnd() * total;
-      next = candidates[0]!;
-      for (let i = 0; i < candidates.length; i++) {
-        r -= weights[i]!;
-        if (r <= 0) {
-          next = candidates[i]!;
-          break;
-        }
-      }
-      car.s = Math.max(0, overshot);
-    }
-    car.lane = next;
-    if (car.s >= this.lanes[next]!.length) car.s = 0;
   }
 }

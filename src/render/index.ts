@@ -104,6 +104,11 @@ export { PassengerRenderer } from './world/passenger-renderer';
 export { StreetLightSystem } from './world/street-light-renderer';
 export { TrafficLightRenderer } from './world/traffic-light-renderer';
 export { TrafficVehicleRenderer } from './world/traffic-vehicle-renderer';
+export { buildSafeSidewalkPaths } from './world/sidewalk-path-collector';
+export type {
+  SidewalkRoadFeatureInput,
+  SidewalkTileBounds
+} from './world/sidewalk-path-collector';
 export { WheelSplashSystem } from './world/wheel-splash-system';
 export { TrolleybusRenderer } from './trolleybus-renderer';
 export type { TrafficCorridorInput } from './world/newmap-traffic';
